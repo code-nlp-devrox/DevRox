@@ -11,17 +11,18 @@ from utils.static_analysis import run_static_analysis
 from utils.llm_integration import analyze_with_llm
 from utils.prioritize_issues import prioritize_issues
 from utils.generate_report import generate_report
+import config  # Import configuration variables
 
-def main(git_url):
+def main():
     # Setup logging
     logging.basicConfig(filename='logs/analysis.log', level=logging.INFO,
                         format='%(asctime)s - %(levelname)s - %(message)s')
-    logging.info(f"Starting analysis for repository: {git_url}")
+    logging.info(f"Starting analysis for repository: {config.GIT_REPO_URL}")
 
     with tempfile.TemporaryDirectory() as temp_dir:
         # Step 1: Clone the repository
         logging.info("Cloning repository...")
-        clone_repo(git_url, temp_dir)
+        clone_repo(config.GIT_REPO_URL, temp_dir)
 
         # Step 2: Detect programming languages
         logging.info("Detecting programming languages...")
@@ -86,8 +87,4 @@ def main(git_url):
         logging.info(f"Analysis complete. Report saved to {report_path}")
 
 if __name__ == '__main__':
-    if len(sys.argv) != 2:
-        print("Usage: python main.py <git_repo_url>")
-        sys.exit(1)
-    git_repo_url = sys.argv[1]
-    main(git_repo_url)
+    main()
