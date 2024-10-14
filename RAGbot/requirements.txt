@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+mangum>=0.12.0
+openai==0.28
+faiss-cpu
+numpy
+tqdm
+gitpython
+python-dotenv

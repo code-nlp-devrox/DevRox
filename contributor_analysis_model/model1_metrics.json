@@ -1,0 +1,9 @@
+{
+    "arjungathwala@ucsb.edu": {
+        "structural_importance": 0.0,
+        "code_quality": 5.0,
+        "semantic_importance": 5.0,
+        "composite_score": 3.5,
+        "total_contribution_weight": 12.0
+    }
+}
