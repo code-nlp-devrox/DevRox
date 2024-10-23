@@ -1,4 +1,5 @@
 import logging
+import os
 
 def contextualize_code_chunks(code_chunks, dependency_graphs):
     contextualized_chunks = []
@@ -17,11 +18,12 @@ def contextualize_code_chunks(code_chunks, dependency_graphs):
     return contextualized_chunks
 
 def extract_context_from_graph(file_path, graph):
-    # Implement logic to extract relevant context for the file from the graph
-    # For example, find immediate dependencies and dependents
+    node_name = os.path.relpath(file_path)
     context_info = ""
-    if file_path in graph:
-        dependencies = list(graph.successors(file_path))
-        dependents = list(graph.predecessors(file_path))
+    if node_name in graph:
+        dependencies = list(graph.successors(node_name))
+        dependents = list(graph.predecessors(node_name))
         context_info = f"Dependencies: {dependencies}\nDependents: {dependents}"
+    else:
+        context_info = "No dependencies found."
     return context_info

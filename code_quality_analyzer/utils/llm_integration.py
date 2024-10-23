@@ -1,10 +1,12 @@
-import os
+# utils/llm_integration.py
+
 import openai
 import logging
 from utils.helpers import extract_relevant_context
+import config  # Import configuration variables
 
 def analyze_with_llm(file_path, language, context, static_issues):
-    openai.api_key = os.getenv("OPENAI_API_KEY")
+    openai.api_key = config.OPENAI_API_KEY
     llm_issues = []
     try:
         with open(file_path, 'r') as f:

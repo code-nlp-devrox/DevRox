@@ -3,3 +3,4 @@ pylint
 pycodestyle
 openai
 networkx
+modulegraph
