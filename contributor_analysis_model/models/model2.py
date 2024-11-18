@@ -1,5 +1,3 @@
-# models/model2.py
-
 from utils.git_utils import get_pull_requests
 from utils.analysis import (
     generate_code_summaries,

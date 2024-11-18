@@ -1,5 +1,3 @@
-# main.py
-
 import sys
 from models import model1, model2
 

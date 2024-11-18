@@ -1,5 +1,3 @@
-# models/model1.py
-
 from utils.code_parser import parse_codebase, build_code_graph, get_file_structure
 from utils.git_utils import map_contributions
 from utils.analysis import (

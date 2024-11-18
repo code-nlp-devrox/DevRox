@@ -1,5 +1,3 @@
-# utils/git_utils.py
-
 import os
 import requests
 import time

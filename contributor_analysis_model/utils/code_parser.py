@@ -1,5 +1,3 @@
-# utils/code_parser.py
-
 import os
 import ast
 import networkx as nx
