@@ -1,0 +1,10 @@
+langgraph
+openai
+spacy
+nltk
+networkx
+pyvis
+graphviz
+neo4j
+flask
+dotenv
