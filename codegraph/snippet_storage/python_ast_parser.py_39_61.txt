@@ -1,0 +1,23 @@
+    def _parse_class(self, node, filepath):
+        inheritance = []
+        for base in node.bases:
+            if isinstance(base, ast.Name):
+                inheritance.append(base.id)
+
+        code_ref = self.code_storage.store_code_snippet(filepath, node.lineno, node.end_lineno)
+        methods = []
+        fields = []
+
+        for cnode in node.body:
+            if isinstance(cnode, ast.FunctionDef):
+                methods.append(self._parse_method(cnode, filepath))
+            elif isinstance(cnode, ast.Assign):
+                fields.extend(self._parse_fields(cnode))
+
+        return {
+            "name": node.name,
+            "methods": methods,
+            "fields": fields,
+            "inheritance": inheritance,
+            "code_ref": code_ref
+        }

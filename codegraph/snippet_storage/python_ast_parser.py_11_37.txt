@@ -1,0 +1,27 @@
+    def parse_file(self, filepath):
+        with open(filepath, "r", encoding="utf-8") as f:
+            source = f.read()
+
+        tree = ast.parse(source)
+        module_name = os.path.splitext(os.path.basename(filepath))[0]
+
+        symbols = {
+            "module": module_name,
+            "classes": [],
+            "functions": [],
+            "globals": []
+        }
+
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef):
+                class_info = self._parse_class(node, filepath)
+                symbols["classes"].append(class_info)
+            elif isinstance(node, ast.FunctionDef):
+                func_info = self._parse_function(node, filepath)
+                symbols["functions"].append(func_info)
+            elif isinstance(node, ast.Assign):
+                globals_info = self._parse_global_vars(node)
+                symbols["globals"].extend(globals_info)
+
+        logger.debug(f"Parsed {filepath}: {symbols}")
+        return symbols

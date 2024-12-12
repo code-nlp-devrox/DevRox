@@ -1,0 +1,6 @@
+    def _parse_fields(self, assign_node):
+        fields = []
+        for t in assign_node.targets:
+            if isinstance(t, ast.Name):
+                fields.append(t.id)
+        return fields

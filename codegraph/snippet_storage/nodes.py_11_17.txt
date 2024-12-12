@@ -1,0 +1,7 @@
+def create_class_node(conn, name, file_path, code_ref):
+    query = """
+    MERGE (c:CLASS {name: $name})
+    ON CREATE SET c.file_path = $file_path, c.code_ref = $code_ref
+    """
+    conn.execute(query, {"name": name, "file_path": file_path, "code_ref": code_ref})
+    logger.debug(f"Created/merged CLASS node: {name}")
