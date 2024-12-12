@@ -1,0 +1,13 @@
+def build_query_from_nl(natural_language_str):
+    """
+    Transforms a natural language query into a Cypher query using an LLM-based translation (OpenAI GPT-4).
+    """
+    cypher_query = llm_translate_query(natural_language_str)
+
+    # Perform basic validation or fallback if needed.
+    if not cypher_query.strip().lower().startswith("match"):
+        # If the LLM failed to produce a valid query, fallback to a default.
+        logger.warning("LLM did not return a valid Cypher query, using fallback.")
+        cypher_query = "MATCH (n) RETURN n LIMIT 10"
+
+    return cypher_query

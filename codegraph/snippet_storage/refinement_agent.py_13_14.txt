@@ -1,0 +1,2 @@
+    def __init__(self, model="gpt-4"):
+        self.model = model

@@ -1,0 +1,8 @@
+def create_contains_edge(conn, container_name, container_label, contained_name, contained_label):
+    query = f"""
+    MATCH (cnt:{container_label} {{name: $container_name}})
+    MATCH (ctd:{contained_label} {{name: $contained_name}})
+    MERGE (cnt)-[:CONTAINS]->(ctd)
+    """
+    conn.execute(query, {"container_name": container_name, "contained_name": contained_name})
+    logger.debug(f"Created CONTAINS edge: {container_label}({container_name}) -> {contained_label}({contained_name})")

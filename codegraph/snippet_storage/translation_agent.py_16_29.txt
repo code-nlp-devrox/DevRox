@@ -1,0 +1,14 @@
+    def translate_query(self, natural_language_query):
+        """
+        Calls an LLM model (GPT-4) to translate a natural language query into Cypher.
+        If the LLM doesn't produce a valid query, falls back to a default.
+        """
+        logger.info(f"Translating query via LLM: {natural_language_query}")
+        cypher_query = self._llm_translate_query(natural_language_query)
+
+        # Basic validation
+        if not cypher_query.strip().lower().startswith("match"):
+            logger.warning("LLM did not return a valid Cypher query, using fallback.")
+            cypher_query = "MATCH (n) RETURN n LIMIT 10"
+
+        return cypher_query
