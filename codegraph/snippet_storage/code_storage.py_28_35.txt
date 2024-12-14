@@ -1,8 +1,0 @@
-    def retrieve_code_snippet(self, key):
-        """Retrieve previously stored code snippet by key."""
-        snippet_file = os.path.join(self.storage_path, key)
-        if not os.path.exists(snippet_file):
-            logger.error(f"Snippet not found: {key}")
-            return None
-        with open(snippet_file, "r", encoding="utf-8") as sf:
-            return sf.read()

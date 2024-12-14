@@ -1,4 +1,0 @@
-    def _parse_method(self, node, filepath):
-        signature = f"{node.name}({', '.join(arg.arg for arg in node.args.args)})"
-        code_ref = self.code_storage.store_code_snippet(filepath, node.lineno, node.end_lineno)
-        return {"name": node.name, "signature": signature, "code_ref": code_ref}

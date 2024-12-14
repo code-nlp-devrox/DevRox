@@ -1,4 +1,16 @@
-from ..utils.logger import logger
+import uuid
+
+def create_note_node(conn, text, kind):
+    """
+    Creates a NOTE node with a unique uuid. We no longer rely on id().
+    """
+    note_uuid = str(uuid.uuid4())
+    query = """
+    CREATE (n:NOTE {uuid: $uuid, text: $text, kind: $kind})
+    RETURN n.uuid AS note_uuid
+    """
+    result = conn.execute(query, {"uuid": note_uuid, "text": text, "kind": kind})
+    return result[0]["note_uuid"]
 
 def create_module_node(conn, name, file_path):
     query = """
@@ -6,7 +18,6 @@ def create_module_node(conn, name, file_path):
     ON CREATE SET m.file_path = $file_path
     """
     conn.execute(query, {"name": name, "file_path": file_path})
-    logger.debug(f"Created/merged MODULE node: {name}")
 
 def create_class_node(conn, name, file_path, code_ref):
     query = """
@@ -14,7 +25,6 @@ def create_class_node(conn, name, file_path, code_ref):
     ON CREATE SET c.file_path = $file_path, c.code_ref = $code_ref
     """
     conn.execute(query, {"name": name, "file_path": file_path, "code_ref": code_ref})
-    logger.debug(f"Created/merged CLASS node: {name}")
 
 def create_method_node(conn, name, class_name, file_path, signature, code_ref):
     query = """
@@ -28,7 +38,6 @@ def create_method_node(conn, name, class_name, file_path, signature, code_ref):
         "signature": signature,
         "code_ref": code_ref
     })
-    logger.debug(f"Created/merged METHOD node: {name} in class {class_name}")
 
 def create_function_node(conn, name, file_path, signature, code_ref):
     query = """
@@ -41,7 +50,6 @@ def create_function_node(conn, name, file_path, signature, code_ref):
         "signature": signature,
         "code_ref": code_ref
     })
-    logger.debug(f"Created/merged FUNCTION node: {name}")
 
 def create_field_node(conn, name, class_name, file_path):
     query = """
@@ -49,7 +57,6 @@ def create_field_node(conn, name, class_name, file_path):
     ON CREATE SET fld.file_path = $file_path
     """
     conn.execute(query, {"name": name, "class_name": class_name, "file_path": file_path})
-    logger.debug(f"Created/merged FIELD node: {name} in class {class_name}")
 
 def create_global_var_node(conn, name, file_path):
     query = """
@@ -57,4 +64,3 @@ def create_global_var_node(conn, name, file_path):
     ON CREATE SET gv.file_path = $file_path
     """
     conn.execute(query, {"name": name, "file_path": file_path})
-    logger.debug(f"Created/merged GLOBAL_VARIABLE node: {name}")

@@ -1,7 +1,0 @@
-def create_field_node(conn, name, class_name, file_path):
-    query = """
-    MERGE (fld:FIELD {name: $name, class: $class_name})
-    ON CREATE SET fld.file_path = $file_path
-    """
-    conn.execute(query, {"name": name, "class_name": class_name, "file_path": file_path})
-    logger.debug(f"Created/merged FIELD node: {name} in class {class_name}")
