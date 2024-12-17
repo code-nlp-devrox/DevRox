@@ -1,2 +1,0 @@
-    def __init__(self, conn: Neo4jConnection):
-        self.conn = conn

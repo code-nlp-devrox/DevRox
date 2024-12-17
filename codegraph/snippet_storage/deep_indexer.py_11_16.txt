@@ -1,6 +1,0 @@
-def complete_cross_file_relationships(conn):
-    """Resolve cross-file relationships like INHERITS."""
-    for child, parents in _inheritance_map.items():
-        for p in parents:
-            create_inherits_edge(conn, child, p)
-    logger.info("Deep indexing completed: inheritance edges resolved.")

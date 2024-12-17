@@ -1,5 +1,0 @@
-    def describe_all_nodes(self):
-        all_nodes = self.load_all_nodes()
-        self.node_map, graph, reverse_graph = self.build_dependency_graph(all_nodes)
-        self.find_topological_order_with_cycle_breaking(self.node_map, graph, reverse_graph)
-        logger.info("All nodes described in a bottom-up manner.")

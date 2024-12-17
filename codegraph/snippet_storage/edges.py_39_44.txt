@@ -1,6 +1,0 @@
-def create_calls_edge(conn, caller_name, callee_name):
-    query = """
-    MATCH (caller:FUNCTION {name: $caller_name}), (callee:FUNCTION {name: $callee_name})
-    MERGE (caller)-[:CALLS]->(callee)
-    """
-    conn.execute(query, {"caller_name": caller_name, "callee_name": callee_name})

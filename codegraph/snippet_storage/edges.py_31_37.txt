@@ -1,7 +1,0 @@
-def create_uses_edge(conn, user_label, user_name, used_label, used_name):
-    query = f"""
-    MATCH (u:{user_label} {{name:$user_name}})
-    MATCH (v:{used_label} {{name:$used_name}})
-    MERGE (u)-[:USES]->(v)
-    """
-    conn.execute(query, {"user_name": user_name, "used_name": used_name})

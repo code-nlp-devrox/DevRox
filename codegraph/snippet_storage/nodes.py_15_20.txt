@@ -1,6 +1,0 @@
-def create_module_node(conn, name, file_path):
-    query = """
-    MERGE (m:MODULE {name: $name})
-    ON CREATE SET m.file_path = $file_path
-    """
-    conn.execute(query, {"name": name, "file_path": file_path})

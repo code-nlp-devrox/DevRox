@@ -1,7 +1,0 @@
-    def __init__(self, conn, description_agent, repo_description=""):
-        self.conn = conn
-        self.description_agent = description_agent
-        self.repo_description = repo_description
-        # Store short_descriptions in memory after describing nodes
-        # Keyed by node_key: short_desc
-        self.descriptions_map = {}

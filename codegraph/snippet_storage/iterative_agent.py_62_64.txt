@@ -1,3 +1,0 @@
-    def _is_sufficient(self, result: List[Dict[str, Any]], context: Dict[str, Any]) -> bool:
-        # Simple heuristic: any non-empty result set is considered sufficient.
-        return len(result) > 0
