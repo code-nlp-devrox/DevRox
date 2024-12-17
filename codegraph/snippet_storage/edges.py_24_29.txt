@@ -1,0 +1,6 @@
+def create_has_field_edge(conn, class_name, field_name):
+    query = """
+    MATCH (c:CLASS {name: $class_name}), (f:FIELD {name: $field_name, class:$class_name})
+    MERGE (c)-[:HAS_FIELD]->(f)
+    """
+    conn.execute(query, {"class_name": class_name, "field_name": field_name})

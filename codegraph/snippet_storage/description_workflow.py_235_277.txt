@@ -1,0 +1,43 @@
+    def find_topological_order_with_cycle_breaking(self, node_map, graph, reverse_graph):
+        in_degree = {k:0 for k in node_map}
+        for k,deps in graph.items():
+            for d in deps:
+                in_degree[d] = in_degree.get(d,0)+1
+
+        queue = deque([n for n in node_map if in_degree[n] == 0])
+        described = set()
+        topo_order = []
+
+        def describe_node(k):
+            if k in described:
+                return
+            v = node_map[k]
+            node_type = self.determine_node_type(v["labels"])
+            prompt = self.build_prompt_for_node(v, node_type, k, graph)
+            short_desc, long_desc = self.description_agent.generate_descriptions(prompt)
+            self.update_node_description(node_type, v, short_desc, long_desc, k)
+            described.add(k)
+
+        while len(described)<len(node_map):
+            if queue:
+                nk = queue.popleft()
+                describe_node(nk)
+                topo_order.append(nk)
+                for dep in reverse_graph[nk]:
+                    in_degree[dep]-=1
+                    if in_degree[dep]==0 and dep not in described:
+                        queue.append(dep)
+            else:
+                # cycle
+                remaining = [x for x in node_map if x not in described]
+                if not remaining:
+                    break
+                cyc_node = remaining[0]
+                describe_node(cyc_node)
+                topo_order.append(cyc_node)
+                for dep in reverse_graph[cyc_node]:
+                    in_degree[dep]-=1
+                    if in_degree[dep]==0 and dep not in described:
+                        queue.append(dep)
+
+        return topo_order

@@ -1,0 +1,47 @@
+    def build_prompt_for_node(self, node_data, node_type, node_k, graph):
+        # Start the prompt with the repository-level description
+        prompt = f"Repository Overview: {self.repo_description}\n\n"
+        prompt += f"Entity Type: {node_type}\n"
+        prompt += f"Name: {node_data.get('name', '')}\n"
+
+        # Include basic properties if available
+        file_path = node_data.get('file_path')
+        if file_path:
+            prompt += f"File Path: {file_path}\n"
+        class_name = node_data.get('class_name')
+        if class_name:
+            prompt += f"Class Name: {class_name}\n"
+        docstring = node_data.get('docstring')
+        if docstring:
+            prompt += f"Docstring: {docstring}\n"
+
+        # Include code snippet for the current node if available
+        code_ref = node_data.get('code_ref')
+        if code_ref:
+            snippet = self.retrieve_code_snippet(code_ref)
+            prompt += f"Code snippet for this entity:\n{snippet}\n"
+
+        # Include dependencies: their short_description and their code snippet if available
+        deps = graph[node_k]
+        if deps:
+            prompt += "\nDependencies:\n"
+            for d in deps:
+                dep_node = self.node_map[d]
+                dep_name = dep_node.get("name", "unknown")
+                dep_short = self.descriptions_map.get(d, "No short description yet.")
+
+                prompt += f"- {dep_name}:\n"
+                prompt += f"  Short summary: {dep_short}\n"
+
+                # If dependency has a code snippet, include that as well
+                dep_code_ref = dep_node.get("code_ref")
+                if dep_code_ref:
+                    dep_snippet = self.retrieve_code_snippet(dep_code_ref)
+                    prompt += f"  Code snippet:\n{dep_snippet}\n"
+
+        prompt += (
+            "\nReturn JSON: {\"short_description\":\"...\",\"long_description\":\"...\"}\n"
+            "short_description: a brief summary.\n"
+            "long_description: a detailed markdown doc.\n"
+        )
+        return prompt

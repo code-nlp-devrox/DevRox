@@ -1,0 +1,65 @@
+    def build_dependency_graph(self, all_nodes):
+        node_map = {}
+        for n in all_nodes:
+            k = self.node_key(n)
+            if k:
+                node_map[k] = n
+
+        graph = defaultdict(set)
+        reverse_graph = defaultdict(set)
+
+        dep_query = """
+        MATCH (n)
+        OPTIONAL MATCH (n)-[:CALLS]->(c)
+        WITH n, collect(c) AS called
+        UNWIND called AS cc
+        WITH n, collect({
+            labels: labels(cc),
+            name: cc.name,
+            file_path: cc.file_path,
+            class_name: cc.class,
+            code_ref: cc.code_ref,
+            docstring: cc.docstring
+        }) AS calledNodes
+        RETURN {
+          labels: labels(n),
+          name: n.name,
+          file_path: n.file_path,
+          class_name: n.class,
+          code_ref: n.code_ref,
+          docstring: n.docstring
+        } AS n, calledNodes AS called
+        """
+
+        deps = self.conn.execute(dep_query)
+
+        index_map = {}
+        for k,v in node_map.items():
+            ntype = self.determine_node_type(v["labels"])
+            name = v.get("name")
+            file_path = v.get("file_path", None)
+            class_name = v.get("class_name", None)
+            index_map[(name, file_path, class_name, ntype)] = k
+
+        for r in deps:
+            n_props = r["n"]
+            node_type = self.determine_node_type(n_props["labels"])
+            name = n_props.get("name")
+            file_path = n_props.get("file_path", None)
+            class_name = n_props.get("class_name", None)
+
+            source_key = index_map.get((name, file_path, class_name, node_type))
+            if not source_key:
+                continue
+
+            for c in r["called"]:
+                c_type = self.determine_node_type(c["labels"])
+                cname = c.get("name")
+                cfile_path = c.get("file_path", None)
+                cclass_name = c.get("class_name", None)
+                c_key = index_map.get((cname, cfile_path, cclass_name, c_type))
+                if c_key:
+                    graph[source_key].add(c_key)
+                    reverse_graph[c_key].add(source_key)
+
+        return node_map, graph, reverse_graph

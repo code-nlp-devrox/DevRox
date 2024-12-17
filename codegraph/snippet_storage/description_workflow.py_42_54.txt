@@ -1,0 +1,13 @@
+    def load_all_nodes(self):
+        # Include docstring if it may exist, if it doesn't exist on all nodes, it's fine
+        # They will just return null.
+        query = """
+        MATCH (n)
+        RETURN labels(n) AS labels,
+               n.name AS name,
+               n.file_path AS file_path,
+               n.class AS class_name,
+               n.code_ref AS code_ref,
+               n.docstring AS docstring
+        """
+        return self.conn.execute(query)

@@ -1,0 +1,36 @@
+    def update_node_description(self, node_type, node_data, short_desc, long_desc, node_k):
+        params = {"short_description": short_desc, "description": long_desc}
+        if node_type == "MODULE":
+            query = """
+            MATCH (n:MODULE {name:$name})
+            SET n.short_description = $short_description, n.description = $description
+            """
+            params["name"] = node_data["name"]
+        elif node_type == "CLASS":
+            query = """
+            MATCH (n:CLASS {name:$name, file_path:$file_path})
+            SET n.short_description = $short_description, n.description = $description
+            """
+            params["name"] = node_data["name"]
+            params["file_path"] = node_data.get("file_path")
+        elif node_type == "METHOD":
+            query = """
+            MATCH (n:METHOD {name:$name, class:$class_name, file_path:$file_path})
+            SET n.short_description = $short_description, n.description = $description
+            """
+            params["name"] = node_data["name"]
+            params["class_name"] = node_data.get("class_name")
+            params["file_path"] = node_data.get("file_path")
+        elif node_type == "FUNCTION":
+            query = """
+            MATCH (n:FUNCTION {name:$name, file_path:$file_path})
+            SET n.short_description = $short_description, n.description = $description
+            """
+            params["name"] = node_data["name"]
+            params["file_path"] = node_data.get("file_path")
+        else:
+            logger.warning(f"No logic for {node_type}")
+            return
+        self.conn.execute(query, params)
+        # Also store short_desc in self.descriptions_map
+        self.descriptions_map[node_k] = short_desc

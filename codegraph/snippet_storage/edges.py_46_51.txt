@@ -1,0 +1,6 @@
+def create_tests_edge(conn, test_name, tested_name):
+    query = """
+    MATCH (test:FUNCTION {name: $test_name}), (target:FUNCTION {name: $tested_name})
+    MERGE (test)-[:TESTS]->(target)
+    """
+    conn.execute(query, {"test_name": test_name, "tested_name": tested_name})

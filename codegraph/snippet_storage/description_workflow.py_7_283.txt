@@ -1,9 +1,3 @@
-import logging
-from collections import defaultdict, deque
-import os
-
-logger = logging.getLogger("description_workflow")
-
 class TopologicalDescriptionWorkflow:
     def __init__(self, conn, description_agent, repo_description=""):
         self.conn = conn
@@ -148,32 +142,45 @@ class TopologicalDescriptionWorkflow:
         return node_map, graph, reverse_graph
 
     def build_prompt_for_node(self, node_data, node_type, node_k, graph):
-        # node_k is the node's key; we can use this to find dependencies
+        # Start the prompt with the repository-level description
         prompt = f"Repository Overview: {self.repo_description}\n\n"
         prompt += f"Entity Type: {node_type}\n"
-        prompt += f"Name: {node_data.get('name','')}\n"
-        if node_data.get('file_path'):
-            prompt += f"File Path: {node_data['file_path']}\n"
-        if node_data.get('class_name'):
-            prompt += f"Class Name: {node_data['class_name']}\n"
-        if node_data.get('docstring'):
-            prompt += f"Docstring: {node_data['docstring']}\n"
-        if node_data.get('code_ref'):
-            snippet = self.retrieve_code_snippet(node_data['code_ref'])
-            prompt += f"Code snippet:\n{snippet}\n"
+        prompt += f"Name: {node_data.get('name', '')}\n"
 
-        # Include short_description of dependencies
+        # Include basic properties if available
+        file_path = node_data.get('file_path')
+        if file_path:
+            prompt += f"File Path: {file_path}\n"
+        class_name = node_data.get('class_name')
+        if class_name:
+            prompt += f"Class Name: {class_name}\n"
+        docstring = node_data.get('docstring')
+        if docstring:
+            prompt += f"Docstring: {docstring}\n"
+
+        # Include code snippet for the current node if available
+        code_ref = node_data.get('code_ref')
+        if code_ref:
+            snippet = self.retrieve_code_snippet(code_ref)
+            prompt += f"Code snippet for this entity:\n{snippet}\n"
+
+        # Include dependencies: their short_description and their code snippet if available
         deps = graph[node_k]
         if deps:
-            prompt += "\nDependencies (short summaries):\n"
+            prompt += "\nDependencies:\n"
             for d in deps:
-                dep_short = self.descriptions_map.get(d, "No short description yet.")
-                # Include dependency name:
-                # We have node_map in describe_all_nodes; let's store node_map globally or pass it:
-                # We'll store node_map in self.node_map after building graph.
                 dep_node = self.node_map[d]
-                dep_name = dep_node.get("name","unknown")
-                prompt += f"- {dep_name}: {dep_short}\n"
+                dep_name = dep_node.get("name", "unknown")
+                dep_short = self.descriptions_map.get(d, "No short description yet.")
+
+                prompt += f"- {dep_name}:\n"
+                prompt += f"  Short summary: {dep_short}\n"
+
+                # If dependency has a code snippet, include that as well
+                dep_code_ref = dep_node.get("code_ref")
+                if dep_code_ref:
+                    dep_snippet = self.retrieve_code_snippet(dep_code_ref)
+                    prompt += f"  Code snippet:\n{dep_snippet}\n"
 
         prompt += (
             "\nReturn JSON: {\"short_description\":\"...\",\"long_description\":\"...\"}\n"

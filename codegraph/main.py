@@ -1,5 +1,3 @@
-# main.py
-
 from codegraph.neo4j_connection import Neo4jConnection
 from codegraph.schema_manager import SchemaManager
 from codegraph.indexing.shallow_indexer import shallow_index_codebase
@@ -23,11 +21,6 @@ def main():
 
     # Phase 2: Deep indexing
     complete_cross_file_relationships(conn)
-
-    description_agent = DescriptionAgent()
-    repo_desc = "This repository consists files responsible for taking a codebase and converting its code into a knowledge graph. Then this knowledge graph can be queried with the help of LLM agents working together to answer questions about the codebase."
-    workflow = TopologicalDescriptionWorkflow(conn, description_agent, repo_description=repo_desc)
-    workflow.describe_all_nodes()
 
     conn.close()
 
