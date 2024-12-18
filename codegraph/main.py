@@ -5,6 +5,7 @@ from codegraph.indexing.deep_indexer import complete_cross_file_relationships
 from codegraph.utils.code_storage import CodeStorage
 from codegraph.utils.logger import logger
 from codegraph.config import CODEBASE_PATH
+from codegraph.storm_workflow import STORMWorkflow
 
 def main():
     logger.info("Starting CODEXGRAPH system initialization...")
@@ -19,6 +20,11 @@ def main():
 
     # Phase 2: Deep indexing
     complete_cross_file_relationships(conn)
+
+    file_path = "./codegraph/storm_workflow.py"
+    workflow = STORMWorkflow(conn, file_path)
+    outline = workflow.run()
+    print("Generated outline:", outline)
 
     conn.close()
 

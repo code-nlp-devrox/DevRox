@@ -1,74 +1,55 @@
 import os
-import openai
 from ..utils.logger import logger
 
-openai.api_key = os.getenv("OPENAI_API_KEY")
+# A detailed schema description to guide the LLM:
+SCHEMA_INFO = """
+SCHEMA:
+Node Labels and their relevant properties:
+- MODULE: {name, file_path}
+- CLASS: {name, file_path, code_ref}
+- METHOD: {name, class, file_path, signature, code_ref}
+- FUNCTION: {name, file_path, signature, code_ref}
+- GLOBAL_VARIABLE: {name, file_path}
+- NOTE: {uuid, text, kind}
 
-class TranslationAgent:
+Relationships:
+- (MODULE)-[:CONTAINS]->(CLASS|FUNCTION|GLOBAL_VARIABLE)
+- (CLASS)-[:HAS_METHOD]->(METHOD)
+- (CLASS)-[:INHERITS]->(CLASS)
+- (FUNCTION)-[:CALLS]->(FUNCTION)
+- (Any symbol)-[:HAS_NOTE]->(NOTE)
+
+Do NOT reference FIELD, HAS_FIELD, USES, TESTS, parameters, returnType, comments, docstrings or other non-existent properties/relationships.
+ONLY use the node labels and relationships listed above.
+"""
+
+def translate_query(natural_language_query):
     """
-    The TranslationAgent uses an LLM (OpenAI GPT-4) to convert natural language queries
-    into Cypher queries for the knowledge graph.
+    Translate the user's natural language query into a Cypher query using the LLM.
+    We provide the SCHEMA_INFO as a system context so the LLM knows what is valid.
     """
+    logger.info(f"Translating query via LLM: {natural_language_query}")
 
-    def __init__(self, model="gpt-4"):
-        self.model = model
+    # Construct the prompt:
+    # First, present the schema as a system-level constraint.
+    # Then append the user’s query and instruct the LLM to produce a Cypher query aligned with the schema.
+    prompt = f"""{SCHEMA_INFO}
 
-    def translate_query(self, natural_language_query):
-        """
-        Calls an LLM model (GPT-4) to translate a natural language query into Cypher.
-        If the LLM doesn't produce a valid query, falls back to a default.
-        """
-        logger.info(f"Translating query via LLM: {natural_language_query}")
-        cypher_query = self._llm_translate_query(natural_language_query)
+User query: "{natural_language_query}"
 
-        # Basic validation
-        if not cypher_query.strip().lower().startswith("match"):
-            logger.warning("LLM did not return a valid Cypher query, using fallback.")
-            cypher_query = "MATCH (n) RETURN n LIMIT 10"
+Generate a Cypher query that uses only the available node labels, properties, and relationships described in the schema. Do not use any unavailable labels, properties, or relationships.
+"""
 
-        return cypher_query
+    # Here you call your LLM. This depends on your implementation. For example:
+    # cypher_query = call_llm_api(prompt)
+    # We'll just simulate a function you already have:
 
-    def _llm_translate_query(self, nl_query: str) -> str:
-        """
-        Calls OpenAI's ChatCompletion API with GPT-4 to translate the NL query.
-        """
-        prompt = [
-            {
-                "role": "system",
-                "content": (
-                    "You are an AI assistant that converts natural language questions "
-                    "about a code graph into Cypher queries. The code graph is stored in Neo4j. "
-                    "Return only the Cypher query without explanations."
-                )
-            },
-            {
-                "role": "user",
-                "content": nl_query
-            }
-        ]
+    cypher_query = call_llm_for_cypher(prompt)  # You must define or already have this function
+    logger.info("LLM produced Cypher query successfully.")
+    return cypher_query
 
-        try:
-            response = openai.ChatCompletion.create(
-                model=self.model,
-                messages=prompt,
-                temperature=0.1,
-                max_tokens=200,
-                system_message=(
-                    "You are an AI assistant that converts natural language questions about a code graph into Cypher queries. "
-                    "The code graph is stored in Neo4j. "
-                    "Available node labels: MODULE, CLASS, METHOD, FUNCTION, FIELD, GLOBAL_VARIABLE. "
-                    "Available relationships: CONTAINS, INHERITS, HAS_METHOD, HAS_FIELD, USES. "
-                    "MODULE nodes have a 'name' property to identify the module. "
-                    "Classes are linked to their module by a CONTAINS relationship: (m:MODULE)-[:CONTAINS]->(c:CLASS). "
-                    "Methods and fields are related to classes by HAS_METHOD and HAS_FIELD. "
-                    "Given a user query, produce a Cypher query that correctly uses these labels and relationships. "
-                    "Return only the Cypher query without explanations."
-                )
-            )
-            cypher_query = response["choices"][0]["message"]["content"].strip()
-            logger.info("LLM produced Cypher query successfully.")
-            return cypher_query
-        except Exception as e:
-            logger.error(f"Error calling OpenAI API: {e}")
-            # Fallback query
-            return "MATCH (n) RETURN n LIMIT 10"
+def call_llm_for_cypher(prompt):
+    # Implement your LLM call. For example, using openai or another service.
+    # Return the string of a generated Cypher query.
+    # This is a placeholder implementation.
+    return "MATCH (m:MODULE)-[:CONTAINS]->(c:CLASS) RETURN c LIMIT 10"

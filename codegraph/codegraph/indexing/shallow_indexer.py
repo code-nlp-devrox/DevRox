@@ -2,16 +2,13 @@ import os
 from ..python_parser.python_ast_parser import PythonASTParser
 from ..models.nodes import (
     create_module_node, create_class_node, create_method_node,
-    create_function_node, create_field_node, create_global_var_node,
-    create_note_node
+    create_function_node, create_global_var_node, create_note_node
 )
 from ..models.edges import (
-    create_contains_edge, create_has_method_edge, create_has_field_edge,
-    create_has_note_edge, create_calls_edge
+    create_contains_edge, create_has_method_edge, create_has_note_edge, create_calls_edge
 )
 from ..utils.logger import logger
 from ..indexing.deep_indexer import store_inheritance_info
-
 
 def shallow_index_codebase(conn, codebase_path, code_storage):
     parser = PythonASTParser(code_storage)
@@ -59,10 +56,7 @@ def shallow_index_codebase(conn, codebase_path, code_storage):
                         for callee in m["calls"]:
                             create_calls_edge(conn, m["name"], callee)
 
-                    # Fields
-                    for fld in c["fields"]:
-                        create_field_node(conn, fld, c["name"], fp)
-                        create_has_field_edge(conn, c["name"], fld)
+                    # Fields are removed since FIELD and HAS_FIELD are not in your schema
 
                 # FUNCTIONS at module level
                 for func in symbols["functions"]:
@@ -85,4 +79,3 @@ def shallow_index_codebase(conn, codebase_path, code_storage):
     # Store inheritance info for phase 2
     store_inheritance_info(inheritance_map)
     logger.info("Shallow indexing completed.")
-

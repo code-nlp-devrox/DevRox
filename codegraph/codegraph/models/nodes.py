@@ -2,7 +2,7 @@ import uuid
 
 def create_note_node(conn, text, kind):
     """
-    Creates a NOTE node with a unique uuid. We no longer rely on id().
+    Creates a NOTE node with a unique uuid.
     """
     note_uuid = str(uuid.uuid4())
     query = """
@@ -51,16 +51,11 @@ def create_function_node(conn, name, file_path, signature, code_ref):
         "code_ref": code_ref
     })
 
-def create_field_node(conn, name, class_name, file_path):
-    query = """
-    MERGE (fld:FIELD {name: $name, class: $class_name})
-    ON CREATE SET fld.file_path = $file_path
-    """
-    conn.execute(query, {"name": name, "class_name": class_name, "file_path": file_path})
-
 def create_global_var_node(conn, name, file_path):
     query = """
     MERGE (gv:GLOBAL_VARIABLE {name: $name})
     ON CREATE SET gv.file_path = $file_path
     """
     conn.execute(query, {"name": name, "file_path": file_path})
+
+# Removed create_field_node since FIELD is not in the schema.

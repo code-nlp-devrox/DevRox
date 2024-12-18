@@ -21,34 +21,12 @@ def create_has_method_edge(conn, class_name, method_name):
     """
     conn.execute(query, {"class_name": class_name, "method_name": method_name})
 
-def create_has_field_edge(conn, class_name, field_name):
-    query = """
-    MATCH (c:CLASS {name: $class_name}), (f:FIELD {name: $field_name, class:$class_name})
-    MERGE (c)-[:HAS_FIELD]->(f)
-    """
-    conn.execute(query, {"class_name": class_name, "field_name": field_name})
-
-def create_uses_edge(conn, user_label, user_name, used_label, used_name):
-    query = f"""
-    MATCH (u:{user_label} {{name:$user_name}})
-    MATCH (v:{used_label} {{name:$used_name}})
-    MERGE (u)-[:USES]->(v)
-    """
-    conn.execute(query, {"user_name": user_name, "used_name": used_name})
-
 def create_calls_edge(conn, caller_name, callee_name):
     query = """
     MATCH (caller:FUNCTION {name: $caller_name}), (callee:FUNCTION {name: $callee_name})
     MERGE (caller)-[:CALLS]->(callee)
     """
     conn.execute(query, {"caller_name": caller_name, "callee_name": callee_name})
-
-def create_tests_edge(conn, test_name, tested_name):
-    query = """
-    MATCH (test:FUNCTION {name: $test_name}), (target:FUNCTION {name: $tested_name})
-    MERGE (test)-[:TESTS]->(target)
-    """
-    conn.execute(query, {"test_name": test_name, "tested_name": tested_name})
 
 def create_has_note_edge(conn, symbol_name, symbol_label, note_uuid):
     """
@@ -60,3 +38,6 @@ def create_has_note_edge(conn, symbol_name, symbol_label, note_uuid):
     MERGE (s)-[:HAS_NOTE]->(n)
     """
     conn.execute(query, {"symbol_name": symbol_name, "uuid": note_uuid})
+
+# Removed create_has_field_edge, create_uses_edge, create_tests_edge since FIELD, USES, and TESTS
+# are not part of your schema.
