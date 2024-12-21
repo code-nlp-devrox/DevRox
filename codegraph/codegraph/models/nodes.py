@@ -1,9 +1,6 @@
 import uuid
 
 def create_note_node(conn, text, kind):
-    """
-    Creates a NOTE node with a unique uuid.
-    """
     note_uuid = str(uuid.uuid4())
     query = """
     CREATE (n:NOTE {uuid: $uuid, text: $text, kind: $kind})
@@ -12,12 +9,15 @@ def create_note_node(conn, text, kind):
     result = conn.execute(query, {"uuid": note_uuid, "text": text, "kind": kind})
     return result[0]["note_uuid"]
 
-def create_module_node(conn, name, file_path):
+def create_module_node(conn, name, file_path, code_ref):
+    """
+    Create a MODULE node. We now also store `code_ref` which could be the code snippet or a reference to it.
+    """
     query = """
     MERGE (m:MODULE {name: $name})
-    ON CREATE SET m.file_path = $file_path
+    ON CREATE SET m.file_path = $file_path, m.code_ref = $code_ref
     """
-    conn.execute(query, {"name": name, "file_path": file_path})
+    conn.execute(query, {"name": name, "file_path": file_path, "code_ref": code_ref})
 
 def create_class_node(conn, name, file_path, code_ref):
     query = """
@@ -58,4 +58,11 @@ def create_global_var_node(conn, name, file_path):
     """
     conn.execute(query, {"name": name, "file_path": file_path})
 
-# Removed create_field_node since FIELD is not in the schema.
+def create_import_node(conn, package_name):
+    """
+    Create a PACKAGE node representing an imported package.
+    """
+    query = """
+    MERGE (p:PACKAGE {name: $package_name})
+    """
+    conn.execute(query, {"package_name": package_name})

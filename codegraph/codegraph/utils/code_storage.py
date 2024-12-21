@@ -2,7 +2,6 @@ import os
 from ..config import CODE_SNIPPET_STORAGE_PATH
 from ..utils.logger import logger
 
-
 class CodeStorage:
     """Responsible for storing and retrieving code snippets referenced in the graph."""
 
@@ -33,3 +32,11 @@ class CodeStorage:
             return None
         with open(snippet_file, "r", encoding="utf-8") as sf:
             return sf.read()
+
+def read_file_content(file_path):
+
+    with open(file_path, 'r') as file:
+
+        content = file.read()
+
+    return content

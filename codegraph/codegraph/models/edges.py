@@ -29,9 +29,6 @@ def create_calls_edge(conn, caller_name, callee_name):
     conn.execute(query, {"caller_name": caller_name, "callee_name": callee_name})
 
 def create_has_note_edge(conn, symbol_name, symbol_label, note_uuid):
-    """
-    Link a NOTE to a symbol node using the uuid property.
-    """
     query = f"""
     MATCH (s:{symbol_label} {{name: $symbol_name}})
     MATCH (n:NOTE {{uuid: $uuid}})
@@ -39,5 +36,13 @@ def create_has_note_edge(conn, symbol_name, symbol_label, note_uuid):
     """
     conn.execute(query, {"symbol_name": symbol_name, "uuid": note_uuid})
 
-# Removed create_has_field_edge, create_uses_edge, create_tests_edge since FIELD, USES, and TESTS
-# are not part of your schema.
+def create_imports_edge(conn, module_name, package_name):
+    """
+    Create an IMPORTS edge from MODULE to PACKAGE.
+    """
+    query = """
+    MATCH (m:MODULE {name:$module_name})
+    MATCH (p:PACKAGE {name:$package_name})
+    MERGE (m)-[:IMPORTS]->(p)
+    """
+    conn.execute(query, {"module_name": module_name, "package_name": package_name})

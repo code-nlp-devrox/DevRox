@@ -1,40 +1,65 @@
-# storm_workflow.py
-from .codexgraph_expert import CodexgraphExpert
-from .perspective_agent import PerspectiveAgent
-
-class APIPerspective(PerspectiveAgent):
-    def initial_questions(self):
-        return ["list_classes", "list_functions"]
-
-    # Could add follow_up_questions logic if needed.
+from IPython.display import Markdown
+from .perspective_agent import ResearchGraphBuilder, InterviewGraphBuilder, Analyst
 
 class STORMWorkflow:
-    def __init__(self, conn, file_path):
+    def __init__(self, topic, conn, file_path, file_content):
+        self.topic = topic
         self.file_path = file_path
-        self.expert = CodexgraphExpert(conn)
-        self.perspectives = [APIPerspective("API", self.expert)]
-        # Add Architecture, Performance, Integration perspectives as needed.
+        self.file_content = file_content
+        self.conn = conn
+        self.thread = {"configurable": {"thread_id": "1"}}
+        self.analysts = [
+            Analyst(
+                name="Basic Documentation Inquirer",
+                role="Generic Documentation Interviewer",
+                description=(
+                    "Focuses on asking fundamental questions about how to generate generic, "
+                    "comprehensive documentation for the code file. Ensures all basic details "
+                    "are covered, from function usage to docstring presence."
+                )
+            ),
+            Analyst(
+                name="Repository Integration Analyst",
+                role="Repo-Significance Interviewer",
+                description=(
+                    "Determines how this file fits into the overall repository, its relevance, "
+                    "and the architectural relationships. Asks questions related to its broader "
+                    "significance in the project."
+                )
+            ),
+            Analyst(
+                name="Quality and Coverage Analyst",
+                role="Quality Improvement Interviewer",
+                description=(
+                    "Evaluates code standards, style guidelines, test coverage, and potential "
+                    "improvements. Ensures best practices are followed and that the file is "
+                    "adequately tested within the codebase."
+                )
+            )
+        ]
+        self.interview_graph = InterviewGraphBuilder(self.conn).compile()
+        self.research_graph = ResearchGraphBuilder(
+            self.interview_graph
+        ).compile()
 
     def run(self):
-        for p in self.perspectives:
-            p.ask_questions(self.file_path)
-        outline = self.synthesize_outline()
-        return outline
-
-    def synthesize_outline(self):
-        # Merge from all perspectives:
-        outline = {
-            "Introduction": f"This file at {self.file_path} ...",
-            "Classes": [],
-            "Functions": []
+        input_data = {
+            "file_path": self.file_path,
+            "file_content": self.file_content,
+            "analysts": self.analysts,
+            "topic": self.topic,
+            "conn": self.conn
         }
-        for p in self.perspectives:
-            for q, ans in p.gathered_info:
-                if q == "list_classes":
-                    # ans is a list of dict records from primary_agent
-                    # Suppose each record has {'name': 'ClassName', ...}
-                    outline["Classes"].extend([r['name'] for r in ans if 'name' in r])
-                elif q == "list_functions":
-                    outline["Functions"].extend([r['name'] for r in ans if 'name' in r])
 
-        return outline
+        for event in self.research_graph.stream(
+                input_data,
+                self.thread,
+                stream_mode="values"
+        ):
+            print("--Node--")
+            node_name = next(iter(event.keys()))
+            print(node_name)
+
+        final_state = self.research_graph.get_state(self.thread)
+        report = final_state.values.get('final_report')
+        Markdown(report)
