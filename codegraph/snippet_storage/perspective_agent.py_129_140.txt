@@ -1,0 +1,12 @@
+    def _write_section(self, state: InterviewState):
+        """Write a section based on the interview"""
+        interview = state["interview"]
+        context = state["context"]
+        analyst = state["analyst"]
+
+        system_message = section_writer_instructions.format(focus=analyst.description)
+        section = self.llm.invoke(
+            [SystemMessage(content=system_message)] +
+            [HumanMessage(content=f"Use this source to write your section: {interview}")]
+        )
+        return {"sections": [section.content]}

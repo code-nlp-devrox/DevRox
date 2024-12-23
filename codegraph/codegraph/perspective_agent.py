@@ -38,13 +38,14 @@ class InterviewState(MessagesState):
     max_num_turns: int
     context: Annotated[list, operator.add]
     analyst: Analyst
+    topic: str
     interview: str
     sections: list
 
 
 class ResearchGraphState(TypedDict):
     topic: str
-    analysts: List[Analyst]
+    analyst: Analyst
     sections: Annotated[list, operator.add]
     introduction: str
     content: str
@@ -65,8 +66,8 @@ class InterviewGraphBuilder:
         self.search_instructions = SystemMessage(content=search_instructions)
         self.answer_instructions = answer_instructions
         self.primary_agent = PrimaryAgent(conn)
-        self.iterative_pipeline = IterativePipeline(self.primary_agent, self.refinement_agent)
         self.refinement_agent = RefinementAgent()
+        self.iterative_pipeline = IterativePipeline(self.primary_agent, self.refinement_agent)
 
     def _setup_nodes(self):
         """Initialize all nodes for the interview graph"""
@@ -97,22 +98,18 @@ class InterviewGraphBuilder:
 
         system_message = self.question_instructions.format(
             goals=analyst.persona,
-            SCHEMA_INFO=SCHEMA_INFO
+            SCHEMA_INFO=SCHEMA_INFO,
+            topic=state["topic"]
         )
         question = self.llm.invoke([SystemMessage(content=system_message)] + messages)
         return {"messages": [question]}
 
     def _search_web(self, state: InterviewState):
-        """Retrieve docs from web search"""
+        """Retrieve docs from kg web search"""
         structured_llm = self.llm.with_structured_output(SearchQuery)
         search_query = structured_llm.invoke([self.search_instructions] + state['messages'])
         search_docs = self.iterative_pipeline.solve(search_query)
-
-        formatted_search_docs = "\n\n---\n\n".join(
-            [f'<Document href="{doc["url"]}"/>\n{doc["content"]}\n</Document>'
-             for doc in search_docs]
-        )
-        return {"context": [formatted_search_docs]}
+        return search_docs
 
     def _generate_answer(self, state: InterviewState):
         """Node to answer a question"""
@@ -120,7 +117,7 @@ class InterviewGraphBuilder:
         messages = state["messages"]
         context = state["context"]
 
-        system_message = answer_instructions.format(goals=analyst.persona, context=context)
+        system_message = answer_instructions.format(goals=analyst.persona, context=context, topic=state["topic"])
         answer = self.llm.invoke([SystemMessage(content=system_message)] + messages)
         answer.name = "expert"
         return {"messages": [answer]}
@@ -137,17 +134,17 @@ class InterviewGraphBuilder:
         context = state["context"]
         analyst = state["analyst"]
 
-        system_message = section_writer_instructions.format(focus=analyst.description)
+        system_message = section_writer_instructions.format(focus=analyst.description, topic=state["topic"])
         section = self.llm.invoke(
             [SystemMessage(content=system_message)] +
-            [HumanMessage(content=f"Use this source to write your section: {context}")]
+            [HumanMessage(content=f"Use this source to write your section: {interview}")]
         )
         return {"sections": [section.content]}
 
     def _route_messages(self, state: InterviewState, name: str = "expert"):
         """Route between question and answer"""
         messages = state["messages"]
-        max_num_turns = state.get('max_num_turns', 2)
+        max_num_turns = state.get('max_num_turns', 12)
 
         num_responses = len(
             [m for m in messages if isinstance(m, AIMessage) and m.name == name]
@@ -169,17 +166,17 @@ class InterviewGraphBuilder:
 
 
 class ResearchGraphBuilder:
-    def __init__(self, interview_graph):
+    def __init__(self, interview_graph_1):
         self.llm = ChatOpenAI(model="gpt-4", temperature=0)
         self.builder = StateGraph(ResearchGraphState)
         self.memory = MemorySaver()
-        self.interview_graph = interview_graph
+        self.interview_graph_1 = interview_graph_1
         self._setup_nodes()
         self._setup_edges()
 
     def _setup_nodes(self):
         """Initialize all nodes for the research graph"""
-        self.builder.add_node("conduct_interview", self.interview_graph)
+        self.builder.add_node("conduct_interview_1", self.interview_graph_1)
         self.builder.add_node("write_report", self._write_report)
         self.builder.add_node("write_introduction", self._write_introduction)
         self.builder.add_node("write_conclusion", self._write_conclusion)
@@ -187,38 +184,15 @@ class ResearchGraphBuilder:
 
     def _setup_edges(self):
         """Set up the flow between nodes"""
-        self.builder.add_edge(START, "create_analysts")
-        self.builder.add_edge("create_analysts", "human_feedback")
-        self.builder.add_edge("conduct_interview", "write_report")
-        self.builder.add_edge("conduct_interview", "write_introduction")
-        self.builder.add_edge("conduct_interview", "write_conclusion")
+        self.builder.add_edge(START, "conduct_interview_1")
+        self.builder.add_edge("conduct_interview_1", "write_report")
+        self.builder.add_edge("conduct_interview_1", "write_introduction")
+        self.builder.add_edge("conduct_interview_1", "write_conclusion")
         self.builder.add_edge(
             ["write_conclusion", "write_report", "write_introduction"],
             "finalize_report"
         )
         self.builder.add_edge("finalize_report", END)
-
-        self.builder.add_conditional_edges(
-            "human_feedback",
-            self._initiate_all_interviews,
-            ["create_analysts", "conduct_interview"]
-        )
-
-    def _initiate_all_interviews(self, state: ResearchGraphState):
-        """Initiate all interviews in parallel"""
-        human_analyst_feedback = state.get('human_analyst_feedback')
-        if human_analyst_feedback:
-            return "create_analysts"
-
-        topic = state["topic"]
-        return [
-            Send("conduct_interview", {
-                "analyst": analyst,
-                "messages": [
-                    HumanMessage(content=f"So you said you were writing an article on {topic}?")
-                ]
-            }) for analyst in state["analysts"]
-        ]
 
     def _write_report(self, state: ResearchGraphState):
         """Write the main report content"""
@@ -297,10 +271,7 @@ class ResearchGraphBuilder:
 
     def compile(self):
         """Compile the research graph"""
-        return self.builder.compile(
-            interrupt_before=['human_feedback'],
-            checkpointer=self.memory
-        )
+        return self.builder.compile()
 
     def visualize(self):
         """Generate a visual representation of the graph"""

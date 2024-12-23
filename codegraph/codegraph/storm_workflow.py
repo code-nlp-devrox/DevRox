@@ -13,9 +13,12 @@ class STORMWorkflow:
                 name="Basic Documentation Inquirer",
                 role="Generic Documentation Interviewer",
                 description=(
-                    "Focuses on asking fundamental questions about how to generate generic, "
+                    "Focuses on asking fundamental questions to generate generic, "
                     "comprehensive documentation for the code file. Ensures all basic details "
                     "are covered, from function usage to docstring presence."
+                    "Determines how this file fits into the overall repository, its relevance, "
+                    "and the architectural relationships. Asks questions related to its broader "
+                    "significance in the project."
                 )
             ),
             Analyst(
@@ -37,22 +40,26 @@ class STORMWorkflow:
                 )
             )
         ]
-        self.interview_graph = InterviewGraphBuilder(self.conn).compile()
+        self.interview_graph_1 = InterviewGraphBuilder(self.conn).compile()
+        self.interview_graph_2 = InterviewGraphBuilder(self.conn).compile()
+        self.interview_graph_3 = InterviewGraphBuilder(self.conn).compile()
         self.research_graph = ResearchGraphBuilder(
-            self.interview_graph
+            self.interview_graph_1
         ).compile()
 
     def run(self):
         input_data = {
             "file_path": self.file_path,
             "file_content": self.file_content,
-            "analysts": self.analysts,
             "topic": self.topic,
-            "conn": self.conn
+            "analyst": self.analysts[0]
         }
 
         for event in self.research_graph.stream(
-                input_data,
+                {
+                    "topic": self.topic,
+                    "analysts": self.analysts
+                },
                 self.thread,
                 stream_mode="values"
         ):

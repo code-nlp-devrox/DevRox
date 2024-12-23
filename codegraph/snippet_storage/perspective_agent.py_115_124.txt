@@ -1,0 +1,10 @@
+    def _generate_answer(self, state: InterviewState):
+        """Node to answer a question"""
+        analyst = state["analysts"][self.agent_number]
+        messages = state["messages"]
+        context = state["context"]
+
+        system_message = answer_instructions.format(goals=analyst.persona, context=context, topic=state["topic"])
+        answer = self.llm.invoke([SystemMessage(content=system_message)] + messages)
+        answer.name = "expert"
+        return {"messages": [answer]}

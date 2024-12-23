@@ -1,0 +1,11 @@
+    def _generate_question(self, state: InterviewState):
+        """Node to generate questions for Knowledge Graph"""
+        analyst = state["analyst"]
+        messages = state["messages"]
+
+        system_message = self.question_instructions.format(
+            goals=analyst.persona,
+            SCHEMA_INFO=SCHEMA_INFO
+        )
+        question = self.llm.invoke([SystemMessage(content=system_message)] + messages)
+        return {"messages": [question]}

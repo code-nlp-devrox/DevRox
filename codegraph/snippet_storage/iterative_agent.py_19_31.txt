@@ -1,0 +1,13 @@
+    def __init__(self,
+                 primary_agent,
+                 refinement_agent,
+                 max_iterations: int = 1,
+                 initial_backoff: float = 1.0,
+                 max_backoff: float = 8.0,
+                 sufficiency_callback: Optional[Callable[[List[Dict[str, Any]], Dict[str, Any]], bool]] = None):
+        self.primary_agent = primary_agent
+        self.refinement_agent = refinement_agent
+        self.max_iterations = max_iterations
+        self.initial_backoff = initial_backoff
+        self.max_backoff = max_backoff
+        self.sufficiency_callback = sufficiency_callback or self.default_sufficiency_callback

@@ -1,0 +1,13 @@
+    def _setup_edges(self):
+        """Set up the flow between nodes"""
+        self.builder.add_edge(START, "ask_question")
+        self.builder.add_edge("ask_question", "search_web")
+        self.builder.add_edge("search_web", "answer_question")
+        self.builder.add_edge("save_interview", "write_section")
+        self.builder.add_edge("write_section", END)
+
+        self.builder.add_conditional_edges(
+            "answer_question",
+            self._route_messages,
+            ['ask_question', 'save_interview']
+        )

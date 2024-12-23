@@ -1,0 +1,6 @@
+    def _search_web(self, state: InterviewState):
+        """Retrieve docs from kg web search"""
+        structured_llm = self.llm.with_structured_output(SearchQuery)
+        search_query = structured_llm.invoke([self.search_instructions] + state['messages'])
+        search_docs = self.iterative_pipeline.solve(search_query)
+        return search_docs

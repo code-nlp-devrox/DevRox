@@ -15,18 +15,21 @@ def shallow_index_codebase(conn, codebase_path, code_storage):
     inheritance_map = {}
 
     for root, dirs, files in os.walk(codebase_path):
-        for f in files:
-            if f.endswith(".py"):
-                with open("mymodule.py", "r") as f:
-                    source_code = f.read()
+        for py_file in files:
+            if py_file.endswith(".py"):
+                # Build the full path
+                fp = os.path.join(root, py_file)
 
-                fp = os.path.join(root, f)
+                # Now open `fp`
+                with open(fp, "r", encoding="utf-8") as f_obj:
+                    source_code = f_obj.read()
+
+                # Use parser on this file
                 symbols = parser.parse_file(fp)
 
                 # Create the MODULE node with its code
                 module_name = symbols["module"]
-                module_code = symbols.get("module_code", "")  # If parser provides it
-                create_module_node(conn, module_name, fp, module_code)
+                create_module_node(conn, module_name, fp, source_code)
 
                 # Associate notes at module level
                 for note_data in symbols["notes"]:

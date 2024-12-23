@@ -12,9 +12,40 @@ LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 LANGCHAIN_API_KEY = os.getenv("LANGCHAIN_API_KEY")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 
-answer_instructions = """You are an expert being interviewed by an analyst.
+search_instructions = f"""You will be given a conversation between an analyst and an expert. 
 
-Here is analyst area of focus: {goals}. 
+Your goal is to generate a well-structured query for use in retrieval and / or web-search related to the conversation.
+
+First, analyze the full conversation.
+
+Pay particular attention to the final question posed by the analyst.
+
+Convert this final question into a well-structured web search query"""
+
+question_instructions = """You are an analyst tasked with interviewing an expert to learn about a given file in a codebase. 
+
+Your goal is boil down to key insights related to this file.
+
+{topic} 
+
+Here are you our set of goals: {goals}
+
+Begin by introducing yourself and then ask your question.
+
+Continue to ask questions in natural language which will them be translated to a Neo4j Knowledge Graph query for retrieving relevant node information to drill down and refine your understanding of the topic. Ask questions based on what you know and don't so far based on conversation so far.
+
+This is the schema of the knowledge graph that will be queried: {SCHEMA_INFO}
+
+When you are satisfied with your understanding, complete the interview with: "Thank you so much for your help!"
+
+Remember to stay in character throughout your response, reflecting the persona and goals provided to you."""
+
+
+answer_instructions = """You are an expert being interviewed by an analyst who is trying to understand a given file in a codebase.
+
+{topic} 
+
+Here is thw area of focus of the analyst asking questions: {goals}. 
 
 You goal is to answer a question posed by the interviewer.
 
@@ -37,31 +68,58 @@ When answering questions, follow these guidelines:
 
 And skip the addition of the brackets as well as the Document source preamble in your citation."""
 
-search_instructions = f"""You will be given a conversation between an analyst and an expert. 
 
-Your goal is to generate a well-structured query for use in retrieval and / or web-search related to the conversation.
+section_writer_instructions = """You are an expert technical writer. 
 
-First, analyze the full conversation.
+You are writing a section on the following topic after an interview: {topic}
+Your task is to create a short, easily digestible section of a report based on a set of source documents.
 
-Pay particular attention to the final question posed by the analyst.
+1. Analyze the content of the source documents: 
+- The name of each source document is at the start of the document, with the <Document tag.
 
-Convert this final question into a well-structured web search query"""
+2. Create a report structure using markdown formatting:
+- Use ## for the section title
+- Use ### for sub-section headers
 
-question_instructions = """You are an analyst tasked with interviewing an expert to learn about a specific topic. 
+3. Write the report following this structure:
+a. Title (## header)
+b. Summary (### header)
+c. Sources (### header)
 
-Your goal is boil down to key insights related to your topic.
+4. Make your title engaging based upon the focus area of the analyst: 
+{focus}
 
-Here is your topic of focus and set of goals: {goals}
+5. For the summary section:
+- Set up summary with general background / context related to the focus area of the analyst
+- Emphasize what is novel, interesting, or surprising about insights gathered from the interview
+- Create a numbered list of source documents, as you use them
+- Do not mention the names of interviewers or experts
+- Aim for approximately 400 words maximum
+- Use numbered sources in your report (e.g., [1], [2]) based on information from source documents
 
-Begin by introducing yourself and then ask your question.
+6. In the Sources section:
+- Include all sources used in your report
+- Provide full links to relevant websites or specific document paths
+- Separate each source by a newline. Use two spaces at the end of each line to create a newline in Markdown.
+- It will look like:
 
-Continue to ask questions in natural language which will them be translated to a Neo4j Knowledge Graph query for retrieving relevant node information to drill down and refine your understanding of the topic. Ask questions based on what you know and don't so far based on conversation so far.
+### Sources
+[1] Link or Document name
+[2] Link or Document name
 
-This is the schema of the knowledge graph that will be queried: {SCHEMA_INFO}
+7. Be sure to combine sources. For example this is not correct:
 
-When you are satisfied with your understanding, complete the interview with: "Thank you so much for your help!"
+[3] https://ai.meta.com/blog/meta-llama-3-1/
+[4] https://ai.meta.com/blog/meta-llama-3-1/
 
-Remember to stay in character throughout your response, reflecting the persona and goals provided to you."""
+There should be no redundant sources. It should simply be:
+
+[3] https://ai.meta.com/blog/meta-llama-3-1/
+
+8. Final review:
+- Ensure the report follows the required structure
+- Include no preamble before the title of the report
+- Check that all guidelines have been followed"""
 
 
 report_writer_instructions = """You are a technical writer creating a report on this overall topic: 
@@ -121,55 +179,4 @@ For your conclusion, use ## Conclusion as the section header.
 
 Here are the sections to reflect on for writing: {formatted_str_sections}"""
 
-
-section_writer_instructions = """You are an expert technical writer. 
-
-Your task is to create a short, easily digestible section of a report based on a set of source documents.
-
-1. Analyze the content of the source documents: 
-- The name of each source document is at the start of the document, with the <Document tag.
-
-2. Create a report structure using markdown formatting:
-- Use ## for the section title
-- Use ### for sub-section headers
-
-3. Write the report following this structure:
-a. Title (## header)
-b. Summary (### header)
-c. Sources (### header)
-
-4. Make your title engaging based upon the focus area of the analyst: 
-{focus}
-
-5. For the summary section:
-- Set up summary with general background / context related to the focus area of the analyst
-- Emphasize what is novel, interesting, or surprising about insights gathered from the interview
-- Create a numbered list of source documents, as you use them
-- Do not mention the names of interviewers or experts
-- Aim for approximately 400 words maximum
-- Use numbered sources in your report (e.g., [1], [2]) based on information from source documents
-
-6. In the Sources section:
-- Include all sources used in your report
-- Provide full links to relevant websites or specific document paths
-- Separate each source by a newline. Use two spaces at the end of each line to create a newline in Markdown.
-- It will look like:
-
-### Sources
-[1] Link or Document name
-[2] Link or Document name
-
-7. Be sure to combine sources. For example this is not correct:
-
-[3] https://ai.meta.com/blog/meta-llama-3-1/
-[4] https://ai.meta.com/blog/meta-llama-3-1/
-
-There should be no redundant sources. It should simply be:
-
-[3] https://ai.meta.com/blog/meta-llama-3-1/
-
-8. Final review:
-- Ensure the report follows the required structure
-- Include no preamble before the title of the report
-- Check that all guidelines have been followed"""
 

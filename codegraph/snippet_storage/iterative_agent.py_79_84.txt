@@ -1,0 +1,6 @@
+    def _refine_question_on_error(self, question: str, error_message: str, context: Dict[str, Any]) -> str:
+        prompt = (
+            f"An error occurred: '{error_message}'. "
+            "Please simplify or modify the question to avoid errors and produce the correct, relevant graph results."
+        )
+        return self.refinement_agent.refine_query(prompt, context)

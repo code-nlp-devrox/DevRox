@@ -1,0 +1,14 @@
+    def store_code_snippet(self, filepath, start_line, end_line):
+        """Store code snippet and return a reference index."""
+        with open(filepath, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+        snippet = lines[start_line - 1:end_line]
+        snippet_str = "".join(snippet)
+
+        # Create a unique key
+        key = f"{os.path.basename(filepath)}_{start_line}_{end_line}.txt"
+        snippet_file = os.path.join(self.storage_path, key)
+        with open(snippet_file, "w", encoding="utf-8") as sf:
+            sf.write(snippet_str)
+        logger.debug(f"Stored code snippet for {filepath}:{start_line}-{end_line}")
+        return key

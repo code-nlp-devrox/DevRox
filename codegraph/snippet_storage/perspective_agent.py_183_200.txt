@@ -1,0 +1,18 @@
+    def _setup_edges(self):
+        """Set up the flow between nodes"""
+        self.builder.add_edge(START, "create_analysts")
+        self.builder.add_edge("create_analysts", "human_feedback")
+        self.builder.add_edge("conduct_interview", "write_report")
+        self.builder.add_edge("conduct_interview", "write_introduction")
+        self.builder.add_edge("conduct_interview", "write_conclusion")
+        self.builder.add_edge(
+            ["write_conclusion", "write_report", "write_introduction"],
+            "finalize_report"
+        )
+        self.builder.add_edge("finalize_report", END)
+
+        self.builder.add_conditional_edges(
+            "human_feedback",
+            self._initiate_all_interviews,
+            ["create_analysts", "conduct_interview"]
+        )

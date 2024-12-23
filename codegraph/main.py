@@ -24,7 +24,7 @@ def main():
     complete_cross_file_relationships(conn)
 
     file_path = "./codegraph/storm_workflow.py"
-    topic = "This is a codebase that generates a knowledge graph given a codebase by parsing it using a multi LLM Agent architecture. It then uses more agents in a workflow called storm to generate documentation for any given file using another multi-LLM agentic system."
+    topic = "This is a codebase that generates a knowledge graph given a codebase by parsing it using a multi LLM Agent architecture. It then uses more agents in a workflow called storm to generate documentation for any given file using another multi-LLM agentic system. The file path is ./codegraph/storm_workflow.py and the file name is storm_workflow"
     file_content = read_file_content(file_path)
     workflow = STORMWorkflow(topic, conn, file_path, file_content)
     outline = workflow.run()

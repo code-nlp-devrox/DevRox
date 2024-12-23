@@ -1,0 +1,6 @@
+class InterviewState(MessagesState):
+    max_num_turns: int
+    context: Annotated[list, operator.add]
+    analyst: Analyst
+    interview: str
+    sections: list
