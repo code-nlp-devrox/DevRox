@@ -2,7 +2,7 @@
         """Write a section based on the interview"""
         interview = state["interview"]
         context = state["context"]
-        analyst = state["analysts"][self.agent_number]
+        analyst = state["analyst"]
 
         system_message = section_writer_instructions.format(focus=analyst.description, topic=state["topic"])
         section = self.llm.invoke(

@@ -1,0 +1,23 @@
+def call_llm_for_cypher(messages):
+    """
+    Calls the OpenAI API (GPT-4) to produce a Cypher query given the schema and user query.
+    """
+    try:
+        response = openai.ChatCompletion.create(
+            model="gpt-4",
+            messages=messages,
+            temperature=0.0,  # reduce creativity, stick to facts
+            max_tokens=300,
+            n=1,
+            stop=None
+        )
+        # The LLM should return a Cypher query as a plain text.
+        # Extract the content of the assistant's message:
+        content = response["choices"][0]["message"]["content"].strip()
+        # Ideally, the LLM returns a query directly. If it adds explanation, you might need to parse out the query.
+        # We'll assume it returns a clean Cypher query.
+        return content
+    except Exception as e:
+        logger.error(f"Error calling LLM for cypher: {e}")
+        # Fallback to a simple query if there's an error
+        return "MATCH (m:MODULE)-[:CONTAINS]->(c:CLASS) RETURN c LIMIT 10"

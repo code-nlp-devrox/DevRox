@@ -7,9 +7,7 @@ class STORMWorkflow:
         self.file_path = file_path
         self.file_content = file_content
         self.conn = conn
-        self.thread = {"configurable": {"thread_id": "1"}}
-        self.analysts = [
-            Analyst(
+        self.analyst = Analyst(
                 name="Basic Documentation Inquirer",
                 role="Generic Documentation Interviewer",
                 description=(
@@ -20,26 +18,7 @@ class STORMWorkflow:
                     "and the architectural relationships. Asks questions related to its broader "
                     "significance in the project."
                 )
-            ),
-            Analyst(
-                name="Repository Integration Analyst",
-                role="Repo-Significance Interviewer",
-                description=(
-                    "Determines how this file fits into the overall repository, its relevance, "
-                    "and the architectural relationships. Asks questions related to its broader "
-                    "significance in the project."
-                )
-            ),
-            Analyst(
-                name="Quality and Coverage Analyst",
-                role="Quality Improvement Interviewer",
-                description=(
-                    "Evaluates code standards, style guidelines, test coverage, and potential "
-                    "improvements. Ensures best practices are followed and that the file is "
-                    "adequately tested within the codebase."
-                )
             )
-        ]
         self.interview_graph_1 = InterviewGraphBuilder(self.conn).compile()
         self.interview_graph_2 = InterviewGraphBuilder(self.conn).compile()
         self.interview_graph_3 = InterviewGraphBuilder(self.conn).compile()
@@ -52,21 +31,20 @@ class STORMWorkflow:
             "file_path": self.file_path,
             "file_content": self.file_content,
             "topic": self.topic,
-            "analyst": self.analysts[0]
+            "analyst": self.analyst
         }
 
         for event in self.research_graph.stream(
                 {
                     "topic": self.topic,
-                    "analysts": self.analysts
+                    "analyst": self.analyst
                 },
-                self.thread,
                 stream_mode="values"
         ):
             print("--Node--")
             node_name = next(iter(event.keys()))
             print(node_name)
 
-        final_state = self.research_graph.get_state(self.thread)
+        final_state = self.research_graph.get_state()
         report = final_state.values.get('final_report')
         Markdown(report)

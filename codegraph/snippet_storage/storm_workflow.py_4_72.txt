@@ -55,7 +55,7 @@ class STORMWorkflow:
         for event in self.research_graph.stream(
                 {
                     "topic": self.topic,
-                    "analysts": self.analysts
+                    "analyst": self.analysts[0]
                 },
                 self.thread,
                 stream_mode="values"

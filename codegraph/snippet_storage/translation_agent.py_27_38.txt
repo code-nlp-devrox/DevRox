@@ -1,0 +1,12 @@
+def translate_query(natural_language_query):
+    """
+    Translate the user's natural language query into a Cypher query using the LLM.
+    We provide the SCHEMA_INFO as a system context so the LLM knows what is valid.
+    """
+    logger.info(f"Translating query via LLM: {natural_language_query}")
+
+    prompt_messages = f'User query in natural language: "{natural_language_query}"\n\nGenerate a Cypher query that uses only the available node labels, properties, and relationships described in the schema. Do not use any unavailable labels, properties, or relationships. Only retrieve things that are asked for in the natural language question by the user. This is the schema of the knowledge graph - {SCHEMA_INFO}.'
+
+    cypher_query = call_llm_for_cypher(prompt_messages)
+    logger.info(f"LLM produced Cypher query successfully: {cypher_query} for prompt message: {prompt_messages}")
+    return cypher_query

@@ -1,6 +1,6 @@
 class ResearchGraphState(TypedDict):
     topic: str
-    analysts: List[Analyst]
+    analyst: Analyst
     sections: Annotated[list, operator.add]
     introduction: str
     content: str

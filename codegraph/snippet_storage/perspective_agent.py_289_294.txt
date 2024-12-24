@@ -1,6 +1,0 @@
-    def compile(self):
-        """Compile the research graph"""
-        return self.builder.compile(
-            interrupt_before=['human_feedback'],
-            checkpointer=self.memory
-        )

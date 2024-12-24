@@ -9,7 +9,6 @@ from langgraph.checkpoint.memory import MemorySaver
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.graph import MessagesState
 from langchain_core.messages import get_buffer_string
-from langgraph.constants import Send
 from .agents.primary_agent import PrimaryAgent
 from .agents.refinement_agent import RefinementAgent
 from .agents.translation_agent import SCHEMA_INFO
@@ -102,6 +101,7 @@ class InterviewGraphBuilder:
             topic=state["topic"]
         )
         question = self.llm.invoke([SystemMessage(content=system_message)] + messages)
+        print(question)
         return {"messages": [question]}
 
     def _search_web(self, state: InterviewState):
@@ -109,7 +109,7 @@ class InterviewGraphBuilder:
         structured_llm = self.llm.with_structured_output(SearchQuery)
         search_query = structured_llm.invoke([self.search_instructions] + state['messages'])
         search_docs = self.iterative_pipeline.solve(search_query)
-        return search_docs
+        return {"context": [search_docs]}
 
     def _generate_answer(self, state: InterviewState):
         """Node to answer a question"""
@@ -120,6 +120,7 @@ class InterviewGraphBuilder:
         system_message = answer_instructions.format(goals=analyst.persona, context=context, topic=state["topic"])
         answer = self.llm.invoke([SystemMessage(content=system_message)] + messages)
         answer.name = "expert"
+        print(answer)
         return {"messages": [answer]}
 
     def _save_interview(self, state: InterviewState):

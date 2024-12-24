@@ -1,5 +1,5 @@
-    def _write_introduction(self, state: ResearchGraphState):
-        """Write the report introduction"""
+    def _write_conclusion(self, state: ResearchGraphState):
+        """Write the report conclusion"""
         sections = state["sections"]
         topic = state["topic"]
         formatted_str_sections = "\n\n".join([f"{section}" for section in sections])
@@ -8,8 +8,8 @@
             topic=topic,
             formatted_str_sections=formatted_str_sections
         )
-        intro = self.llm.invoke(
+        conclusion = self.llm.invoke(
             [instructions] +
-            [HumanMessage(content="Write the report introduction")]
+            [HumanMessage(content="Write the report conclusion")]
         )
-        return {"introduction": intro.content}
+        return {"conclusion": conclusion.content}
