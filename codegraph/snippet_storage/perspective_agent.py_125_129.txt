@@ -1,5 +1,0 @@
-    def _save_interview(self, state: InterviewState):
-        """Save interviews"""
-        messages = state["messages"]
-        interview = get_buffer_string(messages)
-        return {"interview": interview}

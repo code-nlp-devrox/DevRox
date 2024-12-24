@@ -1,5 +1,5 @@
     def __init__(self, conn):
-        self.llm = ChatOpenAI(model="gpt-4", temperature=0)
+        self.llm = ChatOpenAI(model="gpt-4o", temperature=0)
         self.builder = StateGraph(InterviewState)
         self.memory = MemorySaver()
         self.conn = conn

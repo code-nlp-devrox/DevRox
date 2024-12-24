@@ -1,0 +1,14 @@
+def create_function_node(conn, name, file_path, signature, code):
+    """
+    Create a FUNCTION node with the entire function code.
+    """
+    query = """
+    MERGE (f:FUNCTION {name: $name})
+    ON CREATE SET f.file_path = $file_path, f.signature = $signature, f.code = $code
+    """
+    conn.execute(query, {
+        "name": name,
+        "file_path": file_path,
+        "signature": signature,
+        "code": code
+    })

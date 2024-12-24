@@ -55,7 +55,7 @@ class ResearchGraphState(TypedDict):
 # Graph Builder Classes
 class InterviewGraphBuilder:
     def __init__(self, conn):
-        self.llm = ChatOpenAI(model="gpt-4", temperature=0)
+        self.llm = ChatOpenAI(model="gpt-4o", temperature=0)
         self.builder = StateGraph(InterviewState)
         self.memory = MemorySaver()
         self.conn = conn
@@ -101,7 +101,7 @@ class InterviewGraphBuilder:
             topic=state["topic"]
         )
         question = self.llm.invoke([SystemMessage(content=system_message)] + messages)
-        print(question)
+        print(f"Interview Question: {question.content}")
         return {"messages": [question]}
 
     def _search_web(self, state: InterviewState):
@@ -120,7 +120,7 @@ class InterviewGraphBuilder:
         system_message = answer_instructions.format(goals=analyst.persona, context=context, topic=state["topic"])
         answer = self.llm.invoke([SystemMessage(content=system_message)] + messages)
         answer.name = "expert"
-        print(answer)
+        print(f"Interview Answer: {answer.content}")
         return {"messages": [answer]}
 
     def _save_interview(self, state: InterviewState):
@@ -168,7 +168,7 @@ class InterviewGraphBuilder:
 
 class ResearchGraphBuilder:
     def __init__(self, interview_graph_1):
-        self.llm = ChatOpenAI(model="gpt-4", temperature=0)
+        self.llm = ChatOpenAI(model="gpt-4o", temperature=0)
         self.builder = StateGraph(ResearchGraphState)
         self.memory = MemorySaver()
         self.interview_graph_1 = interview_graph_1
@@ -272,7 +272,7 @@ class ResearchGraphBuilder:
 
     def compile(self):
         """Compile the research graph"""
-        return self.builder.compile()
+        return self.builder.compile(checkpointer=MemorySaver())
 
     def visualize(self):
         """Generate a visual representation of the graph"""

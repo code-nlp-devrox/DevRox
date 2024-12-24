@@ -1,6 +1,6 @@
 class ResearchGraphBuilder:
     def __init__(self, interview_graph_1):
-        self.llm = ChatOpenAI(model="gpt-4", temperature=0)
+        self.llm = ChatOpenAI(model="gpt-4o", temperature=0)
         self.builder = StateGraph(ResearchGraphState)
         self.memory = MemorySaver()
         self.interview_graph_1 = interview_graph_1
@@ -104,7 +104,7 @@ class ResearchGraphBuilder:
 
     def compile(self):
         """Compile the research graph"""
-        return self.builder.compile()
+        return self.builder.compile(checkpointer=MemorySaver())
 
     def visualize(self):
         """Generate a visual representation of the graph"""

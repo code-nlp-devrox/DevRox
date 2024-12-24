@@ -1,0 +1,10 @@
+def create_imports_edge(conn, module_name, package_name):
+    """
+    (MODULE)-[:IMPORTS]->(PACKAGE)
+    """
+    query = """
+    MATCH (m:MODULE {name:$module_name})
+    MATCH (p:PACKAGE {name:$package_name})
+    MERGE (m)-[:IMPORTS]->(p)
+    """
+    conn.execute(query, {"module_name": module_name, "package_name": package_name})

@@ -1,6 +1,0 @@
-def create_global_var_node(conn, name, file_path):
-    query = """
-    MERGE (gv:GLOBAL_VARIABLE {name: $name})
-    ON CREATE SET gv.file_path = $file_path
-    """
-    conn.execute(query, {"name": name, "file_path": file_path})

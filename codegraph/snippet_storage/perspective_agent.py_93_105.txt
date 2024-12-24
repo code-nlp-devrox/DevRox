@@ -9,5 +9,5 @@
             topic=state["topic"]
         )
         question = self.llm.invoke([SystemMessage(content=system_message)] + messages)
-        print(question)
+        print(f"Interview Question: {question.content}")
         return {"messages": [question]}

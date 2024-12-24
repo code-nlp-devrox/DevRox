@@ -7,5 +7,5 @@
         system_message = answer_instructions.format(goals=analyst.persona, context=context, topic=state["topic"])
         answer = self.llm.invoke([SystemMessage(content=system_message)] + messages)
         answer.name = "expert"
-        print(answer)
+        print(f"Interview Answer: {answer.content}")
         return {"messages": [answer]}
