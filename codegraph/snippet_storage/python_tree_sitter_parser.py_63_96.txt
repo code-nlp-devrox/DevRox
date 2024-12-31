@@ -1,0 +1,34 @@
+    def _extract_symbols(self, node, symbols, source_code, filepath):
+        """
+        Recursively traverse the tree-sitter AST, looking for relevant node types:
+          - import_statement
+          - import_from_statement
+          - class_definition
+          - function_definition
+          - assignment (for globals)
+          - docstrings or comments (optional)
+        """
+        for child in node.children:
+            node_type = child.type
+
+            if node_type == "import_statement":
+                self._parse_import_statement(child, symbols, source_code)
+            elif node_type == "import_from_statement":
+                self._parse_import_from_statement(child, symbols, source_code)
+            elif node_type == "class_definition":
+                class_info = self._parse_class(child, filepath, source_code)
+                symbols["classes"].append(class_info)
+            elif node_type == "function_definition":
+                func_info = self._parse_function(child, filepath, source_code)
+                symbols["functions"].append(func_info)
+            elif node_type == "expression_statement":
+                # Could sometimes catch docstrings or top-level expressions
+                # but we need to see if it's a string (docstring) or assignment
+                self._maybe_parse_docstring(child, symbols, source_code)
+            elif node_type == "assignment":
+                # Possibly a global var
+                globals_list = self._parse_global_vars(child, source_code)
+                symbols["globals"].extend(globals_list)
+
+            # Recurse
+            self._extract_symbols(child, symbols, source_code, filepath)

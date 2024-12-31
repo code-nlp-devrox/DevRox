@@ -1,0 +1,5 @@
+        async def test():
+            def sum():
+                pass
+            if 1:
+                await someobj()

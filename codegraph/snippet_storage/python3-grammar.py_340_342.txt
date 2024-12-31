@@ -1,0 +1,3 @@
+        def foo():
+            # verify statements that end with semi-colons
+            x = 1; pass; del x;

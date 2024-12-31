@@ -1,0 +1,3 @@
+    def testBreakStmt(self):
+        # 'break'
+        while 1: break

@@ -1,0 +1,3 @@
+        def fbad():
+            # x: int
+            print(x)

@@ -1,0 +1,22 @@
+def create_direct_symbol_import_edge(conn, importer_module, imported_symbol_name, imported_symbol_label, declared_in_module):
+    """
+    Creates a direct edge from (MODULE)-[:IMPORTS]->(CLASS|FUNCTION|GLOBAL_VARIABLE)
+    for 'from other_module import SomeSymbol'.
+
+    We match the symbol by (imported_symbol_label { name: imported_symbol_name, declared_in: declared_in_module }).
+
+    Example usage:
+        create_direct_symbol_import_edge(
+           conn, "auth_service", "UserModel", "CLASS", "models.user_module"
+        )
+    """
+    query = f"""
+    MATCH (m:MODULE {{name: $importer_module}})
+    MATCH (sym:{imported_symbol_label} {{name: $imported_symbol_name, declared_in: $declared_in_module}})
+    MERGE (m)-[:IMPORTS]->(sym)
+    """
+    conn.execute(query, {
+        "importer_module": importer_module,
+        "imported_symbol_name": imported_symbol_name,
+        "declared_in_module": declared_in_module
+    })

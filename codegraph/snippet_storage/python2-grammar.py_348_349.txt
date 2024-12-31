@@ -1,0 +1,2 @@
+        def tellme(file=None):
+            print >> file, 'goodbye universe'

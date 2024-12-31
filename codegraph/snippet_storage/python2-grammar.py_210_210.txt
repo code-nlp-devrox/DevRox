@@ -1,0 +1,1 @@
+        def d21v(a, b, c=1, *rest): pass

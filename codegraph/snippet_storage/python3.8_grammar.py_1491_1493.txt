@@ -1,0 +1,3 @@
+            def __imatmul__(self, o):
+                self.other = o
+                return self

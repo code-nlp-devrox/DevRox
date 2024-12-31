@@ -11,7 +11,7 @@ class RefinementAgent:
     def __init__(self):
         self.llm = ChatOpenAI(model="gpt-4o", temperature=0)
 
-    def refine_query(self, prompt, context):
+    def refine_query(self, question, error_message):
         """
         Uses the LLM to refine the query or instructions based on the provided prompt and context.
         Prompt might include info on previous attempts or empty results.

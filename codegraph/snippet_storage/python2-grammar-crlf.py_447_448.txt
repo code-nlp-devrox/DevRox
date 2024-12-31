@@ -1,0 +1,2 @@
+    def testYield(self):
+        check_syntax_error(self, "class foo:yield 1")

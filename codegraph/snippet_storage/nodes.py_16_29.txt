@@ -1,0 +1,14 @@
+def create_module_node(conn, module_name, file_path, code):
+    """
+    Create a MODULE node, storing the entire file's code.
+    """
+    query = """
+    MERGE (m:MODULE {name: $module_name})
+    ON CREATE SET m.file_path = $file_path,
+                  m.code = $code
+    """
+    conn.execute(query, {
+        "module_name": module_name,
+        "file_path": file_path,
+        "code": code
+    })

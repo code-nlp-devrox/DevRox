@@ -1,0 +1,15 @@
+    def _write_introduction(self, state: ResearchGraphState):
+        """Write the report introduction"""
+        sections = state["sections"]
+        topic = state["topic"]
+        formatted_str_sections = "\n\n".join([f"{section}" for section in sections])
+
+        instructions = intro_conclusion_instructions.format(
+            topic=topic,
+            formatted_str_sections=formatted_str_sections
+        )
+        intro = self.llm.invoke(
+            [instructions] +
+            [HumanMessage(content="Write the report introduction")]
+        )
+        return {"introduction": intro.content}

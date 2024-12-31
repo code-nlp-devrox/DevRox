@@ -1,0 +1,15 @@
+def main():
+    logger.info("Starting CODEXGRAPH system initialization...")
+    load_dotenv()
+    conn = Neo4jConnection()
+    schema_mgr = SchemaManager(conn)
+    schema_mgr.create_constraints()
+
+    code_storage = CodeStorage()
+
+    # Phase 1: Shallow indexing
+    shallow_index_codebase(conn, CODEBASE_PATH, code_storage)
+
+    # Phase 2: Deep indexing
+    complete_cross_file_relationships(conn)
+    conn.close()

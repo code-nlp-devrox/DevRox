@@ -1,0 +1,17 @@
+def create_function_node(conn, func_name, file_path, module_name, signature, code):
+    """
+    Create a FUNCTION node with a declared_in property for the module.
+    """
+    query = """
+    MERGE (f:FUNCTION {name: $func_name, declared_in: $module_name})
+    ON CREATE SET f.file_path = $file_path,
+                  f.signature = $signature,
+                  f.code = $code
+    """
+    conn.execute(query, {
+        "func_name": func_name,
+        "module_name": module_name,
+        "file_path": file_path,
+        "signature": signature,
+        "code": code
+    })

@@ -1,6 +1,6 @@
 def create_contains_edge(conn, container_name, container_label, contained_name, contained_label):
     """
-    (MODULE)-[:CONTAINS]->(CLASS|FUNCTION|GLOBAL_VARIABLE)
+    (MODULE)-[:CONTAINS]->(CLASS|FUNCTION|METHOD|GLOBAL_VARIABLE)
     """
     query = f"""
     MATCH (cnt:{container_label} {{name: $container_name}})

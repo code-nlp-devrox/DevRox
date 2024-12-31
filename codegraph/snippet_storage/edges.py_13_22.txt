@@ -1,0 +1,10 @@
+def create_inherits_edge(conn, child_class_name, parent_class_name):
+    """
+    (CLASS)-[:INHERITS]->(CLASS)
+    """
+    query = """
+    MATCH (child:CLASS {name: $child_name})
+    MATCH (parent:CLASS {name: $parent_name})
+    MERGE (child)-[:INHERITS]->(parent)
+    """
+    conn.execute(query, {"child_name": child_class_name, "parent_name": parent_class_name})

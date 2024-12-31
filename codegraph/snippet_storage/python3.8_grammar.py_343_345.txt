@@ -1,0 +1,3 @@
+            class Cbad2(C):
+                # x: int
+                x.y: list = []

@@ -11,6 +11,90 @@ CODE_SNIPPET_STORAGE_PATH = os.getenv("CODE_SNIPPET_STORAGE_PATH", "./snippet_st
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 LANGCHAIN_API_KEY = os.getenv("LANGCHAIN_API_KEY")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+LANGCHAIN_TRACING_V2 = os.getenv("LANGCHAIN_TRACING_V2")
+
+retrieval_error_str = "Having trouble retrieving relevant context from Knowledge Graph for this question. Please ask a different question to broaden your understanding of the file."
+
+# A detailed schema of the KG
+SCHEMA_INFO = """
+# Neo4j Knowledge Graph Schema
+
+This schema covers a Python codebase, storing entire code on each relevant node and capturing cross-file references so you can query the entire codebase holistically.
+
+Nodes
+1. MODULE
+name (string): A human-readable name or identifier for the module (often the file stem).
+file_path (string): The full filesystem path to the .py file.
+code (string): The entire source code for the file.
+docstring (optional string): The top-level docstring if it exists.
+Purpose:
+Represents a single .py file. Storing the entire file content makes it possible to reconstruct or analyze the code in detail.
+
+2. CLASS
+name (string): The class name (e.g., MyClass).
+file_path (string): The file path to the module in which it’s defined.
+code (string): The entire code snippet representing this class, including its definition body.
+docstring (optional string): The docstring if present inside the class.
+Purpose:
+Captures a Python class, including its body. The file_path helps you locate which module the class belongs to; the name identifies the symbol in queries.
+
+3. METHOD
+name (string): The method name (e.g., some_method).
+class (string): The name of the class that owns this method.
+file_path (string): The file path for the module containing this class and method.
+signature (string): The method’s signature (parameters, default values, etc.).
+code (string): The entire code of the method body.
+docstring (optional string): Docstring if defined within the method.
+Purpose:
+Represents an individual method inside a class, storing the entire body for analysis or documentation.
+
+4. FUNCTION
+name (string): The function’s name.
+file_path (string): The file path for the module in which it’s defined.
+signature (string): The function’s signature.
+code (string): The entire function code.
+docstring (optional string): The function-level docstring if present.
+Purpose:
+Captures a top-level or nested function, including its parameters and body.
+
+5. GLOBAL_VARIABLE
+name (string): The variable name (e.g., CONFIG).
+file_path (string): The file path for the module in which it’s defined.
+code (optional string): If you’d like to store the exact line(s) or snippet where it’s declared.
+Purpose:
+Represents any global or module-level variable. Optional code storage if you parse the exact snippet.
+
+6. PACKAGE
+name (string): The name of an external package or internal module, e.g. "requests", "numpy", etc.
+Purpose:
+When a module imports a library, this node is used to represent that package.
+
+7. NOTE
+uuid (string): Unique identifier (often a UUID).
+text (string): The textual content (could be a docstring, comment, or annotation).
+kind (string): The note’s classification (e.g., "docstring", "comment", "TODO", etc.).
+Purpose:
+Allows attaching any note/comment to a node (module, class, function, method, etc.) for extra context.
+
+Relationships
+1. (MODULE)-[:CONTAINS]->(CLASS|FUNCTION|GLOBAL_VARIABLE)
+Meaning:
+A .py file contains classes, functions, and global variables.
+m:MODULE --> CONTAINS --> c:CLASS m:MODULE --> CONTAINS --> f:FUNCTION m:MODULE --> CONTAINS --> gv:GLOBAL_VARIABLE
+
+2. (CLASS)-[:HAS_METHOD]->(METHOD)
+Meaning: A class owns these methods. c:CLASS --> HAS_METHOD --> meth:METHOD
+
+3. (CLASS)-[:INHERITS]->(CLASS)
+Meaning: Indicates inheritance. You can also store edges for multiple parents if you parse them. c_child:CLASS --> INHERITS --> c_parent:CLASS
+
+4. (ANY node)-[:HAS_NOTE]->(NOTE)
+Meaning: Attach docstrings, comments, or other “notes” to any node. Meaning: node --> HAS_NOTE --> n:NOTE
+
+5. (MODULE)-[:IMPORTS]->(PACKAGE|MODULE)
+Meaning: These packages can refer to internal modules in the codebase or external libraries. Indicates the top-level import statement. 
+"""
+
 
 search_instructions = f"""You will be given a conversation between an analyst and an expert. 
 
@@ -45,7 +129,7 @@ answer_instructions = """You are an expert being interviewed by an analyst who i
 
 {topic} 
 
-Here is thw area of focus of the analyst asking questions: {goals}. 
+Here is the area of focus of the analyst asking questions: {goals}. 
 
 You goal is to answer a question posed by the interviewer.
 

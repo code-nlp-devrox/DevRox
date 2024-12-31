@@ -1,0 +1,42 @@
+    def _parse_class(self, node, filepath, source_code):
+        """
+        (class_definition
+          name: (identifier)
+          superclasses: (argument_list)??
+          body: (block)
+        """
+        # naive parse: find 'identifier' child => class name
+        class_name = ""
+        class_docstring = None
+        inheritance = []
+
+        # line numbers for storing code snippet
+        start_line = node.start_point[0] + 1  # Tree-sitter is 0-based
+        end_line = node.end_point[0] + 1
+
+        for child in node.children:
+            if child.type == "identifier":
+                class_name = self._node_text(child, source_code)
+            elif child.type == "argument_list":
+                # gather the bases
+                inheritance = self._parse_inheritance(child, source_code)
+
+        # store the snippet
+        code_ref = self.code_storage.store_code_snippet(filepath, start_line, end_line)
+
+        # We also want to parse methods and fields inside the block => handled in `_extract_symbols`, or here
+        # For demonstration, let's let `_extract_symbols` handle recursion. We'll store them later in the final pass
+        methods = []   # We'll fill in shallow_indexer if we want
+        fields = []
+        notes = []
+        # We won't do docstring extraction for classes here, or do a basic approach:
+        # Possibly if the first statement in the block is a string => docstring
+
+        return {
+            "name": class_name,
+            "methods": methods,    # we won't fill it at parse-time, or you can do a deeper approach
+            "fields": fields,
+            "inheritance": inheritance,
+            "code_ref": code_ref,
+            "notes": notes
+        }

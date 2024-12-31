@@ -1,0 +1,1 @@
+        class Ham(Spam): pass

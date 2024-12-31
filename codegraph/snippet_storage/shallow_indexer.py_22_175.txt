@@ -1,0 +1,154 @@
+def shallow_index_codebase(conn, codebase_path, code_storage):
+    parser = PythonASTParser(code_storage)
+
+    # We'll collect these maps for cross-file (deep) indexing
+    inheritance_map = {}
+    calls_map = {}
+    uses_map = {}
+
+    # This will track internal imports that specify a direct symbol:
+    #   unresolved_internal_imports[module_name] = [
+    #       { "imported_module": "myapp.agents", "symbol": "RefinementAgent" },
+    #       ...
+    #   ]
+    unresolved_internal_imports = {}
+
+    # Gather all module names first
+    discovered_module_names = set()
+    for root, dirs, files in os.walk(codebase_path):
+        for file_name in files:
+            if file_name.endswith(".py"):
+                fp = os.path.join(root, file_name)
+                symbols = parser.parse_file(fp)
+                discovered_module_names.add(symbols["module"])
+
+    # Now do the shallow indexing
+    for root, dirs, files in os.walk(codebase_path):
+        for file_name in files:
+            if file_name.endswith(".py"):
+                fp = os.path.join(root, file_name)
+
+                # Read entire module source
+                with open(fp, "r", encoding="utf-8") as f_obj:
+                    entire_source = f_obj.read()
+
+                # Parse file
+                symbols = parser.parse_file(fp)
+                module_name = symbols["module"]
+
+                # Create MODULE node
+                create_module_node(conn, module_name, fp, entire_source)
+
+                # Attach notes at module level
+                for note_data in symbols.get("notes", []):
+                    note_uuid = create_note_node(conn, note_data["text"], note_data["kind"])
+                    create_has_note_edge(conn, module_name, "MODULE", note_uuid)
+
+                # Imports
+                imports = symbols.get("imports", [])
+                for imp in imports:
+                    if isinstance(imp, dict):
+                        lib_name = imp["name"]  # e.g. "myapp.agents"
+                        import_type = imp["type"]  # e.g. "from", "direct"
+                        alias = imp.get("alias")
+                        is_from_import = imp.get("is_from", False)
+                        imported_symbol = imp.get("symbol")  # e.g. "RefinementAgent"
+
+                        is_internal = check_if_internal(lib_name, discovered_module_names)
+
+                        if is_internal:
+                            # We do a high-level module-to-module import edge
+                            create_imports_edge(
+                                conn,
+                                module_name,
+                                lib_name,
+                                imported_symbol=imported_symbol,
+                                is_internal=True
+                            )
+                            # If there's a specific symbol, store it for second-pass resolution
+                            if imported_symbol:
+                                unresolved_internal_imports.setdefault(module_name, []).append({
+                                    "imported_module": lib_name,
+                                    "symbol": imported_symbol
+                                })
+                        else:
+                            # External
+                            create_library_node(conn, lib_name, import_type=import_type, alias=alias, is_from_import=is_from_import)
+                            create_imports_edge(conn, module_name, lib_name, imported_symbol=imported_symbol, is_internal=False)
+
+                    else:
+                        # old format: string import
+                        lib_name = str(imp)
+                        is_internal = check_if_internal(lib_name, discovered_module_names)
+                        if is_internal:
+                            create_imports_edge(conn, module_name, lib_name, is_internal=True)
+                        else:
+                            create_library_node(conn, lib_name)
+                            create_imports_edge(conn, module_name, lib_name, is_internal=False)
+
+                # Classes
+                for c in symbols.get("classes", []):
+                    class_code = c.get("code", "")
+                    class_name = c["name"]
+
+                    create_class_node(conn, class_name, fp, module_name, class_code)
+                    create_contains_edge(conn, module_name, "MODULE", class_name, "CLASS")
+
+                    # Notes
+                    for note_data in c.get("notes", []):
+                        note_uuid = create_note_node(conn, note_data["text"], note_data["kind"])
+                        create_has_note_edge(conn, class_name, "CLASS", note_uuid)
+
+                    # Inheritance
+                    if c.get("inheritance"):
+                        inheritance_map[class_name] = c["inheritance"]
+
+                    # Methods
+                    for m in c.get("methods", []):
+                        method_code = m.get("code", "")
+                        method_name = m["name"]
+
+                        create_method_node(conn, method_name, class_name, fp, m["signature"], method_code)
+                        create_has_method_edge(conn, class_name, method_name)
+
+                        for note_data in m.get("notes", []):
+                            note_uuid = create_note_node(conn, note_data["text"], note_data["kind"])
+                            create_has_note_edge(conn, method_name, "METHOD", note_uuid)
+
+                        # Calls
+                        for callee in m.get("calls", []):
+                            create_calls_edge(conn, method_name, callee)
+
+                        # Uses
+                        for used in m.get("uses", []):
+                            create_uses_edge(conn, "METHOD", method_name, used["label"], used["name"])
+
+                # Functions
+                for func in symbols.get("functions", []):
+                    func_code = func.get("code", "")
+                    func_name = func["name"]
+                    create_function_node(conn, func_name, fp, module_name, func["signature"], func_code)
+                    create_contains_edge(conn, module_name, "MODULE", func_name, "FUNCTION")
+
+                    for note_data in func.get("notes", []):
+                        note_uuid = create_note_node(conn, note_data["text"], note_data["kind"])
+                        create_has_note_edge(conn, func_name, "FUNCTION", note_uuid)
+
+                    # Calls
+                    for callee in func.get("calls", []):
+                        create_calls_edge(conn, func_name, callee)
+
+                    # Uses
+                    for used in func.get("uses", []):
+                        create_uses_edge(conn, "FUNCTION", func_name, used["label"], used["name"])
+
+                # Global vars
+                for gv in symbols.get("globals", []):
+                    var_code = gv.get("code", "")
+                    gv_name = gv["name"]
+                    create_global_var_node(conn, gv_name, fp, module_name, var_code)
+                    create_contains_edge(conn, module_name, "MODULE", gv_name, "GLOBAL_VARIABLE")
+
+    # Store all cross-file data for the deep pass
+    store_shallow_relationships(inheritance_map, calls_map, uses_map, unresolved_internal_imports)
+    logger.info("Shallow indexing completed.")

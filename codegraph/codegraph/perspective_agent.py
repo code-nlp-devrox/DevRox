@@ -1,19 +1,16 @@
 from langchain_openai import ChatOpenAI
-from typing import List, Annotated
+from typing import List, Annotated, Optional
 from pydantic import BaseModel, Field
 import operator
 from typing_extensions import TypedDict
 from IPython.display import Image, display
 from langgraph.graph import START, END, StateGraph
 from langgraph.checkpoint.memory import MemorySaver
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, AnyMessage
 from langgraph.graph import MessagesState
 from langchain_core.messages import get_buffer_string
-from .agents.primary_agent import PrimaryAgent
-from .agents.refinement_agent import RefinementAgent
-from .agents.translation_agent import SCHEMA_INFO
-from .agents.iterative_agent import IterativePipeline
-from .config import answer_instructions, question_instructions, search_instructions, intro_conclusion_instructions,report_writer_instructions, section_writer_instructions
+from .text_to_cypher import text_to_cypher
+from .config import SCHEMA_INFO, answer_instructions, question_instructions, search_instructions, intro_conclusion_instructions,report_writer_instructions, section_writer_instructions
 
 
 class Analyst(BaseModel):
@@ -32,8 +29,23 @@ class SearchQuery(BaseModel):
         description="Generate a question in natural language which will them be translated to a Neo4j Knowledge Graph query."
     )
 
+def add_messages(left, right):
+    if not isinstance(left, list):
+        left = [left]
+    if not isinstance(right, list):
+        right = [right]
+    return left + right
+
+
+def update_references(references, new_references):
+    if not references:
+        references = {}
+    references.update(new_references)
+    return references
 
 class InterviewState(MessagesState):
+    messages: Annotated[List[AnyMessage], add_messages]
+    references: Annotated[Optional[dict], update_references]
     max_num_turns: int
     context: Annotated[list, operator.add]
     analyst: Analyst
@@ -64,23 +76,18 @@ class InterviewGraphBuilder:
         self.question_instructions = question_instructions
         self.search_instructions = SystemMessage(content=search_instructions)
         self.answer_instructions = answer_instructions
-        self.primary_agent = PrimaryAgent(conn)
-        self.refinement_agent = RefinementAgent()
-        self.iterative_pipeline = IterativePipeline(self.primary_agent, self.refinement_agent)
 
     def _setup_nodes(self):
         """Initialize all nodes for the interview graph"""
         self.builder.add_node("ask_question", self._generate_question)
-        self.builder.add_node("search_web", self._search_web)
-        self.builder.add_node("answer_question", self._generate_answer)
+        self.builder.add_node("answer_question", self._generate_answer_kg)
         self.builder.add_node("save_interview", self._save_interview)
         self.builder.add_node("write_section", self._write_section)
 
     def _setup_edges(self):
         """Set up the flow between nodes"""
         self.builder.add_edge(START, "ask_question")
-        self.builder.add_edge("ask_question", "search_web")
-        self.builder.add_edge("search_web", "answer_question")
+        self.builder.add_edge("ask_question", "answer_question")
         self.builder.add_edge("save_interview", "write_section")
         self.builder.add_edge("write_section", END)
 
@@ -101,15 +108,15 @@ class InterviewGraphBuilder:
             topic=state["topic"]
         )
         question = self.llm.invoke([SystemMessage(content=system_message)] + messages)
-        print(f"Interview Question: {question.content}")
+        print(f"Question: {question.content}")
         return {"messages": [question]}
 
-    def _search_web(self, state: InterviewState):
+    def _generate_answer_kg(self, state: InterviewState):
         """Retrieve docs from kg web search"""
-        structured_llm = self.llm.with_structured_output(SearchQuery)
-        search_query = structured_llm.invoke([self.search_instructions] + state['messages'])
-        search_docs = self.iterative_pipeline.solve(search_query)
-        return {"context": [search_docs]}
+        nl_query = state["messages"][-1].content
+        answer = text_to_cypher(nl_query)
+        print(f"Answer: {answer}")
+        return {"messages": [answer]}
 
     def _generate_answer(self, state: InterviewState):
         """Node to answer a question"""

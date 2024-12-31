@@ -1,0 +1,15 @@
+    def _maybe_parse_docstring(self, node, symbols, source_code):
+        """
+        If this expression statement is just a string literal at top level, treat it as a docstring.
+        We store it in "notes".
+        """
+        # Check if there's exactly 1 child that is a "string" or "concatenated_string"
+        if len(node.children) == 1 and node.children[0].type in ["string", "concatenated_string"]:
+            text = self._node_text(node.children[0], source_code)
+            # It's the raw string with quotes, e.g. '"This is a docstring"'
+            # We might want to strip the quotes
+            docstring_content = text.strip("'\"")
+            symbols["notes"].append({
+                "kind": "DOCSTRING",
+                "text": docstring_content
+            })

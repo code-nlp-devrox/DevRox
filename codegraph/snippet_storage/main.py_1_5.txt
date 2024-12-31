@@ -1,0 +1,5 @@
+class MyClass:
+  #    ^ definition.class
+  def hello():
+    #  ^ definition.function
+    print "hello from MyClass"

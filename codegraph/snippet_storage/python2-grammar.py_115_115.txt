@@ -1,0 +1,1 @@
+        def f5((compound, first), two): pass

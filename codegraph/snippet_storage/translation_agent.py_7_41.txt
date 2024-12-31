@@ -1,0 +1,35 @@
+def translate_query(natural_language_query):
+    """
+    Translate the user's natural language query into a Cypher query using the LLM.
+    We provide the SCHEMA_INFO as a system context so the LLM knows what is valid.
+    """
+    logger.info(f"Translating query via LLM: {natural_language_query}")
+    CYPHER_GENERATION_TEMPLATE = """Task:Generate Cypher statement to query a graph database.
+    Instructions:
+    Use only the provided relationship types and properties in the schema.
+    Do not use any other relationship types or properties that are not provided.
+    Schema:
+    {schema}
+    Note: Do not include any explanations or apologies in your responses.
+    Do not respond to any questions that might ask anything else than for you to construct a Cypher statement.
+    Do not include any text except the generated Cypher statement.
+
+    The question is:
+    {question} 
+
+    Important: In the generated Cypher query, the RETURN statement must explicitly include the property values used in the query's filtering condition, alongside the main information requested from the original question.
+
+    """
+
+    CYPHER_GENERATION_PROMPT = PromptTemplate(
+        input_variables=["schema", "question"], template=CYPHER_GENERATION_TEMPLATE
+    )
+
+    conn.refresh_schema()
+
+    chain = GraphCypherQAChain.from_llm(cypher_prompt=CYPHER_GENERATION_PROMPT, llm=
+    ChatOpenAI(temperature=0.5, model="gpt-3.5-turbo-0125"), graph=graph, verbose=True
+    )
+    cypher_query = chain.invoke()
+    logger.info(f"LLM produced Cypher query successfully: {cypher_query} for prompt message: {prompt_messages}")
+    return cypher_query

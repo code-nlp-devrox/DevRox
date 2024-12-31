@@ -1,0 +1,3 @@
+    def test_break_stmt(self):
+        # 'break'
+        while 1: break

@@ -1,7 +1,7 @@
-    def __init__(self, interview_graph_1):
-        self.llm = ChatOpenAI(model="gpt-4o", temperature=0)
-        self.builder = StateGraph(ResearchGraphState)
-        self.memory = MemorySaver()
-        self.interview_graph_1 = interview_graph_1
-        self._setup_nodes()
-        self._setup_edges()
+    def _setup_nodes(self):
+        """Initialize all nodes for the research graph"""
+        self.builder.add_node("conduct_interview_1", self.interview_graph_1)
+        self.builder.add_node("write_report", self._write_report)
+        self.builder.add_node("write_introduction", self._write_introduction)
+        self.builder.add_node("write_conclusion", self._write_conclusion)
+        self.builder.add_node("finalize_report", self._finalize_report)
