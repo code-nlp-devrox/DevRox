@@ -18,7 +18,7 @@ def text_to_cypher(nl_query, max_retries=3):
         base_template = """Task:Generate Cypher statement to query a graph database.
         Instructions:
         Use only the provided relationship types and properties in the schema.
-        You goal is to answer a question posed by the interviewer based on the code stored in the retrieved nodes. Use the REEXPORTS edge to answer questions about the symbols re-exported from other files in the codebase and the CONTAINS edge to answer questions about the symbols contained in the file.
+        You goal is to answer a question posed by the interviewer based on the code stored in the retrieved nodes. You can use DEPENDS_ON edge to figure out which modules/files are dependent on this given file. You can also use DEPENDS_ON edge to find the dependency files/modules for this given module/file. Use the REEXPORTS edge to answer questions about the symbols re-exported from other files in the codebase and the CONTAINS edge to answer questions about the symbols contained in the file.
         Also use REEXPORTS edge to figure out where the symbols contained in the file are re-exported to.   
         Do not use any other relationship types or properties that are not provided.
         Schema:
