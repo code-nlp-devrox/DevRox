@@ -1,6 +1,0 @@
-        class M:
-            def __matmul__(self, o):
-                return 4
-            def __imatmul__(self, o):
-                self.other = o
-                return self

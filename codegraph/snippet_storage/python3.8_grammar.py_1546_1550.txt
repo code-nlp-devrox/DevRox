@@ -1,5 +1,0 @@
-        class manager:
-            async def __aenter__(self):
-                return (1, 2)
-            async def __aexit__(self, *exc):
-                return False

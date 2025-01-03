@@ -1,4 +1,0 @@
-    def visualize(self):
-        """Generate a visual representation of the graph"""
-        graph = self.compile()
-        return Image(graph.get_graph(xray=1).draw_mermaid_png())

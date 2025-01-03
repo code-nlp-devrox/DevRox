@@ -1,5 +1,0 @@
-        def g2():
-            try:
-                return 2
-            finally:
-                return 3

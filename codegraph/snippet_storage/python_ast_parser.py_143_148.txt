@@ -1,6 +1,0 @@
-    def _parse_global_vars(self, assign_node):
-        globals_list = []
-        for t in assign_node.targets:
-            if isinstance(t, ast.Name):
-                globals_list.append({"name": t.id})
-        return globals_list

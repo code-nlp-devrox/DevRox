@@ -1,3 +1,0 @@
-        class Spam:
-            def f(self, *, __kw: 1):
-                pass

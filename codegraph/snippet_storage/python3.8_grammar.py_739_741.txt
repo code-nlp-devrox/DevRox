@@ -1,3 +1,0 @@
-    def test_pass_stmt(self):
-        # 'pass'
-        pass

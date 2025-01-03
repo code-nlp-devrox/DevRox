@@ -1,8 +1,0 @@
-    def test_var_annot_metaclass_semantics(self):
-        class CMeta(type):
-            @classmethod
-            def __prepare__(metacls, name, bases, **kwds):
-                return {'__annotations__': CNS()}
-        class CC(metaclass=CMeta):
-            # XX: 'ANNOT'
-        self.assertEqual(CC.__annotations__['xx'], 'ANNOT')

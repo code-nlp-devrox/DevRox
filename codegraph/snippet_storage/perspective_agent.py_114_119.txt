@@ -1,6 +1,0 @@
-    def _generate_answer_kg(self, state: InterviewState):
-        """Retrieve docs from kg web search"""
-        nl_query = state["messages"][-1].content
-        answer = text_to_cypher(nl_query)
-        print(f"Answer: {answer}")
-        return {"messages": [answer]}

@@ -1,2 +1,0 @@
-            class CBad:
-                no_such_name_defined.attr: int = 0

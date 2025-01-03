@@ -1,3 +1,0 @@
-    def test_eval_input(self):
-        # testlist ENDMARKER
-        x = eval('1, 0 or 1')

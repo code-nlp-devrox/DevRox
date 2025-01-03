@@ -1,2 +1,0 @@
-    def persona(self) -> str:
-        return f"Name: {self.name}\nRole: {self.role}\nDescription: {self.description}\n"

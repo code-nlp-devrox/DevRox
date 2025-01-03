@@ -1,8 +1,0 @@
-    def _refine_question(self, question: str, last_result: List[Dict[str, Any]], context: Dict[str, Any]) -> str:
-        prompt = (
-            "The previous query did not yield sufficient results.\n"
-            f"Original question: '{question}'\n"
-            f"Last results: {last_result}\n"
-            "Please refine or clarify the question or query to get more relevant results."
-        )
-        return self.refinement_agent.refine_query(prompt, context)

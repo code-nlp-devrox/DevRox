@@ -1,4 +1,0 @@
-def store_inheritance_info(inherit_map):
-    """Store inheritance relationships collected during shallow indexing for later resolution."""
-    global _inheritance_map
-    _inheritance_map = inherit_map

@@ -1,6 +1,0 @@
-    def _setup_nodes(self):
-        """Initialize all nodes for the interview graph"""
-        self.builder.add_node("ask_question", self._generate_question)
-        self.builder.add_node("answer_question", self._generate_answer_kg)
-        self.builder.add_node("save_interview", self._save_interview)
-        self.builder.add_node("write_section", self._write_section)

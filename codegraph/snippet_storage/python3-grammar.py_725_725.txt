@@ -1,1 +1,0 @@
-        def class_decorator(x): return x

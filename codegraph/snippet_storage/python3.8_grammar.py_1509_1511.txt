@@ -1,3 +1,0 @@
-        def decorator(func):
-            setattr(func, '_marked', True)
-            return func

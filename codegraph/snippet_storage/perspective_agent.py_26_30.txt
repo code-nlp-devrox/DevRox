@@ -1,5 +1,0 @@
-class SearchQuery(BaseModel):
-    search_query: str = Field(
-        None,
-        description="Generate a question in natural language which will them be translated to a Neo4j Knowledge Graph query."
-    )
