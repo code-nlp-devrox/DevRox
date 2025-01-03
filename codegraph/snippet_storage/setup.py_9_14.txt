@@ -1,6 +1,0 @@
-class Build(build):
-    def run(self):
-        if isdir("queries"):
-            dest = join(self.build_lib, "tree_sitter_python", "queries")
-            self.copy_tree("queries", dest)
-        super().run()

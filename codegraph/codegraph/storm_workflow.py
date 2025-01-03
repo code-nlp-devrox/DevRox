@@ -1,6 +1,5 @@
 from IPython.display import Markdown
 from .perspective_agent import ResearchGraphBuilder, InterviewGraphBuilder, Analyst
-from langchain_core.runnables import RunnableConfig
 
 class STORMWorkflow:
     def __init__(self, topic, file_path, file_content):
@@ -20,11 +19,10 @@ class STORMWorkflow:
                     "significance in the project."
                 )
             )
-        self.interview_graph_1 = InterviewGraphBuilder().compile()
-        self.interview_graph_2 = InterviewGraphBuilder().compile()
-        self.interview_graph_3 = InterviewGraphBuilder().compile()
+        self.interview_graph = InterviewGraphBuilder().compile()
+
         self.research_graph = ResearchGraphBuilder(
-            self.interview_graph_1
+            self.interview_graph
         ).compile()
 
     def run(self):

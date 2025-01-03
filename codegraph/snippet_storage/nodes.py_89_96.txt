@@ -1,8 +1,0 @@
-def create_import_node(conn, package_name):
-    """
-    Create a PACKAGE node for an imported library or package.
-    """
-    query = """
-    MERGE (p:PACKAGE {name: $package_name})
-    """
-    conn.execute(query, {"package_name": package_name})

@@ -1,6 +1,0 @@
-radon
-pylint
-pycodestyle
-openai
-networkx
-modulegraph

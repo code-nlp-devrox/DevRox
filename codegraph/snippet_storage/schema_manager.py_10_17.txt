@@ -1,8 +1,0 @@
-    def create_constraints(self):
-        queries = [
-            #"CREATE CONSTRAINT IF NOT EXISTS FOR (m:MODULE) REQUIRE m.name IS UNIQUE",
-            #"CREATE CONSTRAINT IF NOT EXISTS FOR (c:CLASS) REQUIRE c.name IS UNIQUE"
-        ]
-        for cql in queries:
-            self.conn.execute(cql)
-        logger.info("Schema constraints created.")

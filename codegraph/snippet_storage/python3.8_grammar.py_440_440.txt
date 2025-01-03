@@ -1,1 +1,0 @@
-        def f2(one_argument): pass

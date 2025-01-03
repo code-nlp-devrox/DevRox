@@ -4,7 +4,6 @@ from langchain_community.graphs import Neo4jGraph
 from langchain_openai import ChatOpenAI
 from langchain_anthropic import ChatAnthropic
 from langchain_core.prompts.prompt import PromptTemplate
-from langchain.chains.graph_qa.cypher_utils import CypherQueryCorrector, Schema
 from .config import SCHEMA_INFO
 from langchain_core.tools import tool
 
@@ -19,6 +18,8 @@ def text_to_cypher(nl_query, max_retries=3):
         base_template = """Task:Generate Cypher statement to query a graph database.
         Instructions:
         Use only the provided relationship types and properties in the schema.
+        You goal is to answer a question posed by the interviewer based on the code stored in the retrieved nodes. Use the REEXPORTS edge to answer questions about the symbols re-exported from other files in the codebase and the CONTAINS edge to answer questions about the symbols contained in the file.
+        Also use REEXPORTS edge to figure out where the symbols contained in the file are re-exported to.   
         Do not use any other relationship types or properties that are not provided.
         Schema:
         {schema}
@@ -28,6 +29,7 @@ def text_to_cypher(nl_query, max_retries=3):
 
         The question is:
         {query}
+        
         """ + error_context + """
 
         Important: In the generated Cypher query, the RETURN statement must explicitly include the property values used in the query's filtering condition, alongside the main information requested from the original question.
@@ -41,11 +43,11 @@ def text_to_cypher(nl_query, max_retries=3):
         try:
             error_context = f"\nPrevious error from attempt {attempt}: {last_error}\nPlease fix the error and regenerate the query." if last_error else ""
             prompt = create_prompt(error_context)
-
+            print(f"error context for retry {error_context}")
             chain = GraphCypherQAChain.from_llm(
                 cypher_prompt=prompt,
-                llm=ChatOpenAI(model="gpt-4", temperature=0),
-                cypher_llm=ChatOpenAI(temperature=0, model="gpt-4"),
+                llm=ChatOpenAI(model="gpt-4o", temperature=0),
+                cypher_llm=ChatOpenAI(temperature=0, model="gpt-4o"),
                 graph=graph,
                 verbose=True,
                 allow_dangerous_requests=True,

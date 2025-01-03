@@ -1,5 +1,0 @@
-    def compile(self):
-        """Compile the interview graph"""
-        return self.builder.compile(
-            checkpointer=self.memory
-        ).with_config(run_name="Conduct Interviews")

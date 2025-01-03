@@ -1,6 +1,0 @@
-        class C:
-            # __foo: int
-            s: str = "attr"
-            z = 2
-            def __init__(self, x):
-                self.x: int = x

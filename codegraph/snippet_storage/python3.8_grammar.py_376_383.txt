@@ -1,8 +1,0 @@
-    def test_var_annot_simple_exec(self):
-        gns = {}; lns= {}
-        exec("'docstring'\n"
-             "__annotations__[1] = 2\n"
-             "x: int = 5\n", gns, lns)
-        self.assertEqual(lns["__annotations__"], {1: 2, 'x': int})
-        with self.assertRaises(KeyError):
-            gns['__annotations__']

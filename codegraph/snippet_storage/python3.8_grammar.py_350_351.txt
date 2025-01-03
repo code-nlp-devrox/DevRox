@@ -1,2 +1,0 @@
-            def __prepare__(metacls, name, bases, **kwds):
-                return {'__annotations__': CNS()}

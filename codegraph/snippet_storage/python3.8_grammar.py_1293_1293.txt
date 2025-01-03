@@ -1,1 +1,0 @@
-        class D(C1, C2, B): pass

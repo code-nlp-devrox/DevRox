@@ -1,1 +1,0 @@
-        class CC(metaclass=CMeta):

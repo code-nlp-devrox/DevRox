@@ -1,1 +1,0 @@
-        def pos0key1(*, key): return key
