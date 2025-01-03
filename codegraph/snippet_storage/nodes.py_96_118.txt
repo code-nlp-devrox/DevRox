@@ -1,0 +1,23 @@
+def create_library_node(conn, library_name, import_type="direct", alias=None, is_from_import=False):
+    """
+    Create a LIBRARY node for an external library/package.
+
+    Args:
+        library_name: Full import path (e.g., 'os.path', 'django.db.models')
+        import_type: One of 'direct', 'from', or 'local'
+        alias: Optional alias used in the import
+        is_from_import: Whether this is a 'from x import y' style import
+    """
+    query = """
+    MERGE (lib:LIBRARY {name: $library_name})
+    ON CREATE SET 
+        lib.import_type = $import_type,
+        lib.alias = $alias,
+        lib.is_from_import = $is_from_import
+    """
+    conn.execute(query, {
+        "library_name": library_name,
+        "import_type": import_type,
+        "alias": alias,
+        "is_from_import": is_from_import
+    })

@@ -1,0 +1,16 @@
+    def _route_messages(self, state: InterviewState, name: str = "expert"):
+        """Route between question and answer"""
+        messages = state["messages"]
+        max_num_turns = state.get('max_num_turns', 12)
+
+        num_responses = len(
+            [m for m in messages if isinstance(m, AIMessage) and m.name == name]
+        )
+
+        if num_responses >= max_num_turns:
+            return 'save_interview'
+
+        last_question = messages[-2]
+        if "Thank you so much for your help" in last_question.content:
+            return 'save_interview'
+        return "ask_question"

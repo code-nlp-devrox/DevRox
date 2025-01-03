@@ -1,0 +1,2 @@
+        def test_in_func(l):
+            return [0 < x < 3 for x in l if x > 2]

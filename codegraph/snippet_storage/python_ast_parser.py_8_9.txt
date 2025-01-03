@@ -1,2 +1,0 @@
-    def __init__(self, code_storage):
-        self.code_storage = code_storage

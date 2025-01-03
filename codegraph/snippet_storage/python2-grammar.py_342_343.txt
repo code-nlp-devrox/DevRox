@@ -1,0 +1,2 @@
+        def tellme(file=sys.stdout):
+            print >> file, 'hello world'

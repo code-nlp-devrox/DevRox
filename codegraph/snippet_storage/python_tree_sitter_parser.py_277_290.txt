@@ -1,0 +1,14 @@
+    def _parse_global_vars(self, node, source_code):
+        """
+        For an assignment node: e.g. "X = 42"
+        We'll store each LHS that is an identifier as a global.
+        """
+        globals_list = []
+        # node.children might have pattern: (left) '=' (right)
+        # the left could be multiple targets, or just one
+        # We'll do a simple approach
+        for c in node.children:
+            if c.type == "identifier":
+                name = self._node_text(c, source_code)
+                globals_list.append({"name": name})
+        return globals_list

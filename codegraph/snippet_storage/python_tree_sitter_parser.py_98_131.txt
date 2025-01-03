@@ -1,0 +1,34 @@
+    def _parse_import_statement(self, node, symbols, source_code):
+        """
+        import_statement => e.g. 'import os, sys as s'
+        Tree-sitter structure:
+        (import_statement
+            (dotted_name (identifier))
+            (identifier_as_name (identifier) (identifier))?)
+        """
+        # We'll walk children to find dotted_name or identifier_as_name
+        # We can have multiple aliases in an import: 'import os, sys as s'
+        # For simplicity, we parse them one by one.
+        for child in node.children:
+            if child.type in ("dotted_name", "identifier_as_name", "aliased_import"):
+                text = self._node_text(child, source_code)
+                # If there's an "as" alias, we might parse it further
+                # For a naive approach, let's just store it as "name"
+                # or detect if there's an "as" inside
+                alias = None
+                if " as " in text:
+                    # e.g. 'sys as s'
+                    parts = text.split(" as ")
+                    name_part = parts[0].strip()
+                    alias = parts[1].strip()
+                    real_name = name_part
+                else:
+                    real_name = text
+
+                symbols["imports"].append({
+                    "name": real_name,  # e.g. "os", "sys"
+                    "type": "direct",
+                    "alias": alias,
+                    "is_from": False,
+                    "symbol": None
+                })

@@ -1,0 +1,2 @@
+        class Gulp:
+            def write(self, msg): pass

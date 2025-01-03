@@ -1,0 +1,61 @@
+    def _parse_import_from_statement(self, node, symbols, source_code):
+        """
+        from_import_statement => e.g. 'from foo import bar, baz as B'
+        We'll parse the module name (maybe dotted?), then each imported symbol.
+        """
+        # We can find children: 'from', (dotted_name|relative_import), 'import', import_list
+        # e.g.: from .foo.bar import something
+        module_name = ""
+        imported_symbols = []
+        # We can gather text or find subnodes with type 'dotted_name' or 'relative_import'
+        # Then parse children for (aliased_import) or (identifier_as_name)
+        # Example node structure might be:
+        # (import_from_statement
+        #   (relative_import ('.'))
+        #   (dotted_name (identifier) ('.') (identifier))
+        #   (import_clause (aliased_import (identifier) (identifier))) ...
+        # )
+
+        # Let's walk the children
+        i = 0
+        while i < len(node.children):
+            c = node.children[i]
+            ctype = c.type
+            text = self._node_text(c, source_code)
+
+            if ctype == "relative_import":
+                # e.g. "." or ".." or "..."
+                module_name += text  # e.g. "."
+            elif ctype == "dotted_name":
+                module_name += text  # e.g. "foo.bar"
+            elif ctype == "import_clause":
+                # inside import_clause, we might have multiple children for each alias
+                for sub in c.children:
+                    stype = sub.type
+                    stext = self._node_text(sub, source_code)
+                    if stype in ("aliased_import", "identifier_as_name"):
+                        # e.g. "bar as B"
+                        alias = None
+                        if " as " in stext:
+                            # e.g. "bar as B"
+                            parts = stext.split(" as ")
+                            sym = parts[0].strip()
+                            alias = parts[1].strip()
+                        else:
+                            sym = stext
+                        imported_symbols.append((sym, alias))
+                    elif stype == "identifier":
+                        # e.g. "bar"
+                        imported_symbols.append((stext, None))
+                break  # done with this node
+            i += 1
+
+        # store in symbols
+        for (sym, alias) in imported_symbols:
+            symbols["imports"].append({
+                "name": module_name,
+                "type": "from",
+                "alias": alias,
+                "is_from": True,
+                "symbol": sym
+            })

@@ -1,0 +1,6 @@
+def check_if_internal(import_name, all_module_names):
+    """
+    Returns True if 'import_name' is recognized as an internal module
+    (e.g., if it's in the set of module names we discovered).
+    """
+    return import_name in all_module_names

@@ -1,0 +1,290 @@
+class PythonTreeSitterParser:
+    """
+    Parses Python code using Tree-Sitter and extracts:
+    - Modules, Classes, Functions, Globals
+    - Imports (direct and from-import)
+    - Docstrings (optional approach, can be trickier in Tree-Sitter)
+    - Potential calls (this can be partial or more advanced with deeper AST traversal)
+    """
+
+    def __init__(self, code_storage: CodeStorage):
+        self.code_storage = code_storage
+        self.parser = Parser(PY_LANGUAGE)
+
+    def parse_file(self, filepath):
+        with open(filepath, "r", encoding="utf-8") as f:
+            source_code = f.read()
+        # Tree-sitter parse
+        tree = self.parser.parse(bytes(source_code, "utf-8"))
+        root_node = tree.root_node
+
+        # Derive a module_name from file name (e.g. "foo.py" => "foo")
+        module_name = os.path.splitext(os.path.basename(filepath))[0]
+
+        symbols = {
+            "module": module_name,
+            "classes": [],
+            "functions": [],
+            "globals": [],
+            "imports": [],
+            "notes": []
+        }
+
+        # Let's walk the parse tree and extract our info
+        # Typically you'd do a BFS/DFS of the root_node's children
+        self._extract_symbols(root_node, symbols, source_code, filepath)
+
+        return symbols
+
+    def _extract_symbols(self, node, symbols, source_code, filepath):
+        """
+        Recursively traverse the tree-sitter AST, looking for relevant node types:
+          - import_statement
+          - import_from_statement
+          - class_definition
+          - function_definition
+          - assignment (for globals)
+          - docstrings or comments (optional)
+        """
+        for child in node.children:
+            node_type = child.type
+
+            if node_type == "import_statement":
+                self._parse_import_statement(child, symbols, source_code)
+            elif node_type == "import_from_statement":
+                self._parse_import_from_statement(child, symbols, source_code)
+            elif node_type == "class_definition":
+                class_info = self._parse_class(child, filepath, source_code)
+                symbols["classes"].append(class_info)
+            elif node_type == "function_definition":
+                func_info = self._parse_function(child, filepath, source_code)
+                symbols["functions"].append(func_info)
+            elif node_type == "expression_statement":
+                # Could sometimes catch docstrings or top-level expressions
+                # but we need to see if it's a string (docstring) or assignment
+                self._maybe_parse_docstring(child, symbols, source_code)
+            elif node_type == "assignment":
+                # Possibly a global var
+                globals_list = self._parse_global_vars(child, source_code)
+                symbols["globals"].extend(globals_list)
+
+            # Recurse
+            self._extract_symbols(child, symbols, source_code, filepath)
+
+    def _parse_import_statement(self, node, symbols, source_code):
+        """
+        import_statement => e.g. 'import os, sys as s'
+        Tree-sitter structure:
+        (import_statement
+            (dotted_name (identifier))
+            (identifier_as_name (identifier) (identifier))?)
+        """
+        # We'll walk children to find dotted_name or identifier_as_name
+        # We can have multiple aliases in an import: 'import os, sys as s'
+        # For simplicity, we parse them one by one.
+        for child in node.children:
+            if child.type in ("dotted_name", "identifier_as_name", "aliased_import"):
+                text = self._node_text(child, source_code)
+                # If there's an "as" alias, we might parse it further
+                # For a naive approach, let's just store it as "name"
+                # or detect if there's an "as" inside
+                alias = None
+                if " as " in text:
+                    # e.g. 'sys as s'
+                    parts = text.split(" as ")
+                    name_part = parts[0].strip()
+                    alias = parts[1].strip()
+                    real_name = name_part
+                else:
+                    real_name = text
+
+                symbols["imports"].append({
+                    "name": real_name,  # e.g. "os", "sys"
+                    "type": "direct",
+                    "alias": alias,
+                    "is_from": False,
+                    "symbol": None
+                })
+
+    def _parse_import_from_statement(self, node, symbols, source_code):
+        """
+        from_import_statement => e.g. 'from foo import bar, baz as B'
+        We'll parse the module name (maybe dotted?), then each imported symbol.
+        """
+        # We can find children: 'from', (dotted_name|relative_import), 'import', import_list
+        # e.g.: from .foo.bar import something
+        module_name = ""
+        imported_symbols = []
+        # We can gather text or find subnodes with type 'dotted_name' or 'relative_import'
+        # Then parse children for (aliased_import) or (identifier_as_name)
+        # Example node structure might be:
+        # (import_from_statement
+        #   (relative_import ('.'))
+        #   (dotted_name (identifier) ('.') (identifier))
+        #   (import_clause (aliased_import (identifier) (identifier))) ...
+        # )
+
+        # Let's walk the children
+        i = 0
+        while i < len(node.children):
+            c = node.children[i]
+            ctype = c.type
+            text = self._node_text(c, source_code)
+
+            if ctype == "relative_import":
+                # e.g. "." or ".." or "..."
+                module_name += text  # e.g. "."
+            elif ctype == "dotted_name":
+                module_name += text  # e.g. "foo.bar"
+            elif ctype == "import_clause":
+                # inside import_clause, we might have multiple children for each alias
+                for sub in c.children:
+                    stype = sub.type
+                    stext = self._node_text(sub, source_code)
+                    if stype in ("aliased_import", "identifier_as_name"):
+                        # e.g. "bar as B"
+                        alias = None
+                        if " as " in stext:
+                            # e.g. "bar as B"
+                            parts = stext.split(" as ")
+                            sym = parts[0].strip()
+                            alias = parts[1].strip()
+                        else:
+                            sym = stext
+                        imported_symbols.append((sym, alias))
+                    elif stype == "identifier":
+                        # e.g. "bar"
+                        imported_symbols.append((stext, None))
+                break  # done with this node
+            i += 1
+
+        # store in symbols
+        for (sym, alias) in imported_symbols:
+            symbols["imports"].append({
+                "name": module_name,
+                "type": "from",
+                "alias": alias,
+                "is_from": True,
+                "symbol": sym
+            })
+
+    def _parse_class(self, node, filepath, source_code):
+        """
+        (class_definition
+          name: (identifier)
+          superclasses: (argument_list)??
+          body: (block)
+        """
+        # naive parse: find 'identifier' child => class name
+        class_name = ""
+        class_docstring = None
+        inheritance = []
+
+        # line numbers for storing code snippet
+        start_line = node.start_point[0] + 1  # Tree-sitter is 0-based
+        end_line = node.end_point[0] + 1
+
+        for child in node.children:
+            if child.type == "identifier":
+                class_name = self._node_text(child, source_code)
+            elif child.type == "argument_list":
+                # gather the bases
+                inheritance = self._parse_inheritance(child, source_code)
+
+        # store the snippet
+        code_ref = self.code_storage.store_code_snippet(filepath, start_line, end_line)
+
+        # We also want to parse methods and fields inside the block => handled in `_extract_symbols`, or here
+        # For demonstration, let's let `_extract_symbols` handle recursion. We'll store them later in the final pass
+        methods = []   # We'll fill in shallow_indexer if we want
+        fields = []
+        notes = []
+        # We won't do docstring extraction for classes here, or do a basic approach:
+        # Possibly if the first statement in the block is a string => docstring
+
+        return {
+            "name": class_name,
+            "methods": methods,    # we won't fill it at parse-time, or you can do a deeper approach
+            "fields": fields,
+            "inheritance": inheritance,
+            "code_ref": code_ref,
+            "notes": notes
+        }
+
+    def _parse_function(self, node, filepath, source_code):
+        """
+        (function_definition
+          name: (identifier)
+          parameters: (parameters)
+          body: (block)
+        """
+        func_name = ""
+        start_line = node.start_point[0] + 1
+        end_line = node.end_point[0] + 1
+        for child in node.children:
+            if child.type == "identifier":
+                func_name = self._node_text(child, source_code)
+
+        code_ref = self.code_storage.store_code_snippet(filepath, start_line, end_line)
+        # signature: we can do a naive approach => "func(arg1, arg2)" by scanning parameters
+        signature = f"{func_name}(...)"
+        notes = []
+        calls = []
+
+        return {
+            "name": func_name,
+            "signature": signature,
+            "code_ref": code_ref,
+            "notes": notes,
+            "calls": calls
+        }
+
+    def _parse_inheritance(self, node, source_code):
+        """
+        parse a python argument_list that might be superclasses
+        e.g. (argument_list (identifier) (identifier) ...)
+        """
+        bases = []
+        for c in node.children:
+            if c.type == "identifier":
+                bases.append(self._node_text(c, source_code))
+        return bases
+
+    def _parse_global_vars(self, node, source_code):
+        """
+        For an assignment node: e.g. "X = 42"
+        We'll store each LHS that is an identifier as a global.
+        """
+        globals_list = []
+        # node.children might have pattern: (left) '=' (right)
+        # the left could be multiple targets, or just one
+        # We'll do a simple approach
+        for c in node.children:
+            if c.type == "identifier":
+                name = self._node_text(c, source_code)
+                globals_list.append({"name": name})
+        return globals_list
+
+    def _maybe_parse_docstring(self, node, symbols, source_code):
+        """
+        If this expression statement is just a string literal at top level, treat it as a docstring.
+        We store it in "notes".
+        """
+        # Check if there's exactly 1 child that is a "string" or "concatenated_string"
+        if len(node.children) == 1 and node.children[0].type in ["string", "concatenated_string"]:
+            text = self._node_text(node.children[0], source_code)
+            # It's the raw string with quotes, e.g. '"This is a docstring"'
+            # We might want to strip the quotes
+            docstring_content = text.strip("'\"")
+            symbols["notes"].append({
+                "kind": "DOCSTRING",
+                "text": docstring_content
+            })
+
+    def _node_text(self, node, source_code):
+        """
+        Return the substring of 'source_code' that corresponds to 'node'.
+        """
+        start_byte = node.start_byte
+        end_byte = node.end_byte
+        return source_code[start_byte:end_byte]

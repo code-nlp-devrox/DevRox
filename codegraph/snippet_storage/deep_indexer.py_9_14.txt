@@ -1,0 +1,6 @@
+def store_shallow_relationships(inherit_map, calls_map, uses_map, internal_imports_map):
+    global _inheritance_map, _calls_map, _uses_map, _unresolved_internal_imports
+    _inheritance_map = inherit_map
+    _calls_map = calls_map
+    _uses_map = uses_map
+    _unresolved_internal_imports = internal_imports_map

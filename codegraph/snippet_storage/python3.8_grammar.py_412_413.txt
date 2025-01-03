@@ -1,0 +1,2 @@
+            def __init__(self):
+                self._dct = {'__annotations__': cns}

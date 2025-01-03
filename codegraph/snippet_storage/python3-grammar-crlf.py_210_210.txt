@@ -1,0 +1,1 @@
+        def d01v(a=1, *rest): pass

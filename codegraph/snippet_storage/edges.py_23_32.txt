@@ -1,0 +1,10 @@
+def create_has_method_edge(conn, class_name, method_name):
+    """
+    (CLASS)-[:HAS_METHOD]->(METHOD)
+    """
+    query = """
+    MATCH (c:CLASS {name: $class_name})
+    MATCH (m:METHOD {name: $method_name, class:$class_name})
+    MERGE (c)-[:HAS_METHOD]->(m)
+    """
+    conn.execute(query, {"class_name": class_name, "method_name": method_name})

@@ -1,0 +1,10 @@
+    def _parse_function_calls(self, func_node):
+        """
+        Traverse the function body to find function calls.
+        Returns a list of function names called by this function/method.
+        """
+        called_functions = []
+        for inner_node in ast.walk(func_node):
+            if isinstance(inner_node, ast.Call) and isinstance(inner_node.func, ast.Name):
+                called_functions.append(inner_node.func.id)
+        return called_functions

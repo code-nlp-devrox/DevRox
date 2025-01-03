@@ -1,0 +1,17 @@
+    def run(self):
+
+        for event in self.research_graph.stream(
+                {
+                    "topic": self.topic,
+                    "analyst": self.analyst
+                },
+                self.thread,
+                stream_mode="values"
+        ):
+            print("--Node--")
+            node_name = next(iter(event.keys()))
+            print(node_name)
+
+        final_state = self.research_graph.get_state(self.thread)
+        article = final_state.values["final_report"]
+        Markdown(article)

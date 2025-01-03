@@ -1,0 +1,12 @@
+def create_calls_edge(conn, caller_name, callee_name):
+    """
+    (FUNCTION|METHOD)-[:CALLS]->(FUNCTION|METHOD)
+    """
+    query = """
+    MATCH (caller)
+    WHERE (caller:FUNCTION OR caller:METHOD) AND caller.name = $caller_name
+    MATCH (callee)
+    WHERE (callee:FUNCTION OR callee:METHOD) AND callee.name = $callee_name
+    MERGE (caller)-[:CALLS]->(callee)
+    """
+    conn.execute(query, {"caller_name": caller_name, "callee_name": callee_name})

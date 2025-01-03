@@ -1,0 +1,1 @@
+        def g(): x = yield 1, 1

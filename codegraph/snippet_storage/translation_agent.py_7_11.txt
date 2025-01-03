@@ -1,0 +1,5 @@
+class SearchQuery(BaseModel):
+    search_query: str = Field(
+        None,
+        description="Generate a string Neo4j Knowledge Graph query. It should be in the right output format so it can be executed as a query directly."
+    )

@@ -1,0 +1,3 @@
+    def compile(self):
+        """Compile the research graph"""
+        return self.builder.compile(checkpointer=MemorySaver())

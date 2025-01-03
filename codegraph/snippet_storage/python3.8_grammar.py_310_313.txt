@@ -1,0 +1,4 @@
+        def f():
+            st: str = "Hello"
+            a.b: int = (1, 2)
+            return st

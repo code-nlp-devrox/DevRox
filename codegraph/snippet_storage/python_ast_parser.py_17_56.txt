@@ -1,0 +1,40 @@
+    def parse_file(self, filepath):
+        with open(filepath, "r", encoding="utf-8") as f:
+            source = f.read()
+
+        tree = ast.parse(source)
+        module_name = os.path.splitext(os.path.basename(filepath))[0]
+
+        symbols = {
+            "module": module_name,
+            "classes": [],
+            "functions": [],
+            "globals": [],
+            "notes": []  # For module-level docstrings/comments
+        }
+
+        # Extract module-level docstring
+        mod_docstring = ast.get_docstring(tree, clean=True)
+        if mod_docstring:
+            symbols["notes"].append({
+                "kind": "DOCSTRING",
+                "text": mod_docstring
+            })
+
+        # (Optional) Extract inline comments at the module level using another tool
+        # comments = extract_comments(filepath) # Pseudocode
+        # for c in comments.get('module', []):
+        #     symbols["notes"].append({"kind": "COMMENT", "text": c.text})
+
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef):
+                class_info = self._parse_class(node, filepath)
+                symbols["classes"].append(class_info)
+            elif isinstance(node, ast.FunctionDef):
+                func_info = self._parse_function(node, filepath)
+                symbols["functions"].append(func_info)
+            elif isinstance(node, ast.Assign):
+                globals_list = self._parse_global_vars(node)
+                symbols["globals"].extend(globals_list)
+
+        return symbols

@@ -1,0 +1,10 @@
+    def _parse_inheritance(self, node, source_code):
+        """
+        parse a python argument_list that might be superclasses
+        e.g. (argument_list (identifier) (identifier) ...)
+        """
+        bases = []
+        for c in node.children:
+            if c.type == "identifier":
+                bases.append(self._node_text(c, source_code))
+        return bases

@@ -1,0 +1,1 @@
+        def f(*, k=1): return closure

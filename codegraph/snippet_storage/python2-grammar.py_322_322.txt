@@ -1,0 +1,1 @@
+            def write(self, msg): pass

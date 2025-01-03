@@ -1,3 +1,0 @@
-    def __init__(self, conn, translation_agent):
-        self.conn = conn
-        self.translation_agent = translation_agent

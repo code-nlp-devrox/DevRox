@@ -1,0 +1,15 @@
+def create_class_node(conn, class_name, file_path, module_name, code):
+    """
+    Create a CLASS node with a declared_in property pointing to the module that declares it.
+    """
+    query = """
+    MERGE (c:CLASS {name: $class_name, declared_in: $module_name})
+    ON CREATE SET c.file_path = $file_path,
+                  c.code = $code
+    """
+    conn.execute(query, {
+        "class_name": class_name,
+        "module_name": module_name,  # e.g. "my_package.my_module"
+        "file_path": file_path,
+        "code": code
+    })

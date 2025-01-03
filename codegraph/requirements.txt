@@ -1,3 +1,10 @@
 neo4j
 python-dotenv==0.21.0
-openai==0.27.8
+langchain_community
+langsmith
+openai==0.28
+langgraph
+langchain_openai
+langchain_core
+libcst
+langchain_anthropic

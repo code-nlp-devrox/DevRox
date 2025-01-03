@@ -1,0 +1,3 @@
+    def testPassStmt(self):
+        # 'pass'
+        pass

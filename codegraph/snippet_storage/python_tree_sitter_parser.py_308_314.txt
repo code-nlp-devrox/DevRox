@@ -1,0 +1,7 @@
+    def _node_text(self, node, source_code):
+        """
+        Return the substring of 'source_code' that corresponds to 'node'.
+        """
+        start_byte = node.start_byte
+        end_byte = node.end_byte
+        return source_code[start_byte:end_byte]
