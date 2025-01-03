@@ -7,3 +7,4 @@ langgraph
 langchain_openai
 langchain_core
 libcst
+langchain_anthropic

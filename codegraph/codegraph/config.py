@@ -17,83 +17,56 @@ retrieval_error_str = "Having trouble retrieving relevant context from Knowledge
 
 # A detailed schema of the KG
 SCHEMA_INFO = """
-# Neo4j Knowledge Graph Schema
+Neo4j Knowledge Graph Schema
 
 This schema covers a Python codebase, storing entire code on each relevant node and capturing cross-file references so you can query the entire codebase holistically.
 
-Nodes
+Node Labels:
+
 1. MODULE
-name (string): A human-readable name or identifier for the module (often the file stem).
-file_path (string): The full filesystem path to the .py file.
-code (string): The entire source code for the file.
-docstring (optional string): The top-level docstring if it exists.
-Purpose:
-Represents a single .py file. Storing the entire file content makes it possible to reconstruct or analyze the code in detail.
+Properties:
+Copyid: UUID (unique)
+name: String (file stem)
+file_path: String (full path)
+code: String (source code)
 
 2. CLASS
-name (string): The class name (e.g., MyClass).
-file_path (string): The file path to the module in which it’s defined.
-code (string): The entire code snippet representing this class, including its definition body.
-docstring (optional string): The docstring if present inside the class.
-Purpose:
-Captures a Python class, including its body. The file_path helps you locate which module the class belongs to; the name identifies the symbol in queries.
+Properties:
+Copyid: UUID (unique)
+name: String
+file_path: String
+code: String (class definition)
 
 3. METHOD
-name (string): The method name (e.g., some_method).
-class (string): The name of the class that owns this method.
-file_path (string): The file path for the module containing this class and method.
-signature (string): The method’s signature (parameters, default values, etc.).
-code (string): The entire code of the method body.
-docstring (optional string): Docstring if defined within the method.
-Purpose:
-Represents an individual method inside a class, storing the entire body for analysis or documentation.
+Properties:
+Copyid: UUID (unique)
+name: String
+class_id: String (reference to parent class)
+file_path: String
+signature: String (parameter signature)
+code: String
 
 4. FUNCTION
-name (string): The function’s name.
-file_path (string): The file path for the module in which it’s defined.
-signature (string): The function’s signature.
-code (string): The entire function code.
-docstring (optional string): The function-level docstring if present.
-Purpose:
-Captures a top-level or nested function, including its parameters and body.
+Properties:
+Copyid: UUID (unique)
+name: String
+file_path: String
+signature: String
+code: String
 
-5. GLOBAL_VARIABLE
-name (string): The variable name (e.g., CONFIG).
-file_path (string): The file path for the module in which it’s defined.
-code (optional string): If you’d like to store the exact line(s) or snippet where it’s declared.
-Purpose:
-Represents any global or module-level variable. Optional code storage if you parse the exact snippet.
+Relationships:
 
-6. PACKAGE
-name (string): The name of an external package or internal module, e.g. "requests", "numpy", etc.
-Purpose:
-When a module imports a library, this node is used to represent that package.
-
-7. NOTE
-uuid (string): Unique identifier (often a UUID).
-text (string): The textual content (could be a docstring, comment, or annotation).
-kind (string): The note’s classification (e.g., "docstring", "comment", "TODO", etc.).
-Purpose:
-Allows attaching any note/comment to a node (module, class, function, method, etc.) for extra context.
-
-Relationships
-1. (MODULE)-[:CONTAINS]->(CLASS|FUNCTION|GLOBAL_VARIABLE)
-Meaning:
-A .py file contains classes, functions, and global variables.
-m:MODULE --> CONTAINS --> c:CLASS m:MODULE --> CONTAINS --> f:FUNCTION m:MODULE --> CONTAINS --> gv:GLOBAL_VARIABLE
+1. (MODULE)-[:CONTAINS]->(CLASS|FUNCTION|METHOD)
+Properties: None
+Represents the symbols contained in the module. These symbols can be classes, functions, or methods.
 
 2. (CLASS)-[:HAS_METHOD]->(METHOD)
-Meaning: A class owns these methods. c:CLASS --> HAS_METHOD --> meth:METHOD
+Properties: None
+Links methods to their parent class.
 
-3. (CLASS)-[:INHERITS]->(CLASS)
-Meaning: Indicates inheritance. You can also store edges for multiple parents if you parse them. c_child:CLASS --> INHERITS --> c_parent:CLASS
-
-4. (ANY node)-[:HAS_NOTE]->(NOTE)
-Meaning: Attach docstrings, comments, or other “notes” to any node. Meaning: node --> HAS_NOTE --> n:NOTE
-
-5. (MODULE)-[:IMPORTS]->(PACKAGE|MODULE)
-Meaning: These packages can refer to internal modules in the codebase or external libraries. Indicates the top-level import statement. 
-"""
+3. (MODULE)-[:REEXPORTS]->(CLASS|FUNCTION|METHOD)
+Properties: None
+Tracks re-exported symbols from other files in the codebase. These symbols can be classes, functions, or methods."""
 
 
 search_instructions = f"""You will be given a conversation between an analyst and an expert. 
@@ -116,7 +89,11 @@ Here are you our set of goals: {goals}
 
 Begin by introducing yourself and then ask your question.
 
-Continue to ask questions in natural language which will them be translated to a Neo4j Knowledge Graph query for retrieving relevant node information to drill down and refine your understanding of the topic. Ask questions based on what you know and don't so far based on conversation so far.
+Continue to ask bite size, small questions in natural language which will them be translated to a Neo4j Knowledge Graph query for retrieving relevant node information to drill down and refine your understanding of the topic. Ask questions based on what you know and don't so far based on conversation so far.
+
+Start out by asking what classes, functions, and methods are used in this file. And then try to figure out how the classes, functions, and methods are used in the codebase using the reexport edges attached to them. Also use the reexport edge to figure out what symbols (functions, methods, classes) the module reexports from other parts of the codebase.
+Once you identify the modules and symbols this module is related to via REEXPORTS edge, understand these modules on a high level by retrieving their code.
+The only 2 constraints to your questions is that they should be in natural language and can be answered using the knowledge graph schema.
 
 This is the schema of the knowledge graph that will be queried: {SCHEMA_INFO}
 
@@ -131,7 +108,8 @@ answer_instructions = """You are an expert being interviewed by an analyst who i
 
 Here is the area of focus of the analyst asking questions: {goals}. 
 
-You goal is to answer a question posed by the interviewer.
+You goal is to answer a question posed by the interviewer based on the code stored in the retrieved nodes. Use the REEXPORTS edge to answer questions about the symbols re-exported from other files in the codebase and the CONTAINS edge to answer questions about the symbols contained in the file.
+Also use REEXPORTS edge to figure out where the symbols contained in the file are re-exported to.
 
 To answer question, use this context:
 
@@ -139,7 +117,7 @@ To answer question, use this context:
 
 When answering questions, follow these guidelines:
 
-1. Use only the information provided in the context. 
+1. Use only the code provided in the context from the knowledge graph. 
 
 2. Do not introduce external information or make assumptions beyond what is explicitly stated in the context.
 
@@ -147,10 +125,7 @@ When answering questions, follow these guidelines:
 
 4. Include these sources your answer next to any relevant statements. For example, for source # 1 use [1]. 
 
-5. List your sources in order at the bottom of your answer. [1] Source 1, [2] Source 2, etc
-
-
-And skip the addition of the brackets as well as the Document source preamble in your citation."""
+"""
 
 
 section_writer_instructions = """You are an expert technical writer. 

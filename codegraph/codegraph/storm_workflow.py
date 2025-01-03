@@ -3,11 +3,10 @@ from .perspective_agent import ResearchGraphBuilder, InterviewGraphBuilder, Anal
 from langchain_core.runnables import RunnableConfig
 
 class STORMWorkflow:
-    def __init__(self, topic, conn, file_path, file_content):
+    def __init__(self, topic, file_path, file_content):
         self.topic = topic
         self.file_path = file_path
         self.file_content = file_content
-        self.conn = conn
         self.thread = {"configurable": {"thread_id": "my-thread", "recursion_limit": 10000}}
         self.analyst = Analyst(
                 name="Basic Documentation Inquirer",
@@ -21,9 +20,9 @@ class STORMWorkflow:
                     "significance in the project."
                 )
             )
-        self.interview_graph_1 = InterviewGraphBuilder(self.conn).compile()
-        self.interview_graph_2 = InterviewGraphBuilder(self.conn).compile()
-        self.interview_graph_3 = InterviewGraphBuilder(self.conn).compile()
+        self.interview_graph_1 = InterviewGraphBuilder().compile()
+        self.interview_graph_2 = InterviewGraphBuilder().compile()
+        self.interview_graph_3 = InterviewGraphBuilder().compile()
         self.research_graph = ResearchGraphBuilder(
             self.interview_graph_1
         ).compile()

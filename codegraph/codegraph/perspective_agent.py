@@ -1,4 +1,5 @@
 from langchain_openai import ChatOpenAI
+from langchain_anthropic import ChatAnthropic
 from typing import List, Annotated, Optional
 from pydantic import BaseModel, Field
 import operator
@@ -8,10 +9,10 @@ from langgraph.graph import START, END, StateGraph
 from langgraph.checkpoint.memory import MemorySaver
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, AnyMessage
 from langgraph.graph import MessagesState
-from langchain_core.messages import get_buffer_string
+from langchain_core.messages import merge_message_runs
 from .text_to_cypher import text_to_cypher
 from .config import SCHEMA_INFO, answer_instructions, question_instructions, search_instructions, intro_conclusion_instructions,report_writer_instructions, section_writer_instructions
-
+from langgraph.prebuilt import ToolNode
 
 class Analyst(BaseModel):
     name: str = Field(description="Name of the analyst.")
@@ -66,11 +67,11 @@ class ResearchGraphState(TypedDict):
 
 # Graph Builder Classes
 class InterviewGraphBuilder:
-    def __init__(self, conn):
+    def __init__(self):
         self.llm = ChatOpenAI(model="gpt-4o", temperature=0)
+        self.anthropic_llm = ChatAnthropic(model="claude-3-5-sonnet-20240620", temperature=0)
         self.builder = StateGraph(InterviewState)
         self.memory = MemorySaver()
-        self.conn = conn
         self._setup_nodes()
         self._setup_edges()
         self.question_instructions = question_instructions
@@ -125,7 +126,7 @@ class InterviewGraphBuilder:
         context = state["context"]
 
         system_message = answer_instructions.format(goals=analyst.persona, context=context, topic=state["topic"])
-        answer = self.llm.invoke([SystemMessage(content=system_message)] + messages)
+        answer = self.anthropic_llm.invoke([SystemMessage(content=system_message)] + messages)
         answer.name = "expert"
         print(f"Interview Answer: {answer.content}")
         return {"messages": [answer]}
@@ -133,13 +134,15 @@ class InterviewGraphBuilder:
     def _save_interview(self, state: InterviewState):
         """Save interviews"""
         messages = state["messages"]
-        interview = get_buffer_string(messages)
+        interview = merge_message_runs(messages)
+        print (f"Interview: {interview}")
         return {"interview": interview}
 
     def _write_section(self, state: InterviewState):
         """Write a section based on the interview"""
+        messages = state["messages"]
         interview = state["interview"]
-        context = state["context"]
+        #context = state["context"]
         analyst = state["analyst"]
 
         system_message = section_writer_instructions.format(focus=analyst.description, topic=state["topic"])
@@ -152,10 +155,10 @@ class InterviewGraphBuilder:
     def _route_messages(self, state: InterviewState, name: str = "expert"):
         """Route between question and answer"""
         messages = state["messages"]
-        max_num_turns = state.get('max_num_turns', 12)
+        max_num_turns = state.get('max_num_turns', 9)
 
         num_responses = len(
-            [m for m in messages if isinstance(m, AIMessage) and m.name == name]
+            [m for m in messages if isinstance(m, AIMessage)]
         )
 
         if num_responses >= max_num_turns:
@@ -164,7 +167,8 @@ class InterviewGraphBuilder:
         last_question = messages[-2]
         if "Thank you so much for your help" in last_question.content:
             return 'save_interview'
-        return "ask_question"
+        else:
+            return "ask_question"
 
     def compile(self):
         """Compile the interview graph"""
@@ -274,7 +278,7 @@ class ResearchGraphBuilder:
 
         if sources is not None:
             final_report += "\n\n## Sources\n" + sources
-
+        print(f"Final Report: {final_report}")  # Print the final report (final_report)
         return {"final_report": final_report}
 
     def compile(self):
