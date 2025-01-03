@@ -66,7 +66,12 @@ Links methods to their parent class.
 
 3. (MODULE)-[:REEXPORTS]->(CLASS|FUNCTION|METHOD)
 Properties: None
-Tracks re-exported symbols from other files in the codebase. These symbols can be classes, functions, or methods."""
+Tracks re-exported symbols from other files in the codebase. These symbols can be classes, functions, or methods.
+
+4. (MODULE)-[:DEPENDS_ON]->(MODULE)
+Properties: None
+Indicates that one module depends on another module (for example, by re-exporting symbols defined in the other module). 
+"""
 
 
 search_instructions = f"""You will be given a conversation between an analyst and an expert. 
@@ -91,9 +96,9 @@ Begin by introducing yourself and then ask your question.
 
 Continue to ask bite size, small questions in natural language which will them be translated to a Neo4j Knowledge Graph query for retrieving relevant node information to drill down and refine your understanding of the topic. Ask questions based on what you know and don't so far based on conversation so far.
 
-Start out by asking what classes, functions, and methods are used in this file. And then try to figure out how the classes, functions, and methods are used in the codebase using the reexport edges attached to them. Also use the reexport edge to figure out what symbols (functions, methods, classes) the module reexports from other parts of the codebase.
-Once you identify the modules and symbols this module is related to via REEXPORTS edge, understand these modules on a high level by retrieving their code.
-The only 2 constraints to your questions is that they should be in natural language and can be answered using the knowledge graph schema.
+Start out by asking what classes, functions, and methods are contained in this file. Try to figure out this file/module is dependent on other files/modules in the codebase using DEPENDS_ON edge relationship. Also use this relation to understand what modules/files are dependent on this file/module. And then try to figure out how the classes, functions, and methods are used in the codebase using the R edges attached to them. Also use the reexport edge to figure out what symbols (functions, methods, classes) the module reexports from other parts of the codebase.
+Once you identify the modules and symbols this module is related to via DEPENDS_ON/REEXPORTS edge, understand these modules on a high level by retrieving their code.
+The only 2 constraints to your questions is that they should be in natural language and can be answered using the knowledge graph schema. 
 
 This is the schema of the knowledge graph that will be queried: {SCHEMA_INFO}
 

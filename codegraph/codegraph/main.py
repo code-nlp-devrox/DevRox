@@ -237,8 +237,8 @@ class CodebaseIndexer:
             print(f"Error processing file {file_path}: {str(e)}")
 
     def phase2_complete_edges(self):
-        """Phase 2: Create REEXPORTS edges."""
-        print("Starting Phase 2: Creating REEXPORTS edges...")
+        """Phase 2: Create REEXPORTS edges and DEPENDS_ON edges (only direct containments)."""
+        print("Starting Phase 2: Creating REEXPORTS and DEPENDS_ON edges...")
 
         with self.driver.session() as session:
             for module, reexports in self.reexport_table.items():
@@ -247,15 +247,31 @@ class CodebaseIndexer:
                     continue
 
                 for reexport in reexports:
-                    # Find and link to the original symbol
-                    query = """
-                    MATCH (m:MODULE {id: $module_id})
-                    MATCH (s) 
+                    # 1) Create or merge the (m:MODULE)-[:REEXPORTS]->(s) relationship
+                    reexport_query = """
+                    MATCH (m:MODULE { id: $module_id })
+                    MATCH (s)
                     WHERE s.name = $symbol_name 
-                    AND (s:CLASS OR s:FUNCTION OR s:METHOD)
+                          AND (s:CLASS OR s:FUNCTION OR s:METHOD)
                     MERGE (m)-[:REEXPORTS]->(s)
                     """
-                    session.run(query, {
+                    session.run(reexport_query, {
+                        'module_id': module_symbol.node_id,
+                        'symbol_name': reexport
+                    })
+
+                    # 2) Create (m)-[:DEPENDS_ON]->(ownerModule)
+                    #    Only if the symbol is a CLASS or FUNCTION **directly** contained by a module.
+                    depends_on_query = """
+                    MATCH (m:MODULE { id: $module_id })
+                    MATCH (s)
+                    WHERE s.name = $symbol_name 
+                      AND (s:CLASS OR s:FUNCTION)
+                    MATCH (ownerModule:MODULE)-[:CONTAINS]->(s)
+                    WHERE ownerModule.id <> m.id
+                    MERGE (m)-[:DEPENDS_ON]->(ownerModule)
+                    """
+                    session.run(depends_on_query, {
                         'module_id': module_symbol.node_id,
                         'symbol_name': reexport
                     })
