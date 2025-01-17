@@ -1,4 +1,3 @@
-from langchain_openai import ChatOpenAI
 from langchain_anthropic import ChatAnthropic
 from typing import List, Annotated, Optional
 from pydantic import BaseModel, Field
@@ -11,8 +10,9 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, AnyM
 from langgraph.graph import MessagesState
 from langchain_core.messages import merge_message_runs
 from .text_to_cypher import text_to_cypher
-from .config import SCHEMA_INFO, answer_instructions, question_instructions, search_instructions, intro_conclusion_instructions,report_writer_instructions, section_writer_instructions
-from langgraph.prebuilt import ToolNode
+from .config import SCHEMA_INFO, answer_instructions, question_instructions, search_instructions, \
+    intro_conclusion_instructions, report_writer_instructions, section_writer_instructions
+
 
 class Analyst(BaseModel):
     name: str = Field(description="Name of the analyst.")
@@ -30,6 +30,7 @@ class SearchQuery(BaseModel):
         description="Generate a question in natural language which will them be translated to a Neo4j Knowledge Graph query."
     )
 
+
 def add_messages(left, right):
     if not isinstance(left, list):
         left = [left]
@@ -43,6 +44,7 @@ def update_references(references, new_references):
         references = {}
     references.update(new_references)
     return references
+
 
 class InterviewState(MessagesState):
     messages: Annotated[List[AnyMessage], add_messages]
@@ -68,14 +70,13 @@ class ResearchGraphState(TypedDict):
 # Graph Builder Classes
 class InterviewGraphBuilder:
     def __init__(self):
-        self.llm = ChatOpenAI(model="gpt-4o", temperature=0)
-        self.anthropic_llm = ChatAnthropic(model="claude-3-5-sonnet-20240620", temperature=0)
+        self.llm = ChatAnthropic(model="claude-3-5-sonnet-20240620", temperature=0)
         self.builder = StateGraph(InterviewState)
         self.memory = MemorySaver()
         self._setup_nodes()
         self._setup_edges()
         self.question_instructions = question_instructions
-        self.search_instructions = SystemMessage(content=search_instructions)
+        self.search_instructions = search_instructions
         self.answer_instructions = answer_instructions
 
     def _setup_nodes(self):
@@ -103,53 +104,59 @@ class InterviewGraphBuilder:
         analyst = state["analyst"]
         messages = state["messages"]
 
-        system_message = self.question_instructions.format(
+        # Format the system message
+        system_content = self.question_instructions.format(
             goals=analyst.persona,
             SCHEMA_INFO=SCHEMA_INFO,
             topic=state["topic"]
         )
-        question = self.llm.invoke([SystemMessage(content=system_message)] + messages)
+
+        # Create message list with system message and any existing context
+        message_list = [SystemMessage(content=system_content)]
+        if messages:
+            message_list.extend(messages)
+        else:
+            message_list.append(HumanMessage(content="Please start the interview with your first question."))
+
+        question = self.llm.invoke(message_list)
         print(f"Question: {question.content}")
         return {"messages": [question]}
 
     def _generate_answer_kg(self, state: InterviewState):
         """Retrieve docs from kg web search"""
         nl_query = state["messages"][-1].content
+        # Convert the text_to_cypher response to an AIMessage if it isn't already
+
         answer = text_to_cypher(nl_query)
-        print(f"Answer: {answer}")
+        if not isinstance(answer, AIMessage):
+            answer = AIMessage(content=str(answer))
+        print(f"Answer: {answer.content}")
         return {"messages": [answer]}
 
-    def _generate_answer(self, state: InterviewState):
-        """Node to answer a question"""
-        analyst = state["analyst"]
-        messages = state["messages"]
-        context = state["context"]
-
-        system_message = answer_instructions.format(goals=analyst.persona, context=context, topic=state["topic"])
-        answer = self.anthropic_llm.invoke([SystemMessage(content=system_message)] + messages)
-        answer.name = "expert"
-        print(f"Interview Answer: {answer.content}")
-        return {"messages": [answer]}
 
     def _save_interview(self, state: InterviewState):
         """Save interviews"""
         messages = state["messages"]
         interview = merge_message_runs(messages)
-        print (f"Interview: {interview}")
+        print(f"Interview: {interview}")
         return {"interview": interview}
 
     def _write_section(self, state: InterviewState):
         """Write a section based on the interview"""
-        messages = state["messages"]
         interview = state["interview"]
-        #context = state["context"]
         analyst = state["analyst"]
 
-        system_message = section_writer_instructions.format(focus=analyst.description, topic=state["topic"])
-        section = self.llm.invoke(
-            [SystemMessage(content=system_message)] +
-            [HumanMessage(content=f"Use this source to write your section: {interview}")]
+        system_content = section_writer_instructions.format(
+            focus=analyst.description,
+            topic=state["topic"]
         )
+
+        message_list = [
+            SystemMessage(content=system_content),
+            HumanMessage(content=f"Use this source to write your section: {interview}")
+        ]
+
+        section = self.llm.invoke(message_list)
         return {"sections": [section.content]}
 
     def _route_messages(self, state: InterviewState, name: str = "expert"):
@@ -179,7 +186,7 @@ class InterviewGraphBuilder:
 
 class ResearchGraphBuilder:
     def __init__(self, interview_graph_1):
-        self.llm = ChatOpenAI(model="gpt-4o", temperature=0)
+        self.llm = ChatAnthropic(model="claude-3-5-sonnet-20240620", temperature=0)
         self.builder = StateGraph(ResearchGraphState)
         self.memory = MemorySaver()
         self.interview_graph_1 = interview_graph_1
@@ -213,14 +220,17 @@ class ResearchGraphBuilder:
 
         formatted_str_sections = "\n\n".join([f"{section}" for section in sections])
 
-        system_message = report_writer_instructions.format(
+        system_content = report_writer_instructions.format(
             topic=topic,
             context=formatted_str_sections
         )
-        report = self.llm.invoke(
-            [SystemMessage(content=system_message)] +
-            [HumanMessage(content="Write a report based upon these memos.")]
-        )
+
+        message_list = [
+            SystemMessage(content=system_content),
+            HumanMessage(content="Write a report based upon these memos.")
+        ]
+
+        report = self.llm.invoke(message_list)
         return {"content": report.content}
 
     def _write_introduction(self, state: ResearchGraphState):
@@ -229,14 +239,17 @@ class ResearchGraphBuilder:
         topic = state["topic"]
         formatted_str_sections = "\n\n".join([f"{section}" for section in sections])
 
-        instructions = intro_conclusion_instructions.format(
+        system_content = intro_conclusion_instructions.format(
             topic=topic,
             formatted_str_sections=formatted_str_sections
         )
-        intro = self.llm.invoke(
-            [instructions] +
-            [HumanMessage(content="Write the report introduction")]
-        )
+
+        message_list = [
+            SystemMessage(content=system_content),
+            HumanMessage(content="Write the report introduction")
+        ]
+
+        intro = self.llm.invoke(message_list)
         return {"introduction": intro.content}
 
     def _write_conclusion(self, state: ResearchGraphState):
@@ -245,14 +258,17 @@ class ResearchGraphBuilder:
         topic = state["topic"]
         formatted_str_sections = "\n\n".join([f"{section}" for section in sections])
 
-        instructions = intro_conclusion_instructions.format(
+        system_content = intro_conclusion_instructions.format(
             topic=topic,
             formatted_str_sections=formatted_str_sections
         )
-        conclusion = self.llm.invoke(
-            [instructions] +
-            [HumanMessage(content="Write the report conclusion")]
-        )
+
+        message_list = [
+            SystemMessage(content=system_content),
+            HumanMessage(content="Write the report conclusion")
+        ]
+
+        conclusion = self.llm.invoke(message_list)
         return {"conclusion": conclusion.content}
 
     def _finalize_report(self, state: ResearchGraphState):
@@ -278,7 +294,7 @@ class ResearchGraphBuilder:
 
         if sources is not None:
             final_report += "\n\n## Sources\n" + sources
-        print(f"Final Report: {final_report}")  # Print the final report (final_report)
+        print(f"Final Report: {final_report}")
         return {"final_report": final_report}
 
     def compile(self):

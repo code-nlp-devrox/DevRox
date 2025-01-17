@@ -46,8 +46,8 @@ def text_to_cypher(nl_query, max_retries=3):
             print(f"error context for retry {error_context}")
             chain = GraphCypherQAChain.from_llm(
                 cypher_prompt=prompt,
-                llm=ChatOpenAI(model="gpt-4o", temperature=0),
-                cypher_llm=ChatOpenAI(temperature=0, model="gpt-4o"),
+                llm=ChatAnthropic(model="claude-3-5-sonnet-20240620", temperature=0),
+                cypher_llm=ChatAnthropic(model="claude-3-5-sonnet-20240620", temperature=0),
                 graph=graph,
                 verbose=True,
                 allow_dangerous_requests=True,
