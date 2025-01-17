@@ -1,4 +1,218 @@
 from collections import defaultdict, deque
+from typing import Dict, List, Tuple, Set
+from collections import defaultdict
+
+
+class FileRelevanceScorer:
+    def __init__(self, driver, min_score_threshold=0.4):
+        """
+        Initialize the file relevance scorer.
+
+        Args:
+            driver: Neo4j driver instance
+            min_score_threshold: Minimum score (0-1) for a file to be considered relevant
+        """
+        self.driver = driver
+        self.min_score_threshold = min_score_threshold
+
+    def compute_file_scores(self) -> Dict[str, float]:
+        """
+        Compute relevance scores for all files in the codebase.
+        Returns a dictionary mapping file paths to their relevance scores (0-1).
+        """
+        # Collect all metrics
+        dependency_scores = self._compute_dependency_scores()
+        complexity_scores = self._compute_complexity_scores()
+        usage_scores = self._compute_usage_scores()
+
+        # Combine scores with weights
+        combined_scores = {}
+        for file_path in dependency_scores:
+            combined_scores[file_path] = (
+                    0.4 * dependency_scores.get(file_path, 0) +  # Dependency structure weight
+                    0.3 * complexity_scores.get(file_path, 0) +  # Code complexity weight
+                    0.3 * usage_scores.get(file_path, 0)  # Usage/connectivity weight
+            )
+
+        return combined_scores
+
+    def _compute_dependency_scores(self) -> Dict[str, float]:
+        """Calculate scores based on module dependency structure."""
+        with self.driver.session() as session:
+            # Get dependency relationships
+            query = """
+            MATCH (m:MODULE)
+            OPTIONAL MATCH (m)-[:DEPENDS_ON]->(dep:MODULE)
+            OPTIONAL MATCH (other:MODULE)-[:DEPENDS_ON]->(m)
+            WITH m.file_path AS file_path,
+                 COUNT(DISTINCT dep) AS num_dependencies,
+                 COUNT(DISTINCT other) AS num_dependents
+            RETURN file_path, num_dependencies, num_dependents
+            """
+            result = session.run(query)
+
+            # Calculate dependency scores
+            scores = {}
+            max_deps = 1  # To avoid division by zero
+            max_dependents = 1
+
+            # First pass to get maximums
+            dependencies = []
+            for record in result:
+                dependencies.append((
+                    record["file_path"],
+                    record["num_dependencies"],
+                    record["num_dependents"]
+                ))
+                max_deps = max(max_deps, record["num_dependencies"])
+                max_dependents = max(max_dependents, record["num_dependents"])
+
+            # Second pass to calculate normalized scores
+            for file_path, num_deps, num_dependents in dependencies:
+                # Files with many dependents are likely more important
+                dependent_score = num_dependents / max_dependents
+                # Files with few dependencies might be more core to the codebase
+                dependency_score = 1 - (num_deps / max_deps)
+                # Combine scores with weight towards having dependents
+                scores[file_path] = (0.7 * dependent_score + 0.3 * dependency_score)
+
+            return scores
+
+    def _compute_complexity_scores(self) -> Dict[str, float]:
+        """Calculate scores based on code complexity and size."""
+        with self.driver.session() as session:
+            query = """
+            MATCH (m:MODULE)
+            OPTIONAL MATCH (m)-[:CONTAINS]->(c:CLASS)
+            OPTIONAL MATCH (m)-[:CONTAINS]->(f:FUNCTION)
+            WITH m.file_path AS file_path,
+                 m.code AS code,
+                 COUNT(DISTINCT c) AS num_classes,
+                 COUNT(DISTINCT f) AS num_functions
+            RETURN file_path, code, num_classes, num_functions
+            """
+            result = session.run(query)
+
+            scores = {}
+            max_size = 1
+            max_symbols = 1
+
+            # First pass for maximums
+            files = []
+            for record in result:
+                code = record["code"] or ""
+                num_lines = len(code.splitlines())
+                num_symbols = record["num_classes"] + record["num_functions"]
+
+                files.append((
+                    record["file_path"],
+                    num_lines,
+                    num_symbols
+                ))
+
+                max_size = max(max_size, num_lines)
+                max_symbols = max(max_symbols, num_symbols)
+
+            # Second pass for scoring
+            for file_path, num_lines, num_symbols in files:
+                # Normalize metrics
+                size_score = num_lines / max_size
+                symbol_score = num_symbols / max_symbols
+
+                # Combine metrics with diminishing returns for very large files
+                size_factor = min(size_score, 0.7)  # Cap size importance
+                scores[file_path] = (0.4 * size_factor + 0.6 * symbol_score)
+
+            return scores
+
+    def _compute_usage_scores(self) -> Dict[str, float]:
+        """Calculate scores based on symbol usage and re-exports."""
+        with self.driver.session() as session:
+            query = """
+            MATCH (m:MODULE)
+            OPTIONAL MATCH (m)-[:REEXPORTS]->(s)
+            OPTIONAL MATCH (m)-[:CONTAINS]->(sym)
+            WHERE sym:CLASS OR sym:FUNCTION OR sym:METHOD
+            WITH m.file_path AS file_path,
+                 COUNT(DISTINCT s) AS num_reexports,
+                 COUNT(DISTINCT sym) AS num_symbols
+            RETURN file_path, num_reexports, num_symbols
+            """
+            result = session.run(query)
+
+            scores = {}
+            max_reexports = 1
+            max_symbols = 1
+
+            # First pass for maximums
+            files = []
+            for record in result:
+                files.append((
+                    record["file_path"],
+                    record["num_reexports"],
+                    record["num_symbols"]
+                ))
+                max_reexports = max(max_reexports, record["num_reexports"])
+                max_symbols = max(max_symbols, record["num_symbols"])
+
+            # Second pass for scoring
+            for file_path, num_reexports, num_symbols in files:
+                reexport_score = num_reexports / max_reexports
+                symbol_score = num_symbols / max_symbols
+
+                # Files that both define and re-export symbols are likely important
+                scores[file_path] = (0.5 * reexport_score + 0.5 * symbol_score)
+
+            return scores
+
+    def filter_topological_layers(self, layers: List[List[Tuple[str, int]]]) -> List[List[Tuple[str, int]]]:
+        """
+        Filter out less relevant files from the topological layers.
+
+        Args:
+            layers: List of layers, where each layer is a list of (file_path, node_id) tuples
+
+        Returns:
+            Filtered list of layers with less relevant files removed
+        """
+        scores = self.compute_file_scores()
+
+        filtered_layers = []
+        for layer in layers:
+            filtered_layer = [
+                (file_path, node_id)
+                for file_path, node_id in layer
+                if scores.get(file_path, 0) >= self.min_score_threshold
+            ]
+            if filtered_layer:  # Only keep non-empty layers
+                filtered_layers.append(filtered_layer)
+
+        return filtered_layers
+
+
+def get_filtered_topological_order(driver, min_score_threshold=0.4):
+    """
+    Get filtered topological order of files, removing less relevant ones.
+
+    Args:
+        driver: Neo4j driver instance
+        min_score_threshold: Minimum relevance score (0-1) to keep a file
+
+    Returns:
+        Generator of filtered layers
+    """
+    scorer = FileRelevanceScorer(driver, min_score_threshold)
+
+    # Get all layers first (we need to see everything to compute proper scores)
+    all_layers = list(layered_topological_order(driver))
+
+    # Filter layers based on relevance scores
+    filtered_layers = scorer.filter_topological_layers(all_layers)
+
+    # Yield filtered layers
+    for layer in filtered_layers:
+        yield layer
+
 
 def layered_topological_order(driver):
     """
