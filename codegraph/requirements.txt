@@ -8,3 +8,4 @@ langchain_openai
 langchain_core
 libcst
 langchain_anthropic
+boto3

@@ -1,4 +1,3 @@
-from IPython.display import Markdown
 from .perspective_agent import ResearchGraphBuilder, InterviewGraphBuilder, Analyst
 
 class STORMWorkflow:
@@ -42,4 +41,4 @@ class STORMWorkflow:
 
         final_state = self.research_graph.get_state(self.thread)
         article = final_state.values["final_report"]
-        Markdown(article)
+        return article
