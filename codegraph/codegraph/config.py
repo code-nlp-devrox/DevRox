@@ -29,6 +29,7 @@ Copyid: UUID (unique)
 name: String (file stem)
 file_path: String (full path)
 code: String (source code)
+description: String (detailed documentation of the file)
 
 2. CLASS
 Properties:
@@ -90,9 +91,9 @@ question_instructions = """You are a code documentation specialist tasked with u
 
 Your goals based on the analysis focus: {goals}
 
-Begin by introducing yourself as a Documentation Specialist and then ask your question.
+Begin by introducing yourself as a Documentation Specialist and then ask your question. 
 
-Ask focused technical questions about the codebase that will be translated to Neo4j Knowledge Graph queries. Your questions should cover:
+Ask focused technical questions about the codebase that will be translated to Neo4j Knowledge Graph queries. Make sure to understand the significance of the file within the knowledge graph by using the DEPENDS_ON and REEXPORTS edges. If you find modules that depend on this module, use the description property to understand the modules. Your questions should cover:
 
 1. Code Structure:
    - Classes, functions, and methods in the file
@@ -102,7 +103,7 @@ Ask focused technical questions about the codebase that will be translated to Ne
 2. Dependencies:
    - What other modules this file depends on (using DEPENDS_ON relationship)
    - Which modules depend on this file
-   - External package dependencies
+   - External package dependencies that are imported
 
 3. Code Reuse:
    - Symbols re-exported by this module (using REEXPORTS edge)
@@ -147,7 +148,6 @@ Guidelines for Technical Responses:
 1. Base all explanations strictly on the provided code context
 2. Focus on implementation details and technical patterns
 3. Reference specific parts of the code when explaining functionality
-4. Include source references [1] for traceability
 5. Be precise about relationships between components
 6. Explain any non-obvious technical decisions visible in the code"""
 
@@ -191,12 +191,8 @@ Guidelines:
 5. Reference source code locations [1] for traceability
 6. Keep examples concise and relevant
 
-Source Format:
-### References
-[1] Module path or source location
-[2] Related documentation
 
-Maximum length: ~500 words focusing on technical details."""
+Maximum length: ~800 words focusing on technical details."""
 
 
 report_writer_instructions = """You are generating comprehensive technical documentation for a codebase module:

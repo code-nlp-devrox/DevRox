@@ -124,14 +124,30 @@ class InterviewGraphBuilder:
 
     def _generate_answer_kg(self, state: InterviewState):
         """Retrieve docs from kg web search"""
-        nl_query = state["messages"][-1].content
-        # Convert the text_to_cypher response to an AIMessage if it isn't already
+        try:
+            nl_query = state["messages"][-1].content
+            if not nl_query:
+                return {
+                    "messages": [AIMessage(content="I need a valid query to search. Could you please provide one?")]}
 
-        answer = text_to_cypher(nl_query)
-        if not isinstance(answer, AIMessage):
-            answer = AIMessage(content=str(answer))
-        print(f"Answer: {answer.content}")
-        return {"messages": [answer]}
+            print(f"Processing query in perspective agent: {nl_query}")
+            # Create proper input dictionary
+            query_input = {"query": nl_query}
+
+            # Call text_to_cypher with properly formatted input
+            answer = text_to_cypher(query_input)
+
+            # Ensure we have an AIMessage
+            if not isinstance(answer, AIMessage):
+                answer = AIMessage(content=str(answer))
+
+            print(f"Answer: {answer.content}")
+            return {"messages": [answer]}
+
+        except Exception as e:
+            print(f"Error in knowledge graph query: {e}")
+            return {"messages": [
+                AIMessage(content="I encountered an issue while searching. Could you rephrase your question?")]}
 
 
     def _save_interview(self, state: InterviewState):
