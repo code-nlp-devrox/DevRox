@@ -302,9 +302,9 @@ def main():
     default_repo_path = os.path.dirname(os.path.abspath(__file__))
     codebase_path = sys.argv[1] if len(sys.argv) > 1 else default_repo_path
 
-    neo4j_uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
-    neo4j_user = os.getenv("NEO4J_USER", "neo4j")
-    neo4j_pass = os.getenv("NEO4J_PASSWORD", "password")
+    neo4j_uri = os.getenv("NEO4J_URI")
+    neo4j_user = os.getenv("NEO4J_USER")
+    neo4j_pass = os.getenv("NEO4J_PASSWORD")
 
     # Clear existing graph
     driver = GraphDatabase.driver(neo4j_uri, auth=(neo4j_user, neo4j_pass))
