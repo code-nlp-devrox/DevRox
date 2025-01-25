@@ -9,7 +9,7 @@ from neo4j import GraphDatabase, Session, Transaction
 from neo4j.exceptions import Neo4jError
 from langchain_core.messages import AIMessage, SystemMessage, HumanMessage
 from langchain_anthropic import ChatAnthropic
-from codegraph.codegraph.config import SCHEMA_INFO
+from .config import SCHEMA_INFO
 from langchain_core.tools import tool
 
 # Configure logging

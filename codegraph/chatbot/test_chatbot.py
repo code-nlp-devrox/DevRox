@@ -1,4 +1,6 @@
-from .src.bot.reflection_bot import get_bot
+import sys
+from pathlib import Path
+from src.bot.reflection_bot import get_bot
 from dotenv import load_dotenv
 
 # Load environment variables
@@ -17,15 +19,21 @@ def main():
         # Get user input
         user_input = input("\nYou: ").strip()
 
+        if not user_input:
+            continue
+
         if user_input.lower() == 'exit':
             break
 
         try:
-            # Get bot response
+            print("\nAnalyzing...")
             response = bot.analyze(user_input)
             print(f"\nBot: {response}")
         except Exception as e:
             print(f"\nError: {str(e)}")
+            print("Please try rephrasing your question.")
+
+    print("\nThanks for using the Codebase Analysis Bot!")
 
 
 if __name__ == "__main__":
