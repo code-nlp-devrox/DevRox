@@ -9,7 +9,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, AnyMessage
 from langgraph.graph import MessagesState
 from langchain_core.messages import merge_message_runs
-from .text_to_cypher import text_to_cypher
+from codegraph.text_to_cypher import text_to_cypher
 from .config import SCHEMA_INFO, answer_instructions, question_instructions, search_instructions, \
     intro_conclusion_instructions, report_writer_instructions, section_writer_instructions
 

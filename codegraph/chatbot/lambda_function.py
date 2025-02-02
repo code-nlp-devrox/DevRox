@@ -1,6 +1,6 @@
 import json
 import os
-from bot.reflection_bot import get_bot
+from codegraph.chatbot.src.bot.reflection_bot import get_bot
 
 
 def lambda_handler(event, context):

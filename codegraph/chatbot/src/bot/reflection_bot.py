@@ -2,9 +2,7 @@ from typing import Optional, List, Dict, Any
 from dataclasses import dataclass
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
-from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
-from pydantic import BaseModel, Field
-from codegraph.codegraph.text_to_cypher import text_to_cypher, get_generator
+from codegraph.text_to_cypher import text_to_cypher, get_generator
 
 
 @dataclass
@@ -84,10 +82,6 @@ class ReflectionBot:
 
         # Generate initial response
         system_prompt = self._create_analysis_prompt(query, all_results)
-        response = self.llm.invoke([
-            SystemMessage(content=system_prompt),
-            HumanMessage(content=query)
-        ])
 
         response = self.llm.invoke([
             SystemMessage(content=system_prompt),
