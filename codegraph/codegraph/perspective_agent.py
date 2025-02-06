@@ -10,17 +10,16 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, AnyM
 from langgraph.graph import MessagesState
 from langchain_core.messages import merge_message_runs
 from .config import SCHEMA_INFO, answer_instructions, question_instructions, search_instructions, \
-    intro_conclusion_instructions, report_writer_instructions, section_writer_instructions
+    intro_conclusion_instructions, report_writer_instructions, section_writer_instructions, review_instructions
 from .text_to_cypher import text_to_cypher
 
 class Analyst(BaseModel):
-    name: str = Field(description="Name of the analyst.")
     role: str = Field(description="Role of the analyst in the context of the topic.")
     description: str = Field(description="Description of the analyst focus, concerns, and motives.")
 
     @property
     def persona(self) -> str:
-        return f"Name: {self.name}\nRole: {self.role}\nDescription: {self.description}\n"
+        return f"Role: {self.role}\nDescription: {self.description}\n"
 
 
 class SearchQuery(BaseModel):
@@ -177,7 +176,7 @@ class InterviewGraphBuilder:
     def _route_messages(self, state: InterviewState, name: str = "expert"):
         """Route between question and answer"""
         messages = state["messages"]
-        max_num_turns = state.get('max_num_turns', 9)
+        max_num_turns = state.get('max_num_turns', 12)
 
         num_responses = len(
             [m for m in messages if isinstance(m, AIMessage)]
@@ -211,21 +210,21 @@ class ResearchGraphBuilder:
     def _setup_nodes(self):
         """Initialize all nodes for the research graph"""
         self.builder.add_node("conduct_interview_1", self.interview_graph_1)
-        self.builder.add_node("write_report", self._write_report)
-        self.builder.add_node("write_introduction", self._write_introduction)
-        self.builder.add_node("write_conclusion", self._write_conclusion)
+        #self.builder.add_node("write_report", self._write_report)
+        #self.builder.add_node("write_introduction", self._write_introduction)
+        #self.builder.add_node("write_conclusion", self._write_conclusion)
         self.builder.add_node("finalize_report", self._finalize_report)
 
     def _setup_edges(self):
         """Set up the flow between nodes"""
         self.builder.add_edge(START, "conduct_interview_1")
-        self.builder.add_edge("conduct_interview_1", "write_report")
-        self.builder.add_edge("conduct_interview_1", "write_introduction")
-        self.builder.add_edge("conduct_interview_1", "write_conclusion")
-        self.builder.add_edge(
-            ["write_conclusion", "write_report", "write_introduction"],
-            "finalize_report"
-        )
+        self.builder.add_edge("conduct_interview_1", "finalize_report") # Substituting "write_report" and simplifying workflow
+        #self.builder.add_edge("conduct_interview_1", "write_introduction")
+        #self.builder.add_edge("conduct_interview_1", "write_conclusion")
+        #self.builder.add_edge(
+        #    ["write_conclusion", "write_report", "write_introduction"],
+        #    "finalize_report"
+        #)
         self.builder.add_edge("finalize_report", END)
 
     def _write_report(self, state: ResearchGraphState):
@@ -287,7 +286,8 @@ class ResearchGraphBuilder:
         return {"conclusion": conclusion.content}
 
     def _finalize_report(self, state: ResearchGraphState):
-        """Finalize the complete report"""
+        """Review the Report"""
+        """
         content = state["content"]
 
         if content.startswith("## Insights"):
@@ -311,6 +311,23 @@ class ResearchGraphBuilder:
             final_report += "\n\n## Sources\n" + sources
         print(f"Final Report: {final_report}")
         return {"final_report": final_report}
+        """
+        sections = state["sections"]
+        topic = state["topic"]
+        formatted_str_sections = "\n\n".join([f"{section}" for section in sections])
+
+        system_content = review_instructions.format(
+            topic=topic,
+            formatted_str_sections=formatted_str_sections
+        )
+
+        message_list = [
+            SystemMessage(content=system_content),
+            HumanMessage(content="Review the final report")
+        ]
+
+        conclusion = self.llm.invoke(message_list)
+        return {"final_report": conclusion.content}
 
     def compile(self):
         """Compile the research graph"""

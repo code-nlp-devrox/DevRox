@@ -265,11 +265,11 @@ class CypherQueryGenerator:
             {query_result.code_snippets}
 
             Instructions:
-            1. Provide a clear, technical explanation
-            2. Include relevant code snippets with context
+            1. Base all explanations strictly on the provided code context. Do not make any assumptions.
+            2. Include relevant code snippets with context. Format code snippets with markdown
             3. Explain relationships between components
             4. Reference specific files/modules
-            5. Format code snippets with markdown
+            5. Explain any non-obvious technical decisions visible in the code
             """
 
             response = self.llm.invoke([HumanMessage(content=prompt)])

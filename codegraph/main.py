@@ -107,7 +107,7 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
     # Create an LLM prompt or topic context
     topic = (
         "This is a codebase that generates a knowledge graph and uses info in this Knowledge Graph "
-        "to generate documentation for the files in the codebase using Multi-Agent System. We are now "
+        "to generate documentation for the files in the codebase using Multi-Agent System. It also has a chatbot connected to the Knowledge Graph to answer custom questions about the codebase. We are now "
         "documenting the file of file path: " + file_path
     )
 

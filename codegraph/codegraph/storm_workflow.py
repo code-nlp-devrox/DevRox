@@ -7,7 +7,6 @@ class STORMWorkflow:
         self.file_content = file_content
         self.thread = {"configurable": {"thread_id": "my-thread", "recursion_limit": 10000}}
         self.analyst = Analyst(
-                name="Basic Documentation Inquirer",
                 role="Generic Documentation Interviewer",
                 description=(
                     "Focuses on asking questions to generate generic, "
