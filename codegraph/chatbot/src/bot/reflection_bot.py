@@ -2,7 +2,7 @@ from typing import Optional, List, Dict, Any
 from dataclasses import dataclass
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
-from codegraph.text_to_cypher import text_to_cypher, get_generator
+from codegraph.codegraph.text_to_cypher import text_to_cypher, get_generator
 
 
 @dataclass

@@ -4,7 +4,7 @@ from collections import defaultdict
 
 
 class FileRelevanceScorer:
-    def __init__(self, driver, min_score_threshold=0.4):
+    def __init__(self, driver, min_score_threshold=0.1):
         """
         Initialize the file relevance scorer.
 

@@ -17,16 +17,16 @@ def main():
     default_repo_path = os.path.dirname(os.path.abspath(__file__))
 
     if len(sys.argv) > 1:
-        codebase_path = sys.argv[1]
+        codebase_path = os.path.abspath(sys.argv[1])
         logger.info(f"Using user-provided codebase path: {codebase_path}")
     else:
         codebase_path = default_repo_path
         logger.info(f"No codebase path argument provided; using default: {codebase_path}")
 
     # Neo4j connection
-    neo4j_uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
-    neo4j_user = os.getenv("NEO4J_USER", "neo4j")
-    neo4j_pass = os.getenv("NEO4J_PASSWORD", "password")
+    neo4j_uri = os.getenv("NEO4J_URI")
+    neo4j_user = os.getenv("NEO4J_USER")
+    neo4j_pass = os.getenv("NEO4J_PASSWORD")
 
     driver = GraphDatabase.driver(neo4j_uri, auth=(neo4j_user, neo4j_pass), max_connection_lifetime=200)
 
@@ -71,7 +71,8 @@ def main():
                         driver,
                         s3_client,
                         s3_bucket,
-                        s3_prefix
+                        s3_prefix,
+                        codebase_path  # Pass the codebase root so we can compute relative paths
                     )
                 )
 
@@ -91,7 +92,7 @@ def main():
     driver.close()
 
 
-def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix):
+def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codebase_path):
     """
     Generates docs for a single file (in a worker thread), then saves them
     in Neo4j and uploads to S3.
@@ -105,8 +106,9 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix):
 
     # Create an LLM prompt or topic context
     topic = (
-            "This is a codebase that generates a knowledge graph and uses info in this Knowledge Graph to generate documentation for the files in the codebase using Multi-Agent System. We are now documenting the file of file path: "
-            + file_path
+        "This is a codebase that generates a knowledge graph and uses info in this Knowledge Graph "
+        "to generate documentation for the files in the codebase using Multi-Agent System. We are now "
+        "documenting the file of file path: " + file_path
     )
 
     try:
@@ -119,7 +121,12 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix):
 
         # Save doc to S3
         if outline:
-            object_key = os.path.join(s3_prefix, os.path.basename(file_path) + ".md")
+            # Compute the file's relative path with respect to the codebase root.
+            # Then change the file extension to .md to preserve the folder structure.
+            relative_file_path = os.path.relpath(file_path, codebase_path)
+            file_without_ext, _ = os.path.splitext(relative_file_path)
+            object_key = os.path.join(s3_prefix, file_without_ext + ".md")
+
             try:
                 s3_client.put_object(
                     Bucket=bucket,
@@ -149,6 +156,8 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix):
     except Exception as e:
         logger.error(f"Error processing file {file_path}: {e}", exc_info=True)
         raise  # Re-raise to be caught by the main thread
+
+
 def read_file_content(file_path):
     """Reads the content of a file."""
     try:
@@ -160,6 +169,7 @@ def read_file_content(file_path):
     except Exception as e:
         logger.error(f"Error reading file {file_path}: {e}")
         return None
+
 
 if __name__ == "__main__":
     main()
