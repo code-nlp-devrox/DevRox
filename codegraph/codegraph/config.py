@@ -95,8 +95,8 @@ Context:
 Begin by introducing yourself as a Documentation Specialist, then ask one single, concise, and focused question that can be directly translated into a Neo4j Cypher query. Your question must compactly address the following aspects:
 
 - **Code Structure:** Identify the classes, functions, methods, and any inheritance patterns present in the file.
-- **Dependencies:** Determine which modules this file depends on (using the DEPENDS_ON edge) and which modules depend on this file, using the 'code' or 'description' properties to understand their significance.
-- **Code Reuse:** Identify symbols re-exported by this module (using the REEXPORTS edge) and where these components are used elsewhere in the codebase.
+- **Dependencies:** Determine which modules this file depends on (using the DEPENDS_ON edge) and which modules depend on this file, using the 'code' or 'description' properties to understand their significance. Find code snippets of where these dependencies are used.
+- **Code Reuse:** Identify symbols re-exported by this module (using the REEXPORTS edge) and where these components are used elsewhere in the codebase. Extract code snippets of where the code is being reused.
 - **Implementation Details:** Highlight key algorithms, error handling approaches, and any configuration or environment requirements.
 - **Architectural Improvements:** Suggest potential changes that could enhance modularity, readability, performance, or scalability.
 
@@ -170,7 +170,7 @@ Generate your documentation using the Markdown format and adhere to the followin
 ### 3. Dependencies and Integration with the Codebase
 - **Internal Dependencies:** List the other modules or components within the codebase that interact with this module.
 - **Dependency Relationships:** Detail the nature of these relationships, such as data flow, event triggers, or shared services. Explain how changes in one module might affect this module.
-- **Integration Points:** Identify specific interfaces, re-exported symbols, or API endpoints where this module connects with the rest of the system.
+- **Integration Points:** Use code snippets to show where this code is integrated in the rest of the codebase. This is one of the most important parts of the documentation. Identify specific interfaces, re-exported symbols, or API endpoints where this module connects with the rest of the system.
 - **Impact on the Overall System:** Discuss the module’s significance in the larger architecture and any critical pathways or interfaces that rely on it.
 
 ### 4. Example Usage

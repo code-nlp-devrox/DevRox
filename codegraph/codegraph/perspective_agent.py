@@ -116,9 +116,26 @@ class InterviewGraphBuilder:
         else:
             message_list.append(HumanMessage(content="Please start the interview with your first question."))
 
-        question = self.llm.invoke(message_list)
-        print(f"Question: {question.content}")
-        return {"messages": [question]}
+        # Always add a new human prompt to trigger a fresh question generation.
+        message_list.append(HumanMessage(content="Please ask your next question."))
+
+        try:
+            question = self.llm.invoke(message_list)
+
+            # Validate response and ensure it's suitable for knowledge graph querying
+            if not question or not question.content or question.content.strip() == "":
+                # Generate a default exploratory question about the module
+                default_question = f"What classes and functions are defined in the {state['topic']} module?"
+                return {"messages": [AIMessage(content=default_question)]}
+
+            print(f"Generated Knowledge Graph Question: {question.content}")
+            return {"messages": [question]}
+
+        except Exception as e:
+            print(f"Error in question generation: {e}")
+            # Generate a fallback structural question about the module
+            fallback_question = f"What classes and functions are defined in the {state['topic']} module?"
+            return {"messages": [AIMessage(content=fallback_question)]}
 
     def _generate_answer_kg(self, state: InterviewState):
         """Retrieve docs from kg web search"""
