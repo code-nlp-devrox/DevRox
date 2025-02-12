@@ -1,21 +1,21 @@
+# text_to_cypher.py
 import os
 import time
 import logging
+import re  # For stricter query validation
 from typing import Optional, Union, Dict, List, Any
 from dataclasses import dataclass
 from functools import lru_cache
-from pydantic import BaseModel, Field, ValidationError
-from neo4j import GraphDatabase, Session, Transaction
+from pydantic import BaseModel, Field
+from neo4j import GraphDatabase
 from neo4j.exceptions import Neo4jError
 from langchain_core.messages import AIMessage, SystemMessage, HumanMessage
 from langchain_anthropic import ChatAnthropic
 from .config import SCHEMA_INFO
 from langchain_core.tools import tool
 
-# Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
-
 
 @dataclass
 class QueryResult:
@@ -25,21 +25,17 @@ class QueryResult:
     code_snippets: List[str]
     error: Optional[str] = None
 
-
 class TextToCypherInput(BaseModel):
     """Input for text_to_cypher function"""
     query: str = Field(..., description="The natural language query to convert to Cypher")
-
 
 class DatabaseError(Exception):
     """Custom exception for database-related errors"""
     pass
 
-
 class QueryGenerationError(Exception):
     """Custom exception for query generation errors"""
     pass
-
 
 class CypherQueryGenerator:
     def __init__(self, retries: int = 3, retry_delay: int = 1):
@@ -52,8 +48,6 @@ class CypherQueryGenerator:
         """
         self.retries = retries
         self.retry_delay = retry_delay
-
-        # Initialize Neo4j connection
         try:
             self.driver = GraphDatabase.driver(
                 os.environ['NEO4J_URI'],
@@ -64,8 +58,6 @@ class CypherQueryGenerator:
         except Exception as e:
             logger.error(f"Failed to initialize Neo4j connection: {e}")
             raise DatabaseError(f"Database initialization failed: {e}")
-
-        # Initialize Anthropic model
         try:
             self.llm = ChatAnthropic(
                 model="claude-3-5-sonnet-20240620",
@@ -75,8 +67,6 @@ class CypherQueryGenerator:
         except Exception as e:
             logger.error(f"Failed to initialize LLM: {e}")
             raise
-
-        # Cache for query results
         self.query_cache = {}
 
     def _verify_connection(self):
@@ -90,7 +80,7 @@ class CypherQueryGenerator:
     @lru_cache(maxsize=100)
     def generate_cypher(self, query: str) -> str:
         """
-        Generate Cypher query from natural language
+        Generate Cypher query from natural language with enhanced validation
 
         Args:
             query: Natural language query
@@ -101,45 +91,31 @@ class CypherQueryGenerator:
         try:
             system_prompt = f"""You are a Cypher query generator specializing in code analysis queries.
 
-            Schema Information:
-            {SCHEMA_INFO}
+Schema Information:
+{SCHEMA_INFO}
 
-            Instructions:
-            1. Generate a Cypher query that:
-               - Finds relevant code snippets and files
-               - Includes relationships between components
-               - Retrieves enough context for meaningful answers
+Instructions:
+- Generate a Cypher query that finds relevant code snippets and files.
+- Include relationships between components (CONTAINS, DEPENDS_ON, REEXPORTS).
+- Always include in RETURN:
+  - Relevant code snippets (e.g., m.code, c.code, etc.)
+  - File paths for context
+  - Related symbols and their relationships
 
-            2. Use these relationships:
-               - CONTAINS: Links modules to their contents
-               - DEPENDS_ON: Shows module dependencies
-               - REEXPORTS: Shows symbol re-exports
-
-            3. Always include in RETURN:
-               - Relevant code snippets (m.code, c.code, etc.)
-               - File paths for context
-               - Related symbols and their relationships
-
-            4. Format:
-               - Return only the Cypher query
-               - No explanations or text
-               - Must be a valid Cypher query
-            """
-
+Format:
+- Return only the Cypher query with no explanations.
+- The query must be valid Cypher syntax.
+"""
             messages = [
                 SystemMessage(content=system_prompt),
                 HumanMessage(content=query)
             ]
-
             response = self.llm.invoke(messages)
-
-            # Basic validation of Cypher query
             cypher_query = response.content.strip()
-            if not cypher_query.upper().startswith("MATCH") and not cypher_query.upper().startswith("CALL"):
-                raise QueryGenerationError("Generated query doesn't start with MATCH or CALL")
-
+            # Enhanced validation: ensure the query starts with MATCH or CALL and contains RETURN
+            if not re.match(r"^(MATCH|CALL)", cypher_query, re.IGNORECASE) or "RETURN" not in cypher_query.upper():
+                raise QueryGenerationError("Generated query doesn't appear to be a valid Cypher query.")
             return cypher_query
-
         except Exception as e:
             logger.error(f"Query generation error: {e}")
             raise QueryGenerationError(f"Failed to generate Cypher query: {e}")
@@ -159,8 +135,6 @@ class CypherQueryGenerator:
                 with self.driver.session() as session:
                     result = session.run(cypher_query)
                     records = list(result.data())
-
-                    # Extract code snippets from results
                     code_snippets = []
                     for record in records:
                         for key, value in record.items():
@@ -170,19 +144,16 @@ class CypherQueryGenerator:
                                     'source' in key.lower()
                             ):
                                 code_snippets.append(value)
-
                     return QueryResult(
                         cypher_query=cypher_query,
                         raw_results=records,
                         code_snippets=code_snippets
                     )
-
             except Neo4jError as e:
                 logger.warning(f"Database error (attempt {attempt + 1}/{self.retries}): {e}")
                 if attempt == self.retries - 1:
                     raise DatabaseError(f"Database query failed after {self.retries} attempts: {e}")
                 time.sleep(self.retry_delay)
-
             except Exception as e:
                 logger.error(f"Unexpected error executing query: {e}")
                 raise
@@ -198,43 +169,31 @@ class CypherQueryGenerator:
             AIMessage containing formatted response
         """
         try:
-            # Check cache first
             cache_key = query.lower().strip()
             if cache_key in self.query_cache:
                 logger.info("Returning cached result")
                 return self.query_cache[cache_key]
 
-            # Generate and execute query
             cypher_query = self.generate_cypher(query)
             logger.info(f"Generated Cypher query: {cypher_query}")
-
             query_result = self.execute_query(cypher_query)
 
             if not query_result.raw_results:
-                # Try again with a modified query if no results
+                # Fallback strategy: modify the query with additional context and retry
                 modified_query = f"{query} AND ALSO return any related code snippets and file paths"
                 cypher_query = self.generate_cypher(modified_query)
                 logger.info(f"Retrying with modified query: {cypher_query}")
                 query_result = self.execute_query(cypher_query)
 
-            # Format results
             response = self.format_results(query, query_result)
-
-            # Cache the result
             self.query_cache[cache_key] = response
-
             return response
-
         except QueryGenerationError as e:
             logger.error(f"Query generation failed: {e}")
-            return AIMessage(
-                content=f"I had trouble understanding how to search for that information. Could you rephrase your question? Error: {str(e)}")
-
+            return AIMessage(content=f"I had trouble understanding how to search for that information. Could you rephrase your question? Error: {str(e)}")
         except DatabaseError as e:
             logger.error(f"Database error: {e}")
-            return AIMessage(
-                content=f"I encountered a database error while searching. Please try again later. Error: {str(e)}")
-
+            return AIMessage(content=f"I encountered a database error while searching. Please try again later. Error: {str(e)}")
         except Exception as e:
             logger.error(f"Unexpected error: {e}")
             return AIMessage(content="I encountered an unexpected error. Please try a different question.")
@@ -252,34 +211,28 @@ class CypherQueryGenerator:
         """
         try:
             if not query_result.raw_results:
-                return AIMessage(
-                    content="I couldn't find any relevant information. Could you try rephrasing your question?")
-
+                return AIMessage(content="I couldn't find any relevant information. Could you try rephrasing your question?")
             prompt = f"""Analyze these code analysis results and provide a detailed response.
 
-            Original question: {original_query}
+Original question: {original_query}
 
-            Database results: {query_result.raw_results}
+Database results: {query_result.raw_results}
 
-            Code snippets found:
-            {query_result.code_snippets}
+Code snippets found:
+{query_result.code_snippets}
 
-            Instructions:
-            1. Base all explanations strictly on the provided code context. Do not make any assumptions.
-            2. Include relevant code snippets with context. Format code snippets with markdown
-            3. Explain relationships between components
-            4. Reference specific files/modules
-            5. Explain any non-obvious technical decisions visible in the code
-            """
-
+Instructions:
+- Base all explanations strictly on the provided code context.
+- Include relevant code snippets with context (format using markdown).
+- Explain relationships between components.
+- Reference specific files/modules.
+- Explain any non-obvious technical decisions visible in the code.
+"""
             response = self.llm.invoke([HumanMessage(content=prompt)])
             return AIMessage(content=response.content)
-
         except Exception as e:
             logger.error(f"Error formatting results: {e}")
-            return AIMessage(
-                content="I found some information but encountered an error formatting the response. Here are the raw results: " + str(
-                    query_result.raw_results))
+            return AIMessage(content="I found some information but encountered an error formatting the response. Here are the raw results: " + str(query_result.raw_results))
 
     def close(self):
         """Cleanup resources"""
@@ -289,11 +242,7 @@ class CypherQueryGenerator:
         except Exception as e:
             logger.error(f"Error closing driver: {e}")
 
-
-# Global generator instance with connection pooling
 _generator = None
-
-
 def get_generator() -> CypherQueryGenerator:
     """Get or create global generator instance with connection pooling"""
     global _generator
@@ -302,13 +251,11 @@ def get_generator() -> CypherQueryGenerator:
         _generator = CypherQueryGenerator()
     return _generator
 
-
 @tool(args_schema=TextToCypherInput)
 def text_to_cypher(query: str, max_retries: int = 3) -> Union[str, AIMessage]:
     """Convert natural language queries to Cypher and execute them with code snippet retrieval"""
     if not query:
         return AIMessage(content="I need a valid query to search the knowledge graph. Could you please provide one?")
-
     try:
         generator = get_generator()
         return generator.process_query(query)

@@ -29,7 +29,7 @@ Copyid: UUID (unique)
 name: String (file stem)
 file_path: String (full path)
 code: String (source code)
-description: String (detailed documentation of the file)
+documentation: String (detailed documentation of the file)
 
 2. CLASS
 Properties:
