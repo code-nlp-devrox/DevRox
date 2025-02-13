@@ -276,18 +276,69 @@ class CodebaseIndexer:
                         'symbol_name': reexport
                     })
 
+    def extract_ipynb_code(self, file_path: str) -> str:
+        """Extracts and concatenates code cells from a .ipynb file."""
+        with open(file_path, 'r', encoding='utf-8') as f:
+            notebook = json.load(f)
+        code_cells = []
+        for cell in notebook.get('cells', []):
+            if cell.get('cell_type') == 'code':
+                code_cells.append("".join(cell.get('source', [])))
+        return "\n".join(code_cells)
+
+    def phase1_shallow_index_non_py(self, file_path: str) -> None:
+        """Handle non-Python files by reading content and adding them as a MODULE node.
+
+        For .ipynb files, extract the Python code cells.
+        """
+        try:
+            ext = Path(file_path).suffix.lower()
+            content = ""
+            documentation = ""
+            if ext == '.ipynb':
+                # For notebooks, extract the Python code from code cells.
+                content = self.extract_ipynb_code(file_path)
+                # Optionally, you can store the full notebook JSON as documentation.
+                with open(file_path, 'r', encoding='utf-8') as f:
+                    documentation = f.read()
+            else:
+                # For other file types, simply read the full content.
+                with open(file_path, 'r', encoding='utf-8') as f:
+                    content = f.read()
+
+            module_name = self.get_module_name(file_path)
+            module_id = self._create_node('MODULE', {
+                'name': module_name,
+                'file_path': file_path,
+                'code': content,
+                'documentation': documentation  # Additional property as per your schema
+            })
+
+            # Add to symbol table for possible cross-referencing later
+            self.symbol_table[module_name] = Symbol(
+                name=module_name,
+                kind="MODULE",
+                file_path=file_path,
+                node_id=module_id
+            )
+
+        except Exception as e:
+            print(f"Error processing non-Python file {file_path}: {str(e)}")
+
     def create_knowledge_graph(self, directory_path: str):
-        """Create the complete knowledge graph."""
+        """Create the complete knowledge graph from all files in the codebase."""
         print("Starting Phase 1: Shallow Indexing...")
         for root, _, files in os.walk(directory_path):
             for file in files:
-                if file.endswith('.py'):
-                    file_path = os.path.join(root, file)
+                file_path = os.path.join(root, file)
+                ext = Path(file).suffix.lower()
+                if ext == '.py':
                     self.phase1_shallow_index(file_path)
+                else:
+                    self.phase1_shallow_index_non_py(file_path)
 
         print("Starting Phase 2: Creating REEXPORTS edges...")
         self.phase2_complete_edges()
-
         print("Knowledge graph creation completed!")
 
     def close(self):
