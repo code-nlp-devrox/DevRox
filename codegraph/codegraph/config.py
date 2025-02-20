@@ -12,7 +12,7 @@ LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 LANGCHAIN_API_KEY = os.getenv("LANGCHAIN_API_KEY")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 LANGCHAIN_TRACING_V2 = os.getenv("LANGCHAIN_TRACING_V2")
-
+TOKENIZERS_PARALLELISM=True
 retrieval_error_str = "Having trouble retrieving relevant context from Knowledge Graph for this question. Please ask a different question to broaden your understanding of the file."
 
 # A detailed schema of the KG
