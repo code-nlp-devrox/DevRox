@@ -197,18 +197,22 @@ class ReflectionBot:
 
     def _should_continue(self, state: AgentState) -> Union[str, Literal["initial", "refine_response"]]:
         state = trim_state(state)
+        query = state["messages"][0].content
         last_message = state["messages"][-1].content
         eval_prompt = f"""
-You are an expert evaluator. Assess the following answer for completeness and correctness regarding the codebase query.
+You are an expert evaluator. Assess the following answer for completeness and correctness regarding the codebase query from the user.
 
 Criteria:
-- Does the answer reference key code modules and symbols?
-- Does it provide a clear, structured explanation of the code interactions?
-- Does it identify any missing context or details?
+- Does the answer answer the query in a clear way?
+- Does the answer include all relevant code snippets?
+- Or does it identify any missing context or details?
 
 Respond with exactly one word:
 - 'initial' if additional search or details are needed, or 
 - 'refine_response' if the answer is complete and high quality.
+
+Query:
+{query}
 
 Answer to evaluate:
 {last_message}
