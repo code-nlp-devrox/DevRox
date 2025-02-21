@@ -3,6 +3,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import List, Optional, Dict, Any, Annotated, Union, Literal, TypedDict
 import operator
+import re
 
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import BaseMessage, HumanMessage, AIMessage
@@ -69,6 +70,7 @@ class CypherSearchEngine:
     Implements Cypher-based graph search.
     Now uses an LLM (ChatAnthropic) call to generate multiple bite-sized Cypher queries.
     """
+
     def __init__(self, llm: ChatAnthropic):
         self.llm = llm
 
@@ -128,21 +130,21 @@ class VectorSearchEngine:
         try:
             logger.info(f"Generating embedding for query: {query}")
             query_embedding = get_embeddings_openai([query])[0]
-            
+
             logger.info("Querying Pinecone index...")
             results = self.index.query(
                 vector=query_embedding,
                 top_k=top_k,
                 include_metadata=True
             )
-            
+
             logger.info(f"Raw Pinecone results: {results}")
-            
+
             modules = []
             for match in results.matches:
                 metadata = match.metadata
                 logger.info(f"Match metadata: {metadata}")
-                
+
                 modules.append({
                     'file_path': metadata.get('file_path', ''),
                     'text': metadata.get('document', ''),
@@ -150,7 +152,7 @@ class VectorSearchEngine:
                     'has_code': metadata.get('has_code', False),
                     'has_documentation': metadata.get('has_documentation', False)
                 })
-            
+
             logger.info(f"Processed {len(modules)} results with content")
             return modules
         except Exception as e:
@@ -160,6 +162,7 @@ class VectorSearchEngine:
 
 class CodeVectorSearchEngine:
     """Implements vector-based code search."""
+
     def __init__(self):
         self.engine = VectorSearchEngine()
 
@@ -181,10 +184,10 @@ class CodeVectorSearchEngine:
 
 class ReflectionBot:
     def __init__(
-        self,
-        model_name: str = "claude-3-5-sonnet-20240620",
-        temperature: float = 0,
-        max_tokens: int = 4000
+            self,
+            model_name: str = "claude-3-5-sonnet-20240620",
+            temperature: float = 0,
+            max_tokens: int = 4000
     ):
         self.llm = ChatAnthropic(
             model=model_name,
@@ -221,16 +224,20 @@ If uncertain, respond with 'initial'.
 """
         evaluation_response = self.llm.invoke(eval_prompt)
         decision = evaluation_response.content.strip().lower()
-        if "initial" in decision:
+        if decision == "initial":
             state["messages"] = [state["messages"][0], state["messages"][-1]]
             return "initial"
-        else:
+        elif decision == "refine_response":
             return "refine_response"
+        else:
+            logger.warning(f"Unexpected evaluation response: '{decision}'. Defaulting to 'initial'.")
+            state["messages"] = [state["messages"][0], state["messages"][-1]]
+            return "initial"
 
     def _initial_response(self, state: AgentState) -> AgentState:
         query = state["messages"][0].content
         previous_answer = state["messages"][1].content if len(state["messages"]) > 1 else None
-        
+
         if previous_answer:
             prompt = f"""
 You are a senior software engineer with deep knowledge of the codebase stored in a knowledge graph with the following schema:
@@ -294,26 +301,27 @@ Provide an outline in bullet points of the key aspects of the code that need to 
                 enhanced_query = initial_query
 
             logger.info(f"Executing vector search with query: {enhanced_query}")
-            
+
             query_embedding = get_embeddings_openai([enhanced_query])[0]
-            
+
             pc = Pinecone(api_key=os.environ["PINECONE_API_KEY"])
             index = pc.Index("codegraph")
-            
+
             results = index.query(
                 vector=query_embedding,
                 top_k=5,
                 include_metadata=True
             )
-            
+
             logger.info(f"Vector search returned {len(results.matches)} results: {results.matches}")
-            
-            file_paths = [match.metadata.get("file_path") for match in results.matches if match.metadata.get("file_path")]
-            
+
+            file_paths = [match.metadata.get("file_path") for match in results.matches if
+                          match.metadata.get("file_path")]
+
             if not file_paths:
                 logger.warning("No valid file paths found in vector search results")
                 return {"messages": state["messages"], "search_results": []}
-            
+
             cypher_query = """
             MATCH (m:MODULE)
             WHERE m.file_path IN $file_paths
@@ -332,17 +340,17 @@ Provide an outline in bullet points of the key aspects of the code that need to 
                        code: symbol.code
                    }) as symbols
             """
-            
+
             driver = GraphDatabase.driver(
                 NEO4J_URI,
                 auth=(NEO4J_USER, NEO4J_PASSWORD)
             )
-            
+
             enriched_results = []
             try:
                 with driver.session() as session:
                     kg_results = list(session.run(cypher_query, {"file_paths": file_paths}))
-                
+
                 relevance_prompt = f"""
 You are an expert code analyst. Evaluate the following file information for its relevance to the query.
 
@@ -366,13 +374,13 @@ File information:
                         code = kg_result["code"]
                         documentation = kg_result["documentation"]
                         symbols = kg_result["symbols"]
-                        
+
                         vector_score = next(
-                            (match.score for match in results.matches 
+                            (match.score for match in results.matches
                              if match.metadata.get("file_path") == file_path),
                             0.0
                         )
-                        
+
                         context = f"""
 File: {file_path}
 
@@ -387,17 +395,19 @@ Symbols:
 """
                         logger.info(f"Evaluating relevance of {file_path}")
                         response = self.llm.invoke(relevance_prompt + context)
-                        try:
-                            relevance_score = float(response.content.strip())
-                        except ValueError:
+                        # Use regex to extract the first float number from the response.
+                        match_float = re.search(r"([0-9]*\.?[0-9]+)", response.content)
+                        if match_float:
+                            relevance_score = float(match_float.group(1))
+                        else:
                             logger.warning(f"Could not parse relevance score for {file_path}, defaulting to 0")
                             relevance_score = 0.0
-                        
+
                         logger.info(f"File {file_path} received relevance score: {relevance_score}")
-                        
+
                         if relevance_score > 0.2:
                             enriched_results.append({
-                                "type": "enriched",
+                                "type": "vector",
                                 "data": {
                                     "file_path": file_path,
                                     "code": code,
@@ -409,18 +419,18 @@ Symbols:
                     except Exception as e:
                         logger.error(f"Error processing file {file_path}: {e}")
                         continue
-                
+
                 enriched_results.sort(key=lambda x: x["data"]["relevance_score"], reverse=True)
                 logger.info(f"Search and enrichment complete. Keeping {len(enriched_results)} relevant results")
-                
+
                 return {
                     "messages": state["messages"],
                     "search_results": enriched_results
                 }
-                
+
             finally:
                 driver.close()
-                
+
         except Exception as e:
             logger.error(f"Vector search and enrichment failed: {str(e)}", exc_info=True)
             return {
@@ -439,7 +449,7 @@ Symbols:
             for r in grouped_results["cypher_results"]
         ])
         vector_results_str = "\n".join([
-            f"From Vector Search:\nFile: {r['source']}\nContent: {r['content']}"
+            f"From Vector Search:\nFile: {r['file_path']}\nContent: {r['code'] if 'code' in r else r.get('content', '')}"
             for r in grouped_results["vector_results"]
         ])
         summary = f"""Search Results:
@@ -492,7 +502,7 @@ Return only the final, polished answer formatted in markdown with clear sections
 Previous response:
 {context}
 """
-        response = self.llm.invoke(refinement_prompt.format(context=context))
+        response = self.llm.invoke(refinement_prompt)
         return {
             "messages": [AIMessage(content=response.content)],
             "search_results": []
