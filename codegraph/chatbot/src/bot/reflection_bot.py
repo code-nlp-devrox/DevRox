@@ -1,4 +1,5 @@
 import logging
+import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import List, Optional, Dict, Any, Annotated, Union, Literal, TypedDict
 import operator
@@ -12,10 +13,10 @@ from pydantic import BaseModel, Field
 from codegraph.codegraph.config import SCHEMA_INFO, NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD
 from codegraph.codegraph.text_to_cypher import text_to_cypher
 
-import os
 from pinecone import Pinecone, ServerlessSpec
 from neo4j import GraphDatabase
 from openai import OpenAI
+
 client = OpenAI()  # Initialize OpenAI client
 
 logger = logging.getLogger(__name__)
@@ -52,6 +53,17 @@ class AgentState(TypedDict):
     search_results: Annotated[List[Dict[str, Any]], operator.add]
 
 
+def trim_state(state: AgentState) -> AgentState:
+    """
+    Keeps only the initial query and the most recent message in the state.
+    """
+    if state["messages"]:
+        initial = state["messages"][0]
+        last = state["messages"][-1] if len(state["messages"]) > 1 else None
+        state["messages"] = [initial, last] if last is not None else [initial]
+    return state
+
+
 class CypherSearchEngine:
     """
     Implements Cypher-based graph search.
@@ -61,13 +73,17 @@ class CypherSearchEngine:
         self.llm = llm
 
     def generate_cypher_queries(self, query: str) -> List[str]:
-        prompt = (
-            "You are an expert Neo4j developer. Given the following query about a codebase, "
-            "generate 4 to 5 short, bite-sized Cypher queries that can retrieve relevant context from the graph. "
-            "Output one query per line without any extra commentary.\n\n"
-            f"Query: {query}\n\n"
-            "Cypher Queries:"
-        )
+        prompt = f"""
+You are an expert Neo4j developer. Given the following query about a codebase:
+{query}
+
+Generate exactly 4 concise Cypher queries, one per line with no additional commentary.
+
+You are generating queries for a knowledge graph with the following schema:
+{SCHEMA_INFO}
+
+Output only the queries.
+"""
         response = self.llm.invoke(prompt)
         queries = [line.strip() for line in response.content.split('\n') if line.strip()]
         logger.info(f"Generated {len(queries)} cypher queries for input query: '{query}'")
@@ -76,7 +92,7 @@ class CypherSearchEngine:
     def search(self, query: str) -> List[SearchResult]:
         queries = self.generate_cypher_queries(query)
         results = []
-        with ThreadPoolExecutor(max_workers=1) as executor:
+        with ThreadPoolExecutor(max_workers=2) as executor:
             future_to_query = {executor.submit(text_to_cypher, {"query": q}): q for q in queries}
             for future in as_completed(future_to_query):
                 q = future_to_query[future]
@@ -180,14 +196,25 @@ class ReflectionBot:
         self.graph = self._build_graph()
 
     def _should_continue(self, state: AgentState) -> Union[str, Literal["initial", "refine_response"]]:
+        state = trim_state(state)
         last_message = state["messages"][-1].content
-        eval_prompt = (
-            "You are an expert evaluator. Assess the following answer for completeness and correctness in addressing the query. "
-            "If you determine that the answer is missing important context or details, respond with 'initial'. "
-            "If the answer is complete and high quality, respond with 'refine_response'. "
-            "Respond with only one of these two words.\n\n"
-            f"Answer to evaluate:\n{last_message}"
-        )
+        eval_prompt = f"""
+You are an expert evaluator. Assess the following answer for completeness and correctness regarding the codebase query.
+
+Criteria:
+- Does the answer reference key code modules and symbols?
+- Does it provide a clear, structured explanation of the code interactions?
+- Does it identify any missing context or details?
+
+Respond with exactly one word:
+- 'initial' if additional search or details are needed, or 
+- 'refine_response' if the answer is complete and high quality.
+
+Answer to evaluate:
+{last_message}
+
+If uncertain, respond with 'initial'.
+"""
         evaluation_response = self.llm.invoke(eval_prompt)
         decision = evaluation_response.content.strip().lower()
         if "initial" in decision:
@@ -201,22 +228,27 @@ class ReflectionBot:
         previous_answer = state["messages"][1].content if len(state["messages"]) > 1 else None
         
         if previous_answer:
-            prompt = f"""You are a senior software engineer with deep knowledge of the codebase stored in a knowledge graph with the following schema: {SCHEMA_INFO}.
+            prompt = f"""
+You are a senior software engineer with deep knowledge of the codebase stored in a knowledge graph with the following schema:
+{SCHEMA_INFO}
 
-The following query about the codebase needs more detailed investigation: {query}
+Given the query:
+{query}
 
 The previous answer was insufficient:
 {previous_answer}
 
-Analyze what specific aspects are missing or need more detail, and outline what additional information we need to search for.
-Focus particularly on gaps in the previous answer.
+Please analyze the query and list, in bullet points, the specific aspects or details that are missing or need further investigation to provide a comprehensive answer.
 """
         else:
-            prompt = f"""You are a senior software engineer with deep knowledge of the codebase stored in a knowledge graph with the following schema: {SCHEMA_INFO}.
+            prompt = f"""
+You are a senior software engineer with deep knowledge of the codebase stored in a knowledge graph with the following schema:
+{SCHEMA_INFO}
 
-Analyze this query about the codebase: {query}
+Analyze the following query:
+{query}
 
-Draft an outline for an ideal response including which specific aspects of the code you'll need to examine.
+Provide an outline in bullet points of the key aspects of the code that need to be examined to answer this query comprehensively.
 """
         response = self.llm.invoke(prompt)
         return {
@@ -308,22 +340,22 @@ Draft an outline for an ideal response including which specific aspects of the c
                     kg_results = list(session.run(cypher_query, {"file_paths": file_paths}))
                 
                 relevance_prompt = f"""
-                You are an expert code analyst. Given a query about code and detailed information about a source file, 
-                determine if this file is relevant for answering the query. Consider:
-                1. Does the file's code directly relate to the query?
-                2. Does it contain implementation details that would help answer the query?
-                3. Are the symbols (classes/functions/methods) relevant to the query?
-                4. Is it a core file for the functionality being asked about?
+You are an expert code analyst. Evaluate the following file information for its relevance to the query.
 
-                Query: {enhanced_query}
+Criteria:
+- Does the file's code directly relate to the query?
+- Does it contain implementation details that would help answer the query?
+- Are the symbols (classes/functions/methods) relevant?
+- Is it a core file for the functionality requested?
 
-                Respond with only a float between 0 and 1, where:
-                1.0 = Highly relevant, essential for answering the query
-                0.0 = Not relevant to the query
+Query: {enhanced_query}
 
-                File information:
-                """
-                                
+For the file information provided below, respond with exactly one float between 0 and 1:
+1.0 = Highly relevant, essential for answering the query.
+0.0 = Not relevant at all.
+
+File information:
+"""
                 for kg_result in kg_results:
                     try:
                         file_path = kg_result["file_path"]
@@ -338,18 +370,17 @@ Draft an outline for an ideal response including which specific aspects of the c
                         )
                         
                         context = f"""
-                        File: {file_path}
-                        
-                        Documentation:
-                        {documentation}
-                        
-                        Code:
-                        {code}
-                        
-                        Symbols:
-                        {', '.join(f"{s['type']}: {s['name']}" for s in symbols if s['type'])}
-                        """
-                        
+File: {file_path}
+
+Documentation:
+{documentation}
+
+Code:
+{code}
+
+Symbols:
+{', '.join(f"{s['type']}: {s['name']}" for s in symbols if s['type'])}
+"""
                         logger.info(f"Evaluating relevance of {file_path}")
                         response = self.llm.invoke(relevance_prompt + context)
                         try:
@@ -376,7 +407,6 @@ Draft an outline for an ideal response including which specific aspects of the c
                         continue
                 
                 enriched_results.sort(key=lambda x: x["data"]["relevance_score"], reverse=True)
-                
                 logger.info(f"Search and enrichment complete. Keeping {len(enriched_results)} relevant results")
                 
                 return {
@@ -396,68 +426,68 @@ Draft an outline for an ideal response including which specific aspects of the c
 
     def _process_results(self, state: AgentState) -> AgentState:
         search_results = state["search_results"]
-
         grouped_results = {
             "cypher_results": [r["data"] for r in search_results if r["type"] == "cypher"],
             "vector_results": [r["data"] for r in search_results if r["type"] == "vector"]
         }
-
         cypher_results_str = "\n".join([
             f"From Cypher Search:\n{r['content']}\nSource: {r['source']}"
             for r in grouped_results["cypher_results"]
         ])
-
         vector_results_str = "\n".join([
             f"From Vector Search:\nFile: {r['source']}\nContent: {r['content']}"
             for r in grouped_results["vector_results"]
         ])
-
         summary = f"""Search Results:
 
 {cypher_results_str}
 
 {vector_results_str}"""
-
         return {
             "messages": [AIMessage(content=summary)],
             "search_results": []
         }
 
     def _generate_response(self, state: AgentState) -> AgentState:
+        state = trim_state(state)
         messages = state["messages"]
-        reflection_prompt = """Based on the initial analysis and search results, provide:
+        context = "\n".join(m.content for m in messages if m)
+        reflection_prompt = f"""
+Based on the initial analysis and gathered search results, provide a comprehensive answer regarding the codebase.
 
-1. A comprehensive answer about the codebase, including:
-   - Direct references to code locations
-   - Explanation of key components
-   - Interaction details between different parts of the code
-   - Any important implementation notes
+**Comprehensive Answer:**
+- Include a detailed explanation of the code structure.
+- Reference specific code modules and symbols.
+- Describe interactions between different components.
+- Highlight important implementation notes.
 
-2. A self-reflection on the answer quality, identifying any missing context or improvements needed.
+**Self-Reflection:**
+- Identify any gaps in the answer.
+- Indicate if further search is necessary.
 
-3. Do not include a numerical confidence score; instead, focus solely on whether additional search is required.
-If the answer is missing context, your response should clearly indicate that more search is needed.
+Format your answer using markdown with clear headers for each section.
 
 Context:
 {context}
 """
-        context = "\n".join(m.content for m in messages)
-        response = self.llm.invoke(reflection_prompt.format(context=context))
+        response = self.llm.invoke(reflection_prompt)
         return {
             "messages": [AIMessage(content=response.content)],
             "search_results": []
         }
 
     def _refine_response(self, state: AgentState) -> AgentState:
+        state = trim_state(state)
         messages = state["messages"]
-        refinement_prompt = """Extract and refine only the comprehensive answer about the codebase from the previous response.
-Remove any self-reflection or instructions.
-Format the response neatly with markdown for code references and clarity.
+        context = messages[-1].content
+        refinement_prompt = f"""
+Extract and refine the comprehensive answer about the codebase from the previous response.
+Remove all self-reflection, commentary, or evaluation details.
+Return only the final, polished answer formatted in markdown with clear sections and inline code references.
 
 Previous response:
 {context}
 """
-        context = messages[-1].content
         response = self.llm.invoke(refinement_prompt.format(context=context))
         return {
             "messages": [AIMessage(content=response.content)],
@@ -492,6 +522,20 @@ Previous response:
 
     def analyze(self, query: str) -> str:
         try:
+            # Preliminary check to see if the query is codebase related.
+            relevance_check_prompt = f"""
+You are an expert codebase analyst.
+Determine if the following query is related to a codebase.
+Answer with only one word: 'related' if it is, or 'unrelated' if it is not.
+
+Query: {query}
+"""
+            relevance_response = self.llm.invoke(relevance_check_prompt)
+            if "unrelated" in relevance_response.content.lower():
+                quick_prompt = f"You are a helpful assistant. {query}"
+                quick_response = self.llm.invoke(quick_prompt)
+                return quick_response.content
+
             initial_state = {
                 "messages": [HumanMessage(content=query)],
                 "search_results": []
