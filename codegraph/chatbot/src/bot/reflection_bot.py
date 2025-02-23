@@ -48,15 +48,23 @@ class SearchResult(BaseModel):
         }
 
 
+def keep_first_nonempty_str(a: str, b: str) -> str:
+    """Custom merge function that keeps the first non-empty string."""
+    return a if a.strip() else b
+
+
 class AgentState(TypedDict):
     """State type for the graph."""
     messages: Annotated[List[BaseMessage], operator.add]
     search_results: Annotated[List[Dict[str, Any]], operator.add]
+    original_query: Annotated[str, keep_first_nonempty_str]  # Store the original query using custom merge function
+    iteration_count: Annotated[int, operator.add]  # Track number of iterations
 
 
 def trim_state(state: AgentState) -> AgentState:
     """
     Keeps only the initial query and the most recent message in the state.
+    Preserves original_query and iteration_count.
     """
     if state["messages"]:
         initial = state["messages"][0]
@@ -200,7 +208,12 @@ class ReflectionBot:
 
     def _should_continue(self, state: AgentState) -> Union[str, Literal["initial", "refine_response"]]:
         state = trim_state(state)
-        query = state["messages"][0].content
+        # Check iteration count first
+        if state["iteration_count"] >= 4:
+            logger.warning("Reached maximum iteration count (4), forcing refine_response")
+            return "refine_response"
+
+        query = state["original_query"]
         last_message = state["messages"][-1].content
         eval_prompt = f"""
 You are an expert evaluator. Assess the following answer for completeness and correctness regarding the codebase query from the user.
@@ -226,16 +239,18 @@ If uncertain, respond with 'initial'.
         decision = evaluation_response.content.strip().lower()
         if decision == "initial":
             state["messages"] = [state["messages"][0], state["messages"][-1]]
+            state["iteration_count"] += 1
             return "initial"
         elif decision == "refine_response":
             return "refine_response"
         else:
             logger.warning(f"Unexpected evaluation response: '{decision}'. Defaulting to 'initial'.")
             state["messages"] = [state["messages"][0], state["messages"][-1]]
+            state["iteration_count"] += 1
             return "initial"
 
     def _initial_response(self, state: AgentState) -> AgentState:
-        query = state["messages"][0].content
+        query = state["original_query"]
         previous_answer = state["messages"][1].content if len(state["messages"]) > 1 else None
 
         if previous_answer:
@@ -264,11 +279,13 @@ Provide an outline in bullet points of the key aspects of the code that need to 
         response = self.llm.invoke(prompt)
         return {
             "messages": [AIMessage(content=response.content)],
-            "search_results": []
+            "search_results": [],
+            "original_query": state["original_query"],
+            "iteration_count": state["iteration_count"]
         }
 
     def _cypher_search(self, state: AgentState) -> AgentState:
-        initial_query = state["messages"][0].content
+        initial_query = state["original_query"]
         if len(state["messages"]) > 1:
             last_message = state["messages"][-1].content.lower()
             missing_aspects = [
@@ -283,12 +300,23 @@ Provide an outline in bullet points of the key aspects of the code that need to 
         results = self.cypher_engine.search(enhanced_query)
         return {
             "messages": [],
-            "search_results": [{"type": "cypher", "data": r.to_dict()} for r in results]
+            "search_results": [{"type": "cypher", "data": r.to_dict()} for r in results],
+            "original_query": state["original_query"],
+            "iteration_count": state["iteration_count"]
         }
 
     def _vector_search_and_enrich(self, state: AgentState) -> AgentState:
         try:
-            initial_query = state["messages"][0].content
+            initial_query = state["original_query"]
+            if not initial_query.strip():
+                logger.warning("Empty query received in vector search")
+                return {
+                    "messages": state["messages"],
+                    "search_results": [],
+                    "original_query": state["original_query"],
+                    "iteration_count": state["iteration_count"]
+                }
+
             if len(state["messages"]) > 1:
                 last_message = state["messages"][-1].content.lower()
                 missing_aspects = [
@@ -300,9 +328,22 @@ Provide an outline in bullet points of the key aspects of the code that need to 
             else:
                 enhanced_query = initial_query
 
+            if not enhanced_query.strip():
+                logger.warning("Empty enhanced query generated")
+                enhanced_query = initial_query
+
             logger.info(f"Executing vector search with query: {enhanced_query}")
 
-            query_embedding = get_embeddings_openai([enhanced_query])[0]
+            try:
+                query_embedding = get_embeddings_openai([enhanced_query])[0]
+            except Exception as e:
+                logger.error(f"Failed to get embeddings: {e}")
+                return {
+                    "messages": state["messages"],
+                    "search_results": [],
+                    "original_query": state["original_query"],
+                    "iteration_count": state["iteration_count"]
+                }
 
             pc = Pinecone(api_key=os.environ["PINECONE_API_KEY"])
             index = pc.Index("codegraph")
@@ -320,7 +361,12 @@ Provide an outline in bullet points of the key aspects of the code that need to 
 
             if not file_paths:
                 logger.warning("No valid file paths found in vector search results")
-                return {"messages": state["messages"], "search_results": []}
+                return {
+                    "messages": state["messages"],
+                    "search_results": [],
+                    "original_query": state["original_query"],
+                    "iteration_count": state["iteration_count"]
+                }
 
             cypher_query = """
             MATCH (m:MODULE)
@@ -425,7 +471,9 @@ Symbols:
 
                 return {
                     "messages": state["messages"],
-                    "search_results": enriched_results
+                    "search_results": enriched_results,
+                    "original_query": state["original_query"],
+                    "iteration_count": state["iteration_count"]
                 }
 
             finally:
@@ -435,7 +483,9 @@ Symbols:
             logger.error(f"Vector search and enrichment failed: {str(e)}", exc_info=True)
             return {
                 "messages": state["messages"],
-                "search_results": []
+                "search_results": [],
+                "original_query": state["original_query"],
+                "iteration_count": state["iteration_count"]
             }
 
     def _process_results(self, state: AgentState) -> AgentState:
@@ -459,7 +509,9 @@ Symbols:
 {vector_results_str}"""
         return {
             "messages": [AIMessage(content=summary)],
-            "search_results": []
+            "search_results": [],
+            "original_query": state["original_query"],
+            "iteration_count": state["iteration_count"]
         }
 
     def _generate_response(self, state: AgentState) -> AgentState:
@@ -487,17 +539,20 @@ Context:
         response = self.llm.invoke(reflection_prompt)
         return {
             "messages": [AIMessage(content=response.content)],
-            "search_results": []
+            "search_results": [],
+            "original_query": state["original_query"],
+            "iteration_count": state["iteration_count"]
         }
 
     def _refine_response(self, state: AgentState) -> AgentState:
         state = trim_state(state)
+        query = state["original_query"]
         messages = state["messages"]
         context = messages[-1].content
         refinement_prompt = f"""
 Extract and refine the comprehensive answer about the codebase from the previous response.
-Remove all self-reflection, commentary, or evaluation details.
-Return only the final, polished answer formatted in markdown with clear sections and inline code references.
+Remove all self-reflection, commentary, or evaluation details. Only keep information that helps answer the user query: {query}
+Return only the answer to the user query formatted in markdown with clear sections and inline code references.
 
 Previous response:
 {context}
@@ -505,7 +560,9 @@ Previous response:
         response = self.llm.invoke(refinement_prompt)
         return {
             "messages": [AIMessage(content=response.content)],
-            "search_results": []
+            "search_results": [],
+            "original_query": state["original_query"],
+            "iteration_count": state["iteration_count"]
         }
 
     def _build_graph(self) -> StateGraph:
@@ -536,7 +593,10 @@ Previous response:
 
     def analyze(self, query: str) -> str:
         try:
-            # Preliminary check to see if the query is codebase related.
+            if not query.strip():
+                return "Empty query received. Please provide a valid question about the codebase."
+
+            # Preliminary check to see if the query is codebase related
             relevance_check_prompt = f"""
 You are an expert codebase analyst.
 Determine if the following query is related to a codebase.
@@ -552,7 +612,9 @@ Query: {query}
 
             initial_state = {
                 "messages": [HumanMessage(content=query)],
-                "search_results": []
+                "search_results": [],
+                "original_query": query,
+                "iteration_count": 0
             }
             events = self.graph.stream(initial_state, stream_mode="values")
             final_state = None
@@ -562,6 +624,7 @@ Query: {query}
                 return "Failed to process query."
             return final_state["messages"][-1].content
         except Exception as e:
+            logger.error(f"Error in analyze method: {str(e)}", exc_info=True)
             return f"An error occurred: {str(e)}"
 
 
