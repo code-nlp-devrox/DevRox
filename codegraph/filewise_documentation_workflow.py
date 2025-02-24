@@ -7,7 +7,6 @@ from codegraph.topological_order import get_filtered_topological_order
 from codegraph.utils.logger import logger
 from codegraph.storm_workflow import STORMWorkflow
 from neo4j import GraphDatabase
-from IPython.display import Markdown
 
 
 def main():

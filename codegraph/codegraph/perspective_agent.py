@@ -11,7 +11,7 @@ from langgraph.graph import MessagesState
 from langchain_core.messages import merge_message_runs
 from .config import SCHEMA_INFO, answer_instructions, question_instructions, search_instructions, \
     intro_conclusion_instructions, report_writer_instructions, section_writer_instructions, review_instructions
-from .text_to_cypher import text_to_cypher
+from codegraph.chatbot.src.bot.reflection_bot import get_bot
 
 class Analyst(BaseModel):
     role: str = Field(description="Role of the analyst in the context of the topic.")
@@ -139,6 +139,7 @@ class InterviewGraphBuilder:
 
     def _generate_answer_kg(self, state: InterviewState):
         """Retrieve docs from kg web search"""
+        reflection_bot = get_bot()
         try:
             nl_query = state["messages"][-1].content
             if not nl_query:
@@ -149,8 +150,8 @@ class InterviewGraphBuilder:
             # Create proper input dictionary
             query_input = {"query": nl_query}
 
-            # Call text_to_cypher with properly formatted input
-            answer = text_to_cypher(query_input)
+            # Call reflection with the query
+            answer = reflection_bot.analyze(query=query_input["query"])
 
             # Ensure we have an AIMessage
             if not isinstance(answer, AIMessage):
