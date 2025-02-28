@@ -28,7 +28,6 @@ class SearchQuery(BaseModel):
         description="Generate a question in natural language which will them be translated to a Neo4j Knowledge Graph query."
     )
 
-
 def add_messages(left, right):
     if not isinstance(left, list):
         left = [left]

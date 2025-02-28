@@ -1,10 +1,9 @@
 from .perspective_agent import ResearchGraphBuilder, InterviewGraphBuilder, Analyst
 
 class STORMWorkflow:
-    def __init__(self, topic, file_path, file_content):
+    def __init__(self, topic, file_path):
         self.topic = topic
         self.file_path = file_path
-        self.file_content = file_content
         self.thread = {"configurable": {"thread_id": "my-thread", "recursion_limit": 10000}}
         self.analyst = Analyst(
                 role="Generic Documentation Interviewer",

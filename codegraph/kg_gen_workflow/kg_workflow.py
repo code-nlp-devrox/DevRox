@@ -351,7 +351,7 @@ def main():
     load_dotenv()
 
     # Get configuration
-    default_repo_path = os.path.dirname(os.path.abspath(__file__))
+    default_repo_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     codebase_path = sys.argv[1] if len(sys.argv) > 1 else default_repo_path
 
     neo4j_uri = os.getenv("NEO4J_URI")
