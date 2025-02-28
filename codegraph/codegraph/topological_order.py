@@ -1,7 +1,5 @@
 from collections import defaultdict, deque
-from typing import Dict, List, Tuple, Set
-from collections import defaultdict
-
+from typing import Dict, List, Tuple
 
 class FileRelevanceScorer:
     def __init__(self, driver, min_score_threshold=0.1):
@@ -20,26 +18,26 @@ class FileRelevanceScorer:
         Compute relevance scores for all files in the codebase.
         Returns a dictionary mapping file paths to their relevance scores (0-1).
         """
-        # Collect all metrics
         dependency_scores = self._compute_dependency_scores()
-        complexity_scores = self._compute_complexity_scores()
+        line_scores = self._compute_line_scores()
         usage_scores = self._compute_usage_scores()
 
-        # Combine scores with weights
         combined_scores = {}
-        for file_path in dependency_scores:
+        # Combine over the union of file paths across all metrics
+        all_files = set(list(dependency_scores.keys()) +
+                        list(line_scores.keys()) +
+                        list(usage_scores.keys()))
+        for file_path in all_files:
             combined_scores[file_path] = (
-                    0.4 * dependency_scores.get(file_path, 0) +  # Dependency structure weight
-                    0.3 * complexity_scores.get(file_path, 0) +  # Code complexity weight
-                    0.3 * usage_scores.get(file_path, 0)  # Usage/connectivity weight
+                0.4 * dependency_scores.get(file_path, 0) +
+                0.3 * line_scores.get(file_path, 0) +
+                0.3 * usage_scores.get(file_path, 0)
             )
-
         return combined_scores
 
     def _compute_dependency_scores(self) -> Dict[str, float]:
-        """Calculate scores based on module dependency structure."""
+        """Calculate normalized dependency scores based on module dependency structure."""
         with self.driver.session() as session:
-            # Get dependency relationships
             query = """
             MATCH (m:MODULE)
             OPTIONAL MATCH (m)-[:DEPENDS_ON]->(dep:MODULE)
@@ -51,82 +49,64 @@ class FileRelevanceScorer:
             """
             result = session.run(query)
 
-            # Calculate dependency scores
-            scores = {}
-            max_deps = 1  # To avoid division by zero
-            max_dependents = 1
-
-            # First pass to get maximums
-            dependencies = []
+            # First pass: collect raw values and find maximums.
+            raw_scores = {}
+            max_dependents = 0
+            max_dependencies = 0
             for record in result:
-                dependencies.append((
-                    record["file_path"],
-                    record["num_dependencies"],
-                    record["num_dependents"]
-                ))
-                max_deps = max(max_deps, record["num_dependencies"])
-                max_dependents = max(max_dependents, record["num_dependents"])
+                file_path = record["file_path"]
+                num_deps = record["num_dependencies"]
+                num_dependents = record["num_dependents"]
+                raw_scores[file_path] = (num_dependents, num_deps)
+                max_dependents = max(max_dependents, num_dependents)
+                max_dependencies = max(max_dependencies, num_deps)
 
-            # Second pass to calculate normalized scores
-            for file_path, num_deps, num_dependents in dependencies:
-                # Files with many dependents are likely more important
-                dependent_score = num_dependents / max_dependents
-                # Files with few dependencies might be more core to the codebase
-                dependency_score = 1 - (num_deps / max_deps)
-                # Combine scores with weight towards having dependents
-                scores[file_path] = (0.7 * dependent_score + 0.3 * dependency_score)
+            # Prevent division by zero.
+            if max_dependents == 0:
+                max_dependents = 1
+            if max_dependencies == 0:
+                max_dependencies = 1
 
-            return scores
+            # Second pass: normalize and combine the two metrics.
+            normalized_scores = {}
+            for file_path, (num_dependents, num_deps) in raw_scores.items():
+                norm_dependents = num_dependents / max_dependents
+                # Here we invert the dependency count so that fewer dependencies (core files)
+                # yield a higher score.
+                norm_inv_dependencies = (max_dependencies - num_deps) / max_dependencies
+                # Weight the two aspects: 70% for dependents, 30% for inverse dependencies.
+                normalized_scores[file_path] = 0.7 * norm_dependents + 0.3 * norm_inv_dependencies
 
-    def _compute_complexity_scores(self) -> Dict[str, float]:
-        """Calculate scores based on code complexity and size."""
+            return normalized_scores
+
+    def _compute_line_scores(self) -> Dict[str, float]:
+        """Calculate normalized scores based solely on the number of lines of code."""
         with self.driver.session() as session:
             query = """
             MATCH (m:MODULE)
-            OPTIONAL MATCH (m)-[:CONTAINS]->(c:CLASS)
-            OPTIONAL MATCH (m)-[:CONTAINS]->(f:FUNCTION)
-            WITH m.file_path AS file_path,
-                 m.code AS code,
-                 COUNT(DISTINCT c) AS num_classes,
-                 COUNT(DISTINCT f) AS num_functions
-            RETURN file_path, code, num_classes, num_functions
+            RETURN m.file_path AS file_path, m.code AS code
             """
             result = session.run(query)
 
-            scores = {}
-            max_size = 1
-            max_symbols = 1
-
-            # First pass for maximums
-            files = []
+            raw_scores = {}
+            max_lines = 0
             for record in result:
+                file_path = record["file_path"]
                 code = record["code"] or ""
                 num_lines = len(code.splitlines())
-                num_symbols = record["num_classes"] + record["num_functions"]
+                raw_scores[file_path] = num_lines
+                max_lines = max(max_lines, num_lines)
 
-                files.append((
-                    record["file_path"],
-                    num_lines,
-                    num_symbols
-                ))
+            if max_lines == 0:
+                max_lines = 1
 
-                max_size = max(max_size, num_lines)
-                max_symbols = max(max_symbols, num_symbols)
-
-            # Second pass for scoring
-            for file_path, num_lines, num_symbols in files:
-                # Normalize metrics
-                size_score = num_lines / max_size
-                symbol_score = num_symbols / max_symbols
-
-                # Combine metrics with diminishing returns for very large files
-                size_factor = min(size_score, 0.7)  # Cap size importance
-                scores[file_path] = (0.4 * size_factor + 0.6 * symbol_score)
-
-            return scores
+            normalized_scores = {}
+            for file_path, num_lines in raw_scores.items():
+                normalized_scores[file_path] = num_lines / max_lines
+            return normalized_scores
 
     def _compute_usage_scores(self) -> Dict[str, float]:
-        """Calculate scores based on symbol usage and re-exports."""
+        """Calculate normalized scores based on symbol usage and re-exports."""
         with self.driver.session() as session:
             query = """
             MATCH (m:MODULE)
@@ -140,30 +120,29 @@ class FileRelevanceScorer:
             """
             result = session.run(query)
 
-            scores = {}
-            max_reexports = 1
-            max_symbols = 1
-
-            # First pass for maximums
-            files = []
+            raw_scores = {}
+            max_reexports = 0
+            max_symbols = 0
             for record in result:
-                files.append((
-                    record["file_path"],
-                    record["num_reexports"],
-                    record["num_symbols"]
-                ))
-                max_reexports = max(max_reexports, record["num_reexports"])
-                max_symbols = max(max_symbols, record["num_symbols"])
+                file_path = record["file_path"]
+                num_reexports = record["num_reexports"]
+                num_symbols = record["num_symbols"]
+                raw_scores[file_path] = (num_reexports, num_symbols)
+                max_reexports = max(max_reexports, num_reexports)
+                max_symbols = max(max_symbols, num_symbols)
 
-            # Second pass for scoring
-            for file_path, num_reexports, num_symbols in files:
-                reexport_score = num_reexports / max_reexports
-                symbol_score = num_symbols / max_symbols
+            if max_reexports == 0:
+                max_reexports = 1
+            if max_symbols == 0:
+                max_symbols = 1
 
-                # Files that both define and re-export symbols are likely important
-                scores[file_path] = (0.5 * reexport_score + 0.5 * symbol_score)
+            normalized_scores = {}
+            for file_path, (num_reexports, num_symbols) in raw_scores.items():
+                norm_reexports = num_reexports / max_reexports
+                norm_symbols = num_symbols / max_symbols
+                normalized_scores[file_path] = 0.5 * norm_reexports + 0.5 * norm_symbols
 
-            return scores
+            return normalized_scores
 
     def filter_topological_layers(self, layers: List[List[Tuple[str, int]]]) -> List[List[Tuple[str, int]]]:
         """
@@ -176,7 +155,6 @@ class FileRelevanceScorer:
             Filtered list of layers with less relevant files removed
         """
         scores = self.compute_file_scores()
-
         filtered_layers = []
         for layer in layers:
             filtered_layer = [
@@ -184,9 +162,8 @@ class FileRelevanceScorer:
                 for file_path, node_id in layer
                 if scores.get(file_path, 0) >= self.min_score_threshold
             ]
-            if filtered_layer:  # Only keep non-empty layers
+            if filtered_layer:
                 filtered_layers.append(filtered_layer)
-
         return filtered_layers
 
 
@@ -202,14 +179,8 @@ def get_filtered_topological_order(driver, min_score_threshold=0.4):
         Generator of filtered layers
     """
     scorer = FileRelevanceScorer(driver, min_score_threshold)
-
-    # Get all layers first (we need to see everything to compute proper scores)
     all_layers = list(layered_topological_order(driver))
-
-    # Filter layers based on relevance scores
     filtered_layers = scorer.filter_topological_layers(all_layers)
-
-    # Yield filtered layers
     for layer in filtered_layers:
         yield layer
 
@@ -222,60 +193,37 @@ def layered_topological_order(driver):
 
     Yields successive layers until all modules are processed.
     """
-
     with driver.session() as session:
-        # 1) Fetch all modules (id, file_path)
         query_modules = """
         MATCH (m:MODULE)
         RETURN id(m) AS node_id, m.file_path AS file_path
         """
-        modules = session.run(query_modules).values()  # list of [node_id, file_path]
-
-        # 2) Build adjacency (for removing edges) and in-degree counters
-        #    We'll store: neighbors[node_id] = list of modules that depend on node_id
-        #    in_degree[ node_id ] = count of how many modules it depends on
+        modules = session.run(query_modules).values()
         query_edges = """
         MATCH (m1:MODULE)-[:DEPENDS_ON]->(m2:MODULE)
         RETURN id(m1) AS from_id, id(m2) AS to_id
         """
-        edges = session.run(query_edges).values()  # list of [from_id, to_id]
+        edges = session.run(query_edges).values()
 
     neighbors = defaultdict(list)
     in_degree = defaultdict(int)
-
-    # Initialize in_degree to 0 for all modules
     for node_id, file_path in modules:
         in_degree[node_id] = 0
-
-    # Fill adjacency and in_degree
     for from_id, to_id in edges:
-        neighbors[to_id].append(from_id)  # to_id -> list of from_ids that depend on it
-        in_degree[from_id] += 1          # from_id depends on to_id
+        neighbors[to_id].append(from_id)
+        in_degree[from_id] += 1
 
-    # Convert modules list to a dictionary for easy lookup
     nodeid_to_path = {n: fp for (n, fp) in modules}
-
-    # 3) Queue for modules that are ready to process (in-degree = 0)
-    #    We'll form each "layer" from these available nodes.
     ready_queue = deque([n for n, deg in in_degree.items() if deg == 0])
-
-    # 4) Build layers
     while ready_queue:
-        # Everything currently in the ready_queue forms the "next layer"
         layer_size = len(ready_queue)
         layer = []
         for _ in range(layer_size):
             node_id = ready_queue.popleft()
             file_path = nodeid_to_path[node_id]
             layer.append((file_path, node_id))
-
-        # Yield this entire layer for parallel processing
         yield layer
-
-        # After the layer is processed, "remove" these nodes from the graph,
-        # decreasing the in-degree of nodes that depend on them
         for file_path, node_id in layer:
-            # For each neighbor that depends on node_id
             for dep in neighbors[node_id]:
                 in_degree[dep] -= 1
                 if in_degree[dep] == 0:

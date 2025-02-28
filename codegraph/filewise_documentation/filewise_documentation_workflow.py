@@ -3,9 +3,9 @@ import sys
 from dotenv import load_dotenv
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import boto3
-from codegraph.topological_order import get_filtered_topological_order
-from codegraph.utils.logger import logger
-from codegraph.storm_workflow import STORMWorkflow
+from codegraph.codegraph.topological_order import get_filtered_topological_order
+from codegraph.codegraph.utils.logger import logger
+from codegraph.codegraph.storm_workflow import STORMWorkflow
 from neo4j import GraphDatabase
 
 
@@ -56,7 +56,7 @@ def main():
 
         # We process them concurrently with a ThreadPoolExecutor
         futures = []
-        with ThreadPoolExecutor(max_workers=4) as executor:
+        with ThreadPoolExecutor(max_workers=2) as executor:
             for file_path, node_id in layer:
                 if file_path in processed_files:
                     logger.warning(f"File {file_path} was already processed in a previous layer!")
@@ -98,11 +98,6 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
     """
     logger.info(f"Starting documentation generation for {file_path}")
 
-    content = read_file_content(file_path)
-    if not content:
-        logger.error(f"Could not read content for {file_path}")
-        return {"file_path": file_path, "outline": None}
-
     # Create an LLM prompt or topic context
     topic = (
         "This is a codebase that generates a knowledge graph and uses info in this Knowledge Graph "
@@ -112,7 +107,7 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
 
     try:
         # Run STORM workflow
-        workflow = STORMWorkflow(topic, file_path, content)
+        workflow = STORMWorkflow(topic, file_path)
         outline = workflow.run()
 
         logger.info(f"Storm workflow finished for {file_path}")
@@ -155,20 +150,6 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
     except Exception as e:
         logger.error(f"Error processing file {file_path}: {e}", exc_info=True)
         raise  # Re-raise to be caught by the main thread
-
-
-def read_file_content(file_path):
-    """Reads the content of a file."""
-    try:
-        with open(file_path, 'r', encoding="utf-8") as file:
-            return file.read()
-    except FileNotFoundError:
-        logger.error(f"File not found: {file_path}")
-        return None
-    except Exception as e:
-        logger.error(f"Error reading file {file_path}: {e}")
-        return None
-
 
 if __name__ == "__main__":
     main()
