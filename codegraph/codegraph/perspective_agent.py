@@ -3,7 +3,6 @@ from typing import List, Annotated, Optional
 from pydantic import BaseModel, Field
 import operator
 from typing_extensions import TypedDict
-from IPython.display import Image
 from langgraph.graph import START, END, StateGraph
 from langgraph.checkpoint.memory import MemorySaver
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, AnyMessage

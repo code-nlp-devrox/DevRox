@@ -4,7 +4,7 @@ python-dotenv==1.0.0
 pydantic>=2.7.4,<3.0.0
 pydantic_core
 neo4j
-pinecone-client
+pinecone
 openai
 langgraph
 boto3
