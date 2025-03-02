@@ -192,7 +192,7 @@ class InterviewGraphBuilder:
     def _route_messages(self, state: InterviewState, name: str = "expert"):
         """Route between question and answer"""
         messages = state["messages"]
-        max_num_turns = state.get('max_num_turns', 12)
+        max_num_turns = state.get('max_num_turns', 4)
 
         num_responses = len(
             [m for m in messages if isinstance(m, AIMessage)]

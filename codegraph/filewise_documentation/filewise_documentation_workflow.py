@@ -1,8 +1,11 @@
 import os
-import sys
 from dotenv import load_dotenv
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import boto3
+
+import sys
+sys.path.append("/Users/arjungathwala/DevRox/DevRox")
+
 from codegraph.codegraph.topological_order import get_filtered_topological_order
 from codegraph.codegraph.utils.logger import logger
 from codegraph.codegraph.storm_workflow import STORMWorkflow
@@ -13,7 +16,7 @@ def main():
     # Initialize env variables
     load_dotenv()
 
-    default_repo_path = os.path.dirname(os.path.abspath(__file__))
+    default_repo_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
     if len(sys.argv) > 1:
         codebase_path = os.path.abspath(sys.argv[1])
@@ -38,7 +41,7 @@ def main():
     logger.info("Beginning parallel documentation generation with topological ordering...")
 
     # Get all layers first to verify the structure
-    all_layers = list(get_filtered_topological_order(driver, min_score_threshold=0.1))
+    all_layers = list(get_filtered_topological_order(driver))
     logger.info(f"Total number of layers to process: {len(all_layers)}")
 
     # Track processed files

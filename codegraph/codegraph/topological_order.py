@@ -1,17 +1,16 @@
 from collections import defaultdict, deque
 from typing import Dict, List, Tuple
+from dotenv import load_dotenv
 
 class FileRelevanceScorer:
-    def __init__(self, driver, min_score_threshold=0.1):
+    def __init__(self, driver):
         """
         Initialize the file relevance scorer.
 
         Args:
             driver: Neo4j driver instance
-            min_score_threshold: Minimum score (0-1) for a file to be considered relevant
         """
         self.driver = driver
-        self.min_score_threshold = min_score_threshold
 
     def compute_file_scores(self) -> Dict[str, float]:
         """
@@ -71,8 +70,7 @@ class FileRelevanceScorer:
             normalized_scores = {}
             for file_path, (num_dependents, num_deps) in raw_scores.items():
                 norm_dependents = num_dependents / max_dependents
-                # Here we invert the dependency count so that fewer dependencies (core files)
-                # yield a higher score.
+                # Invert the dependency count so that fewer dependencies (core files) yield a higher score.
                 norm_inv_dependencies = (max_dependencies - num_deps) / max_dependencies
                 # Weight the two aspects: 70% for dependents, 30% for inverse dependencies.
                 normalized_scores[file_path] = 0.7 * norm_dependents + 0.3 * norm_inv_dependencies
@@ -152,33 +150,39 @@ class FileRelevanceScorer:
             layers: List of layers, where each layer is a list of (file_path, node_id) tuples
 
         Returns:
-            Filtered list of layers with less relevant files removed
+            Filtered list of layers with less relevant and empty files removed.
+            The threshold is set dynamically to the average score of all files.
         """
         scores = self.compute_file_scores()
+        # Retrieve line scores to check for non-empty files.
+        line_scores = self._compute_line_scores()
+        # Dynamically compute the threshold as the average score of all files
+        threshold = sum(scores.values()) / len(scores) if scores else 0
+
         filtered_layers = []
         for layer in layers:
             filtered_layer = [
                 (file_path, node_id)
                 for file_path, node_id in layer
-                if scores.get(file_path, 0) >= self.min_score_threshold
+                # Include only files meeting the score threshold and that are non-empty.
+                if scores.get(file_path, 0) >= threshold and line_scores.get(file_path, 0) > 0
             ]
             if filtered_layer:
                 filtered_layers.append(filtered_layer)
         return filtered_layers
 
 
-def get_filtered_topological_order(driver, min_score_threshold=0.4):
+def get_filtered_topological_order(driver):
     """
-    Get filtered topological order of files, removing less relevant ones.
+    Get filtered topological order of files, removing less relevant and empty files.
 
     Args:
         driver: Neo4j driver instance
-        min_score_threshold: Minimum relevance score (0-1) to keep a file
 
     Returns:
         Generator of filtered layers
     """
-    scorer = FileRelevanceScorer(driver, min_score_threshold)
+    scorer = FileRelevanceScorer(driver)
     all_layers = list(layered_topological_order(driver))
     filtered_layers = scorer.filter_topological_layers(all_layers)
     for layer in filtered_layers:
@@ -193,6 +197,7 @@ def layered_topological_order(driver):
 
     Yields successive layers until all modules are processed.
     """
+    load_dotenv()
     with driver.session() as session:
         query_modules = """
         MATCH (m:MODULE)

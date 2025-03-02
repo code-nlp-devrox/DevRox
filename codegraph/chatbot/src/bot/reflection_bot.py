@@ -195,7 +195,7 @@ class ReflectionBot:
             self,
             model_name: str = "claude-3-5-sonnet-20240620",
             temperature: float = 0,
-            max_tokens: int = 4000
+            max_tokens: int = 8000
     ):
         self.llm = ChatAnthropic(
             model=model_name,
@@ -209,8 +209,8 @@ class ReflectionBot:
     def _should_continue(self, state: AgentState) -> Union[str, Literal["initial", "refine_response"]]:
         state = trim_state(state)
         # Check iteration count first
-        if state["iteration_count"] >= 4:
-            logger.warning("Reached maximum iteration count (4), forcing refine_response")
+        if state["iteration_count"] >= 3:
+            logger.warning("Reached maximum iteration count (3), forcing refine_response")
             return "refine_response"
 
         query = state["original_query"]
@@ -220,12 +220,12 @@ You are an expert evaluator. Assess the following answer for completeness and co
 
 Criteria:
 - Does the answer answer the query in a clear way?
-- Does the answer include all relevant code snippets?
+- Does the answer include relevant code snippets, if needed?
 - Or does it identify any missing context or details?
 
 Respond with exactly one word:
-- 'initial' if additional search or details are needed, or 
-- 'refine_response' if the answer is complete and high quality.
+- 'initial' if additional search or details are needed to answer the question, or 
+- 'refine_response' if the question is answered to a good enough degree.
 
 Query:
 {query}
