@@ -142,9 +142,8 @@ def load_modules(state: Dict[str, Any]) -> Dict[str, Any]:
     The resulting list is stored in state["modules"].
     """
     driver = state["driver"]
-    threshold = state.get("min_threshold", 0.1)
     modules = []
-    layers = list(get_filtered_topological_order(driver, min_score_threshold=threshold))
+    layers = list(get_filtered_topological_order(driver))
     logger.info(f"Found {len(layers)} topological layers.")
     CODE_TOKEN_LIMIT = 8000
 
@@ -351,15 +350,14 @@ def upload_summary_to_s3(state: Dict[str, Any]) -> Dict[str, Any]:
 
 # --- Build the LangGraph State Graph ---
 class DocumentationWorkflow:
-    def __init__(self, min_threshold: float = 0.1, batch_token_limit: int = 100000):
+    def __init__(self, batch_token_limit: int = 100000):
         self.llm = ChatAnthropic(
             model="claude-3-5-sonnet-20240620",
             temperature=0,
-            max_tokens=4000
+            max_tokens=8000
         )
         self.driver = GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD))
         self.graph = self._build_graph()
-        self.min_threshold = min_threshold
         self.batch_token_limit = batch_token_limit
 
     def _build_graph(self) -> StateGraph:
@@ -392,7 +390,6 @@ class DocumentationWorkflow:
         initial_state = {
             "driver": self.driver,
             "llm": self.llm,
-            "min_threshold": self.min_threshold,
             "batch_token_limit": self.batch_token_limit,
         }
         final_state = None

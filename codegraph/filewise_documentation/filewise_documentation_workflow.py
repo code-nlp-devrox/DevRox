@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import boto3
 
 import sys
-sys.path.append("/Users/arjungathwala/DevRox/DevRox")
+#sys.path.append("/Users/arjungathwala/DevRox/DevRox")
 
 from codegraph.codegraph.topological_order import get_filtered_topological_order
 from codegraph.codegraph.utils.logger import logger

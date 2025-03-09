@@ -4,13 +4,13 @@ FROM python:3.9-slim
 WORKDIR /app/DevRox
 
 # Copy requirements file
-COPY codegraph/filewise_documentation/requirements.txt .
+COPY ../../codegraph/filewise_documentation/requirements.txt .
 
 # Install dependencies
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy the entire project structure (excluding virtual environment)
-COPY . .
+# Copy the entire project structure
+COPY ../.. .
 
 # Set environment variables (placeholders - will be overridden by ECS)
 ENV NEO4J_URI=neo4j+ssc://c6bb245b.databases.neo4j.io

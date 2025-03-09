@@ -4,6 +4,7 @@ import logging
 from typing import List, Dict
 from pinecone import Pinecone, ServerlessSpec
 from neo4j import GraphDatabase
+import json
 from dotenv import load_dotenv
 
 # Load environment variables early on
@@ -44,7 +45,7 @@ def create_pinecone_index():
     # Create Pinecone instance using the new API
     pc = Pinecone(api_key=api_key)
 
-    INDEX_NAME = "codegraph"
+    INDEX_NAME = os.environ.get("PINECONE_INDEX", "codegraph")
     DIMENSION = 1536  # Dimension for text-embedding-3-small
 
     if INDEX_NAME not in pc.list_indexes().names():
@@ -102,7 +103,6 @@ def fetch_modules_from_neo4j() -> List[Dict]:
 def main():
     start_time = time.time()
     logger.info("Starting vector index generation...")
-
     try:
         logger.info("Loaded environment variables")
 
@@ -124,7 +124,7 @@ def main():
             ]
 
             logger.info("Generating embeddings using OpenAI sentence encoder...")
-            embeddings = get_embeddings_openai(texts)  # Uses text-embedding-3-small by default
+            embeddings = get_embeddings_openai(texts)
 
             vectors = [
                 (
@@ -146,11 +146,19 @@ def main():
 
         elapsed_time = time.time() - start_time
         logger.info(f"Vector indexing complete! Total time: {elapsed_time:.2f} seconds")
-
+        return {
+            "statusCode": 200,
+            "body": json.dumps({
+                "message": "Vector indexing complete",
+                "elapsed_time": elapsed_time
+            })
+        }
     except Exception as e:
         logger.error(f"Error during vector index generation: {e}")
-        raise
-
+        return {
+            "statusCode": 500,
+            "body": json.dumps({"error": str(e)})
+        }
 
 if __name__ == "__main__":
     main()
