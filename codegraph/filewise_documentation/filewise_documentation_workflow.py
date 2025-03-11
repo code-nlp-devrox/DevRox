@@ -2,7 +2,7 @@ import os
 from dotenv import load_dotenv
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import boto3
-
+import json
 import sys
 #sys.path.append("/Users/arjungathwala/DevRox/DevRox")
 
@@ -33,8 +33,11 @@ def main():
     driver = GraphDatabase.driver(neo4j_uri, auth=(neo4j_user, neo4j_pass), max_connection_lifetime=200)
 
     # S3 config
-    s3_bucket = os.getenv("S3_BUCKET_NAME", "devrox.ai")
-    s3_prefix = os.getenv("S3_PREFIX", "root/")
+    COGNITO_USER_ID = os.getenv("COGNITO_USER_ID")
+    s3_bucket = COGNITO_USER_ID
+    REPO_NAME = os.getenv(f"REPO_NAME")
+    REPO_OWNER = os.getenv(f"REPO_OWNER")
+    s3_prefix = f"{REPO_NAME}/{REPO_OWNER}/"
 
     s3_client = boto3.client("s3", region_name="us-east-1")
 
@@ -91,6 +94,23 @@ def main():
         logger.info(f"Total files processed so far: {len(processed_files)}")
 
     logger.info(f"Documentation generation complete. Total files processed: {len(processed_files)}")
+
+    # Trigger Lambda function after processing is complete
+    try:
+        lambda_client = boto3.client('lambda', region_name='us-east-1')
+        response = lambda_client.invoke(
+            FunctionName='arn:aws:lambda:us-east-1:211125574503:function:HighDocumentationWorkflow',
+            InvocationType='Event',  # Asynchronous invocation
+            Payload=json.dumps({
+                'cognito_user_id': COGNITO_USER_ID,
+                'repo_name': REPO_NAME,
+                'repo_owner': REPO_OWNER
+            })
+        )
+        logger.info(f"Lambda function triggered successfully: {response}")
+    except Exception as e:
+        logger.error(f"Error triggering Lambda function: {e}", exc_info=True)
+
     driver.close()
 
 

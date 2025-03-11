@@ -1,18 +1,20 @@
+# docker build -t devrox-codegraph -f docker/filewise-docs-ecs-docker/Dockerfile .
+
 FROM python:3.9-slim
 
-# Set working directory to match your project structure
+# 1) Choose your working directory
 WORKDIR /app/DevRox
 
-# Copy requirements file
-COPY ../../codegraph/filewise_documentation/requirements.txt .
+# 2) Copy in requirements.txt
+COPY codegraph/filewise_documentation/requirements.txt ./requirements.txt
 
-# Install dependencies
+# 3) Install dependencies
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy the entire project structure
-COPY ../.. .
+# 4) Copy the entire DevRox project into the container
+COPY . .
 
-# Set environment variables (placeholders - will be overridden by ECS)
+# 5) Environment variables
 ENV NEO4J_URI=neo4j+ssc://c6bb245b.databases.neo4j.io
 ENV NEO4J_USER=neo4j
 ENV NEO4J_PASSWORD="placeholder"
@@ -26,6 +28,9 @@ ENV ANTHROPIC_API_KEY="placeholder"
 ENV PINECONE_API_KEY="placeholder"
 ENV PINECONE_ENV="us-east-1"
 ENV PINECONE_INDEX="codegraph"
+ENV COGNITO_USER_ID=""
+ENV REPO_NAME=""
+ENV REPO_OWNER=""
 
-# Run the main orchestrator file with the exact path
+# 6) Run the workflow via module path
 CMD ["python", "-m", "codegraph.filewise_documentation.filewise_documentation_workflow"]

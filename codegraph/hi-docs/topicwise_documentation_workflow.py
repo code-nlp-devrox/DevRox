@@ -17,7 +17,12 @@ load_dotenv()
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
-
+# S3 config
+COGNITO_USER_ID = os.getenv("COGNITO_USER_ID")
+s3_bucket = COGNITO_USER_ID
+REPO_NAME = os.getenv(f"REPO_NAME")
+REPO_OWNER = os.getenv(f"REPO_OWNER")
+s3_prefix = f"{REPO_NAME}/{REPO_OWNER}/codebase/subtopic_reports.json"
 
 def load_nested_summary(state: Dict[str, Any]) -> Dict[str, Any]:
     """
@@ -97,18 +102,13 @@ def store_subtopic_reports(state: Dict[str, Any]) -> Dict[str, Any]:
     """
     Stores the generated sub-topic reports as a JSON file in S3 under the key 'codebase/subtopic_reports.json'.
     """
-    s3_bucket = os.environ.get("S3_BUCKET")
-    if not s3_bucket:
-        logger.error("S3_BUCKET environment variable not set. Skipping S3 upload.")
-        return state
 
     s3_client = boto3.client("s3")
     reports = state.get("subtopic_reports", {})
-    key = "codebase/subtopic_reports.json"
     try:
         s3_client.put_object(
             Bucket=s3_bucket,
-            Key=key,
+            Key=s3_prefix,
             Body=json.dumps(reports, indent=2).encode("utf-8")
         )
         logger.info(f"Uploaded sub-topic reports to s3://{s3_bucket}/{key}")

@@ -1,5 +1,7 @@
 import json
 import logging
+import os
+import boto3
 from .hi_docs_workflow import DocumentationWorkflow
 
 # Configure logging
@@ -11,12 +13,50 @@ def lambda_handler(event, context):
     """
     AWS Lambda handler for running the DocumentationWorkflow.
     """
+    os.environ["COGNITO_USER_ID"] = event.get('cognitoUserId')
+    os.environ["REPO_NAME"] = event.get('repo_name')
+    os.environ["REPO_OWNER"] = event.get('repo_owner')
+
     logger.info("Starting DocumentationWorkflow Lambda execution.")
     workflow = DocumentationWorkflow()
     try:
         final_state = workflow.run()
         final_summary_text = final_state.get("final_summary", "No summary generated.")
         logger.info("Final Aggregated Summary: %s", final_summary_text)
+
+        # ----- Trigger Fargate Task (asynchronous) -----
+        ecs_client = boto3.client('ecs')
+        try:
+            # Trigger the task without needing to capture its output
+            ecs_client.run_task(
+                cluster='topicwise-documentation-cluster',
+                launchType='FARGATE',
+                taskDefinition='topicwise-documentation:1',
+                count=1,
+                overrides={
+                    'containerOverrides': [
+                        {
+                            'name': 'topicwise-documentation',
+                            'environment': [
+                                {'name': 'COGNITO_USER_ID', 'value': event.get('cognitoUserId')},
+                                {'name': 'REPO_NAME', 'value': event.get('repo_name')},
+                                {'name': 'REPO_OWNER', 'value': event.get('repo_owner')}
+                            ]
+                        }
+                    ]
+                },
+                networkConfiguration={
+                    'awsvpcConfiguration': {
+                        'subnets': ['subnet-05cd1403c6634fc9b'],
+                        'securityGroups': ['sg-0a6053ef4e73fef20'],
+                        'assignPublicIp': 'ENABLED'
+                    }
+                }
+            )
+            logger.info("Fargate task triggered successfully.")
+        except Exception as task_error:
+            logger.error("Error triggering Fargate task: %s", task_error, exc_info=True)
+        # ----- End Triggering Fargate Task -----
 
         return {
             "statusCode": 200,

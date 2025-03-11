@@ -7,3 +7,4 @@ neo4j
 pinecone
 openai
 langgraph
+boto3
