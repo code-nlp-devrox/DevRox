@@ -17,62 +17,77 @@ retrieval_error_str = "Having trouble retrieving relevant context from Knowledge
 
 # A detailed schema of the KG
 SCHEMA_INFO = """
-Neo4j Knowledge Graph Schema
-
 This schema covers a Python codebase, storing entire code on each relevant node and capturing cross-file references so you can query the entire codebase holistically.
 
 Node Labels:
 
-1. MODULE
+1. REPOSITORY
 Properties:
-Copyid: UUID (unique)
-name: String (file stem)
-file_path: String (full path)
-code: String (source code)
-documentation: String (detailed documentation of the file)
+- high-level documentation: 
+- name: String (GitHub repository name)
+- url: String (GitHub URL)
+- branch: String (branch name)
+- indexed_at: String (ISO formatted datetime)
+- forks
+- file_count
+- last_updated
+- indexed_at
+- created_at
+- language
 
-2. CLASS
+2. MODULE
 Properties:
-Copyid: UUID (unique)
-name: String
-file_path: String
-code: String (class definition)
+- id: UUID (unique)
+- name: String (module import path)
+- file_path: String (full path)
+- code: String (source code)
+- documentation: String (Detailed explanation of the code in the file.)
 
-3. METHOD
+3. CLASS
 Properties:
-Copyid: UUID (unique)
-name: String
-class_id: String (reference to parent class)
-file_path: String
-signature: String (parameter signature)
-code: String
+- id: UUID (unique)
+- name: String
+- file_path: String
+- code: String (source code)
 
-4. FUNCTION
+4. METHOD
 Properties:
-Copyid: UUID (unique)
-name: String
-file_path: String
-signature: String
-code: String
+- id: UUID (unique)
+- name: String
+- class_id: String (reference to parent class)
+- file_path: String
+- signature: String (parameter signature)
+- code: String (source code)
+
+5. FUNCTION
+Properties:
+- id: UUID (unique)
+- name: String
+- file_path: String
+- signature: String (parameter signature)
+- code: String (source code)
 
 Relationships:
 
-1. (MODULE)-[:CONTAINS]->(CLASS|FUNCTION|METHOD)
+1. (REPOSITORY)-[:CONTAINS]->(MODULE)
 Properties: None
-Represents the symbols contained in the module. These symbols can be classes, functions, or methods.
+Links the repository to all modules in the codebase.
 
-2. (CLASS)-[:HAS_METHOD]->(METHOD)
+2. (MODULE)-[:CONTAINS]->(CLASS|FUNCTION)
+Properties: None
+Represents the classes and functions directly contained in the module.
+
+3. (CLASS)-[:HAS_METHOD]->(METHOD)
 Properties: None
 Links methods to their parent class.
 
-3. (MODULE)-[:REEXPORTS]->(CLASS|FUNCTION|METHOD)
+4. (MODULE)-[:REEXPORTS]->(CLASS|FUNCTION|METHOD)
 Properties: None
-Tracks re-exported symbols from other files in the codebase. These symbols can be classes, functions, or methods.
+Tracks re-exported symbols from other files in the codebase.
 
-4. (MODULE)-[:DEPENDS_ON]->(MODULE)
+5. (MODULE)-[:DEPENDS_ON]->(MODULE)
 Properties: None
-Indicates that one module depends on another module (for example, by re-exporting symbols defined in the other module). 
-"""
+Indicates that one module depends on another module through imports."""
 
 
 search_instructions = f"""You will be given a conversation between an analyst and an expert. 

@@ -11,6 +11,7 @@ import boto3
 from langgraph.graph import START, END, StateGraph
 from codegraph.chatbot.src.bot.reflection_bot import get_bot
 from dotenv import load_dotenv
+from codegraph.chatbot.vector_index import index_module_documentation
 
 load_dotenv()
 # Configure logging.
@@ -111,7 +112,7 @@ def store_subtopic_reports(state: Dict[str, Any]) -> Dict[str, Any]:
             Key=s3_prefix,
             Body=json.dumps(reports, indent=2).encode("utf-8")
         )
-        logger.info(f"Uploaded sub-topic reports to s3://{s3_bucket}/{key}")
+        logger.info(f"Uploaded sub-topic reports to s3://{s3_bucket}/{s3_prefix}")
     except Exception as e:
         logger.error(f"Error uploading sub-topic reports to S3: {e}")
     return state
@@ -153,3 +154,6 @@ if __name__ == "__main__":
     reports = final_state.get("subtopic_reports", {})
     logger.info("Final Sub-Topic Reports:")
     logger.info(json.dumps(reports, indent=2))
+    logger.info("Indexing Filewise Documentation")
+    index_module_documentation()
+    logger.info("Filewise Documentation Complete")
