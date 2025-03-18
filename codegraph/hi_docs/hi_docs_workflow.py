@@ -327,7 +327,8 @@ def upload_summary_to_s3(state: Dict[str, Any]) -> Dict[str, Any]:
     The JSON will be nested under the parent key 'codebase_documentation' with an overall summary.
     The S3 bucket name is read from the S3_BUCKET environment variable.
     """
-    s3_bucket = os.environ.get("COGNITO_USER_ID")
+    s3_bucket = os.environ.get("S3_BUCKET_NAME")
+    cognito_user_id = os.getenv(f"COGNITO_USER_ID")
     repo_name = os.getenv(f"REPO_NAME")
     repo_owner = os.getenv(f"REPO_OWNER")
 
@@ -338,7 +339,7 @@ def upload_summary_to_s3(state: Dict[str, Any]) -> Dict[str, Any]:
     s3_client = boto3.client("s3")
     final_summary_text = state.get("final_summary", "")
     structured_summary = parse_final_summary(final_summary_text)
-    summary_key = f"{repo_name}/{repo_owner}/codebase/nested_topics_summary.json"
+    summary_key = f"{cognito_user_id}/{repo_name}/{repo_owner}/codebase/nested_topics_summary.json"
     try:
         s3_client.put_object(
             Bucket=s3_bucket,

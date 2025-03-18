@@ -13,7 +13,7 @@ def lambda_handler(event, context):
     """
     AWS Lambda handler for running the DocumentationWorkflow.
     """
-    os.environ["COGNITO_USER_ID"] = event.get('cognitoUserId')
+    os.environ["COGNITO_USER_ID"] = event.get('cognito_user_id')
     os.environ["REPO_NAME"] = event.get('repo_name')
     os.environ["REPO_OWNER"] = event.get('repo_owner')
 
@@ -31,14 +31,14 @@ def lambda_handler(event, context):
             ecs_client.run_task(
                 cluster='topicwise-documentation-cluster',
                 launchType='FARGATE',
-                taskDefinition='topicwise-documentation:1',
+                taskDefinition='topicwise_documentation:1',
                 count=1,
                 overrides={
                     'containerOverrides': [
                         {
-                            'name': 'topicwise-documentation',
+                            'name': 'topicwise_documentation',
                             'environment': [
-                                {'name': 'COGNITO_USER_ID', 'value': event.get('cognitoUserId')},
+                                {'name': 'COGNITO_USER_ID', 'value': event.get('cognito_user_id')},
                                 {'name': 'REPO_NAME', 'value': event.get('repo_name')},
                                 {'name': 'REPO_OWNER', 'value': event.get('repo_owner')}
                             ]

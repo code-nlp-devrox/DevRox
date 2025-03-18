@@ -33,21 +33,29 @@ def get_embeddings_openai(texts: List[str], model: str = "text-embedding-3-small
     return embeddings
 
 
-def create_or_get_pinecone_index(index_name: str, dimension: int = 1536) -> "pinecone.Index":
+def create_or_get_pinecone_index(index_name: str, dimension: int = 1536,
+                                 clear_if_exists: bool = False) -> "pinecone.Index":
     """
     Initialize a Pinecone index with the given name and dimension.
-    If the index does not exist, create it. Otherwise, retrieve it.
+    If clear_if_exists=True and the index already exists, delete it first.
+    Otherwise, just use/create the index as is.
     """
     logger.info(f"Initializing Pinecone connection for index '{index_name}'...")
 
-    # Load environment variables
     api_key = os.environ.get("PINECONE_API_KEY")
     cloud = os.environ.get("PINECONE_CLOUD", "aws")
     region = os.environ.get("PINECONE_REGION", "us-east-1")
 
-    # Create Pinecone instance using the new API
     pc = Pinecone(api_key=api_key)
+    existing_indexes = pc.list_indexes().names()
 
+    # If the index exists and we want to clear it:
+    if index_name in existing_indexes and clear_if_exists:
+        logger.info(f"Deleting existing Pinecone index '{index_name}' to start fresh for code indexing.")
+        pc.delete_index(index_name)
+        time.sleep(5)  # small pause to allow deletion to complete
+
+    # Now ensure the index is created
     if index_name not in pc.list_indexes().names():
         logger.info(f"Creating new Pinecone index: {index_name}")
         pc.create_index(
@@ -111,13 +119,15 @@ def index_module_code(index_name: str = "codegraph-code") -> None:
     """
     Create vector embeddings for code in each MODULE node and
     upsert them into Pinecone. Skips modules with empty code.
+
+    This function also clears (deletes) the entire index before indexing.
     """
     start_time = time.time()
     logger.info("Starting code-only vector index generation...")
 
     try:
-        # Create or get Pinecone index
-        index = create_or_get_pinecone_index(index_name=index_name)
+        # Clear the index before code indexing (clear_if_exists=True)
+        index = create_or_get_pinecone_index(index_name=index_name, clear_if_exists=True)
 
         # Fetch modules from Neo4j
         modules = fetch_modules_from_neo4j()
@@ -150,6 +160,8 @@ def index_module_code(index_name: str = "codegraph-code") -> None:
                     {
                         "type": "code",
                         "file_path": m["file_path"],
+                        # Store actual code in 'document' so chatbot can retrieve
+                        "document": m["code"],
                         "has_code": True,
                         "has_documentation": bool(m["documentation"].strip())
                     }
@@ -167,17 +179,19 @@ def index_module_code(index_name: str = "codegraph-code") -> None:
         raise
 
 
-def index_module_documentation(index_name: str = "codegraph-docs") -> None:
+def index_module_documentation(index_name: str = "codegraph-code") -> None:
     """
     Create vector embeddings for documentation in each MODULE node and
     upsert them into Pinecone. Skips modules with empty documentation.
+
+    This function does NOT clear the index so that code vectors remain.
     """
     start_time = time.time()
     logger.info("Starting documentation-only vector index generation...")
 
     try:
-        # Create or get Pinecone index
-        index = create_or_get_pinecone_index(index_name=index_name)
+        # Use the same index but do NOT clear it before indexing docs
+        index = create_or_get_pinecone_index(index_name=index_name, clear_if_exists=False)
 
         # Fetch modules from Neo4j
         modules = fetch_modules_from_neo4j()
@@ -192,7 +206,8 @@ def index_module_documentation(index_name: str = "codegraph-docs") -> None:
         for batch_num, i in enumerate(range(0, len(modules_with_docs), BATCH_SIZE), start=1):
             batch = modules_with_docs[i: i + BATCH_SIZE]
             logger.info(
-                f"Processing batch {batch_num}/{total_batches} ({len(batch)} items) for documentation embeddings...")
+                f"Processing batch {batch_num}/{total_batches} ({len(batch)} items) for documentation embeddings..."
+            )
 
             # Prepare documentation texts
             texts = [
@@ -211,6 +226,8 @@ def index_module_documentation(index_name: str = "codegraph-docs") -> None:
                     {
                         "type": "documentation",
                         "file_path": m["file_path"],
+                        # Store actual docs in 'document' so chatbot can retrieve
+                        "document": m["documentation"],
                         "has_code": bool(m["code"].strip()),
                         "has_documentation": True
                     }
@@ -229,6 +246,8 @@ def index_module_documentation(index_name: str = "codegraph-docs") -> None:
 
 
 if __name__ == "__main__":
-    # Example usage:
-    index_module_code()  # Index all code from MODULE nodes
-    index_module_documentation()  # Index all documentation from MODULE nodes
+    # First, index code (this clears the index and indexes all code)
+    index_module_code(index_name="codegraph-code")
+
+    # Then, index documentation (reuses the same index without clearing)
+    index_module_documentation(index_name="codegraph-code")

@@ -22,29 +22,23 @@ class FileRelevanceScorer:
             dependency_scores = self._compute_dependency_scores(session)
             line_scores = self._compute_line_scores(session)
             usage_scores = self._compute_usage_scores(session)
-            pagerank_scores = self._compute_pagerank_scores(session)
+            # Pagerank removed
 
-        # Combine into a final “importance” score with new weighting
+        # Combine into a final "importance" score.
+        # Original weights: 30% dependency, 40% usage, 20% pagerank, 10% lines.
+        # Removing pagerank (20%), the remaining sum is 80%.
+        # Normalize the weights: dependency = 0.3/0.8 = 0.375, usage = 0.4/0.8 = 0.5, lines = 0.1/0.8 = 0.125.
         combined_scores = {}
-        # Union of all file paths from all metrics
-        all_files = set(dependency_scores) | set(line_scores) | set(usage_scores) | set(pagerank_scores)
+        all_files = set(dependency_scores) | set(line_scores) | set(usage_scores)
 
         for file_path in all_files:
             dep_val = dependency_scores.get(file_path, 0)
             line_val = line_scores.get(file_path, 0)
             usage_val = usage_scores.get(file_path, 0)
-            pr_val = pagerank_scores.get(file_path, 0)
-
-            # Example weighting:
-            #   30% dependency, 40% usage, 20% PageRank, 10% lines
-            combined = (0.3 * dep_val) + \
-                       (0.4 * usage_val) + \
-                       (0.2 * pr_val) + \
-                       (0.1 * line_val)
+            combined = (0.375 * dep_val) + (0.5 * usage_val) + (0.125 * line_val)
             combined_scores[file_path] = combined
 
         # Normalize combined scores to [0..1] for convenience
-        # (Optional but often nice for consistent scale)
         max_score = max(combined_scores.values()) if combined_scores else 1
         for file_path in combined_scores:
             combined_scores[file_path] = combined_scores[file_path] / max_score
@@ -86,10 +80,10 @@ class FileRelevanceScorer:
         max_dependents = max(max_dependents, 1)
 
         normalized_scores = {}
-        for file_path, (dep_count, depencies_count) in raw_scores.items():
+        for file_path, (dep_count, dependencies_count) in raw_scores.items():
             norm_dependents = dep_count / max_dependents
             # Invert the dependency count so fewer direct imports => higher score
-            norm_inv_dependencies = (max_deps - depencies_count) / max_deps
+            norm_inv_dependencies = (max_deps - dependencies_count) / max_deps
             # Weight them (70% dependents, 30% inverse-dependencies)
             final_val = 0.7 * norm_dependents + 0.3 * norm_inv_dependencies
             normalized_scores[file_path] = final_val
@@ -176,56 +170,6 @@ class FileRelevanceScorer:
 
         return normalized_scores
 
-    def _compute_pagerank_scores(self, session) -> Dict[str, float]:
-        """
-        Use Neo4j GDS PageRank to measure centrality in the dependency graph.
-        Then normalize scores to [0..1].
-        """
-        # 1. Create or update an in-memory graph for GDS
-        #    If the graph name already exists, you might want to drop it first.
-        session.run("CALL gds.graph.drop('moduleGraph', false)")
-
-        session.run("""
-        CALL gds.graph.project(
-            'moduleGraph',
-            'MODULE',
-            {
-                DEPENDS_ON: {
-                    type: 'DEPENDS_ON',
-                    orientation: 'NATURAL'
-                }
-            }
-        )
-        """)
-
-        # 2. Run PageRank on the projected graph
-        result = session.run("""
-        CALL gds.pageRank.stream('moduleGraph')
-        YIELD nodeId, score
-        RETURN gds.util.asNode(nodeId).file_path AS file_path, score
-        """)
-
-        # 3. Collect results
-        pr_scores = {}
-        max_score = 0
-        for record in result:
-            fp = record["file_path"]
-            sc = record["score"]
-            pr_scores[fp] = sc
-            max_score = max(max_score, sc)
-
-        # Avoid dividing by zero
-        max_score = max(max_score, 1)
-
-        # 4. Normalize and drop the graph
-        normalized = {}
-        for file_path, val in pr_scores.items():
-            normalized[file_path] = val / max_score
-
-        session.run("CALL gds.graph.drop('moduleGraph')")
-
-        return normalized
-
     def filter_topological_layers(self, layers: List[List[Tuple[str, int]]]) -> List[List[Tuple[str, int]]]:
         """
         Filter out less relevant files from the topological layers using dynamic thresholding
@@ -235,8 +179,7 @@ class FileRelevanceScorer:
         # Dynamic threshold as average
         threshold = sum(scores.values()) / len(scores) if scores else 0
 
-        # We can quickly re-run line scores if you want to exclude empty files
-        # Or reuse them from compute_file_scores if you store them, as shown previously
+        # Re-run line scores to exclude empty files
         with self.driver.session() as session:
             line_scores = self._compute_line_scores(session)
 
@@ -318,4 +261,3 @@ def layered_topological_order(driver):
                 in_degree[dep] -= 1
                 if in_degree[dep] == 0:
                     ready_queue.append(dep)
-

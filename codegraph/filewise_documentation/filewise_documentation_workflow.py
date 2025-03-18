@@ -34,10 +34,10 @@ def main():
 
     # S3 config
     COGNITO_USER_ID = os.getenv("COGNITO_USER_ID")
-    s3_bucket = COGNITO_USER_ID
+    s3_bucket = os.getenv("S3_BUCKET_NAME")
     REPO_NAME = os.getenv(f"REPO_NAME")
     REPO_OWNER = os.getenv(f"REPO_OWNER")
-    s3_prefix = f"{REPO_NAME}/{REPO_OWNER}/"
+    s3_prefix = f"{COGNITO_USER_ID}/{REPO_NAME}/{REPO_OWNER}/"
 
     s3_client = boto3.client("s3", region_name="us-east-1")
 

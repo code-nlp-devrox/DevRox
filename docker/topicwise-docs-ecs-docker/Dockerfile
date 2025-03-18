@@ -1,4 +1,4 @@
-# docker build -t devrox-codegraph -f docker/topicwise-docs-ecs-docker/Dockerfile .
+# docker build -t topicwise-documentation -f docker/topicwise-docs-ecs-docker/Dockerfile .
 
 FROM python:3.9-slim
 
@@ -27,7 +27,7 @@ ENV LANGCHAIN_TRACING_V2="true"
 ENV ANTHROPIC_API_KEY="placeholder"
 ENV PINECONE_API_KEY="placeholder"
 ENV PINECONE_ENV="us-east-1"
-ENV PINECONE_INDEX="codegraph"
+ENV PINECONE_INDEX="codegraph-code"
 ENV COGNITO_USER_ID=""
 ENV REPO_NAME=""
 ENV REPO_OWNER=""

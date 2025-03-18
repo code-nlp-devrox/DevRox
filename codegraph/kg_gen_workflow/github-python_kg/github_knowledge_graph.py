@@ -3,8 +3,6 @@ import ast
 import json
 import logging
 import tempfile
-import shutil
-import time
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -13,14 +11,15 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from github import Github
-from git import Repo
+from github.GithubException import GithubException
+from github.ContentFile import ContentFile
 from neo4j import GraphDatabase
 
 # Configure logging for AWS Lambda
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
-# Lambda has a 512MB /tmp directory that we can use for temporary storage
+# Lambda has a 512MB /tmp directory that we can use for temporary storage if needed
 TEMP_DIR = "/tmp"
 
 
@@ -56,7 +55,7 @@ class CodebaseIndexer:
                  password: str = "password",
                  project_root: Optional[str] = None):
         self.driver = GraphDatabase.driver(uri, auth=(user, password))
-        self.project_root = Path(project_root if project_root else os.getcwd())
+        self.project_root = project_root if project_root else ""
 
         # Phase 1 tracking
         self.symbol_table: Dict[str, Symbol] = {}  # Fully qualified name -> Symbol
@@ -64,9 +63,14 @@ class CodebaseIndexer:
         self.reexport_table: Dict[str, Set[str]] = defaultdict(set)  # module -> reexported symbols
 
     def get_module_name(self, file_path: str) -> str:
-        """Convert file path to module name."""
-        rel_path = Path(file_path).relative_to(self.project_root)
-        return str(rel_path.with_suffix('')).replace(os.sep, '.')
+        """Convert GitHub file path to module name."""
+        # Remove leading slash if present
+        if file_path.startswith('/'):
+            file_path = file_path[1:]
+
+        # Convert path to module notation
+        module_path = str(Path(file_path).with_suffix(''))
+        return module_path.replace('/', '.')
 
     def resolve_relative_import(self, import_info: ImportInfo, current_module: str) -> str:
         """Resolve relative import to absolute import path."""
@@ -132,29 +136,27 @@ class CodebaseIndexer:
 
         return node_id
 
-    def phase1_shallow_index(self, file_path: str) -> None:
-        """Phase 1: Create nodes and basic relationships."""
+    def process_python_file(self, content: str, github_path: str) -> None:
+        """Process a Python file content directly from GitHub API."""
         try:
-            with open(file_path, 'r', encoding='utf-8') as f:
-                source = f.read()
-
-            tree = ast.parse(source)
+            # Parse the content
+            tree = ast.parse(content)
             transformer = ParentNodeVisitor()
             transformer.visit(tree)
 
             # Create module node
-            module_name = self.get_module_name(file_path)
+            module_name = self.get_module_name(github_path)
             module_id = self._create_node('MODULE', {
                 'name': module_name,
-                'file_path': file_path,
-                'code': source
+                'file_path': github_path,
+                'code': content
             })
 
             # Track in symbol table
             self.symbol_table[module_name] = Symbol(
                 name=module_name,
                 kind="MODULE",
-                file_path=file_path,
+                file_path=github_path,
                 node_id=module_id
             )
 
@@ -174,7 +176,7 @@ class CodebaseIndexer:
                         is_relative=node.level > 0,
                         level=node.level
                     )
-                    self.import_table[file_path].append(import_info)
+                    self.import_table[github_path].append(import_info)
 
                     if node.module:
                         for alias in node.names:
@@ -182,12 +184,17 @@ class CodebaseIndexer:
                             self.reexport_table[module_name].add(symbol_name)
 
                 elif isinstance(node, ast.ClassDef):
+                    # Get class source code
+                    class_code = ast.get_source_segment(content, node)
+                    if class_code and len(class_code) > 50000:  # Limit very large class definitions
+                        class_code = class_code[:50000] + "... [truncated]"
+
                     class_id = self._create_node(
                         'CLASS',
                         {
                             'name': node.name,
-                            'file_path': file_path,
-                            'code': ast.get_source_segment(source, node)
+                            'file_path': github_path,
+                            'code': class_code
                         },
                         f"MATCH (m:MODULE {{id: '{module_id}'}})",
                         "(m)-[:CONTAINS]->(n)"
@@ -197,19 +204,23 @@ class CodebaseIndexer:
                     self.symbol_table[f"{module_name}.{node.name}"] = Symbol(
                         name=node.name,
                         kind="CLASS",
-                        file_path=file_path,
+                        file_path=github_path,
                         node_id=class_id
                     )
 
                     # Process methods
                     for child in node.body:
                         if isinstance(child, ast.FunctionDef):
+                            method_code = ast.get_source_segment(content, child)
+                            if method_code and len(method_code) > 20000:
+                                method_code = method_code[:20000] + "... [truncated]"
+
                             self._create_node(
                                 'METHOD',
                                 {
                                     'name': child.name,
-                                    'file_path': file_path,
-                                    'code': ast.get_source_segment(source, child),
+                                    'file_path': github_path,
+                                    'code': method_code,
                                     'signature': self.get_function_signature(child),
                                     'class_id': class_id
                                 },
@@ -226,12 +237,16 @@ class CodebaseIndexer:
                             break
                     else:
                         # Standalone function
+                        function_code = ast.get_source_segment(content, node)
+                        if function_code and len(function_code) > 20000:
+                            function_code = function_code[:20000] + "... [truncated]"
+
                         function_id = self._create_node(
                             'FUNCTION',
                             {
                                 'name': node.name,
-                                'file_path': file_path,
-                                'code': ast.get_source_segment(source, node),
+                                'file_path': github_path,
+                                'code': function_code,
                                 'signature': self.get_function_signature(node)
                             },
                             f"MATCH (m:MODULE {{id: '{module_id}'}})",
@@ -242,12 +257,74 @@ class CodebaseIndexer:
                         self.symbol_table[f"{module_name}.{node.name}"] = Symbol(
                             name=node.name,
                             kind="FUNCTION",
-                            file_path=file_path,
+                            file_path=github_path,
                             node_id=function_id
                         )
 
+        except SyntaxError as e:
+            logger.warning(f"Syntax error in {github_path}: {str(e)}. Skipping file.")
         except Exception as e:
-            logger.error(f"Error processing file {file_path}: {str(e)}")
+            logger.error(f"Error processing file {github_path}: {str(e)}")
+
+    def extract_ipynb_code(self, content: str) -> str:
+        """Extracts and concatenates code cells from notebook content."""
+        try:
+            notebook = json.loads(content)
+            code_cells = []
+            for cell in notebook.get('cells', []):
+                if cell.get('cell_type') == 'code':
+                    source = cell.get('source', [])
+                    if isinstance(source, list):
+                        code_cells.append("".join(source))
+                    else:
+                        code_cells.append(str(source))
+
+            return "\n".join(code_cells)
+        except json.JSONDecodeError:
+            logger.warning(f"Invalid JSON in notebook content")
+            return ""
+        except Exception as e:
+            logger.warning(f"Error processing notebook: {str(e)}")
+            return ""
+
+    def process_non_python_file(self, content: str, github_path: str) -> None:
+        """Process a non-Python file content from GitHub API."""
+        try:
+            ext = Path(github_path).suffix.lower()
+            processed_content = content
+            documentation = ""
+
+            # Limit file sizes for large content
+            max_content_size = 1024 * 1024  # 1MB
+
+            if ext == '.ipynb':
+                # For notebooks, extract the Python code from code cells
+                processed_content = self.extract_ipynb_code(content)
+                documentation = content[:max_content_size] if len(content) < max_content_size else content[
+                                                                                                   :max_content_size] + "... [truncated]"
+            else:
+                # For other file types, limit size if needed
+                if len(content) >= max_content_size:
+                    processed_content = content[:max_content_size] + "... [truncated]"
+
+            module_name = self.get_module_name(github_path)
+            module_id = self._create_node('MODULE', {
+                'name': module_name,
+                'file_path': github_path,
+                'code': processed_content,
+                'documentation': documentation  # Additional property as per your schema
+            })
+
+            # Add to symbol table for possible cross-referencing later
+            self.symbol_table[module_name] = Symbol(
+                name=module_name,
+                kind="MODULE",
+                file_path=github_path,
+                node_id=module_id
+            )
+
+        except Exception as e:
+            logger.error(f"Error processing non-Python file {github_path}: {str(e)}")
 
     def phase2_complete_edges(self):
         """Phase 2: Create REEXPORTS edges and DEPENDS_ON edges (only direct containments)."""
@@ -260,210 +337,130 @@ class CodebaseIndexer:
                     continue
 
                 for reexport in reexports:
-                    # 1) Create or merge the (m:MODULE)-[:REEXPORTS]->(s) relationship
-                    reexport_query = """
-                    MATCH (m:MODULE { id: $module_id })
-                    MATCH (s)
-                    WHERE s.name = $symbol_name 
-                          AND (s:CLASS OR s:FUNCTION OR s:METHOD)
-                    MERGE (m)-[:REEXPORTS]->(s)
-                    """
-                    session.run(reexport_query, {
-                        'module_id': module_symbol.node_id,
-                        'symbol_name': reexport
-                    })
+                    try:
+                        # Use parameterized queries for security
+                        # 1) Create or merge the (m:MODULE)-[:REEXPORTS]->(s) relationship
+                        reexport_query = """
+                        MATCH (m:MODULE { id: $module_id })
+                        MATCH (s)
+                        WHERE s.name = $symbol_name 
+                              AND (s:CLASS OR s:FUNCTION OR s:METHOD)
+                        MERGE (m)-[:REEXPORTS]->(s)
+                        """
+                        session.run(reexport_query, {
+                            'module_id': module_symbol.node_id,
+                            'symbol_name': reexport
+                        })
 
-                    # 2) Create (m)-[:DEPENDS_ON]->(ownerModule)
-                    #    Only if the symbol is a CLASS or FUNCTION **directly** contained by a module.
-                    depends_on_query = """
-                    MATCH (m:MODULE { id: $module_id })
-                    MATCH (s)
-                    WHERE s.name = $symbol_name 
-                      AND (s:CLASS OR s:FUNCTION)
-                    MATCH (ownerModule:MODULE)-[:CONTAINS]->(s)
-                    WHERE ownerModule.id <> m.id
-                    MERGE (m)-[:DEPENDS_ON]->(ownerModule)
-                    """
-                    session.run(depends_on_query, {
-                        'module_id': module_symbol.node_id,
-                        'symbol_name': reexport
-                    })
-
-    def extract_ipynb_code(self, file_path: str) -> str:
-        """Extracts and concatenates code cells from a .ipynb file."""
-        with open(file_path, 'r', encoding='utf-8') as f:
-            notebook = json.load(f)
-        code_cells = []
-        for cell in notebook.get('cells', []):
-            if cell.get('cell_type') == 'code':
-                code_cells.append("".join(cell.get('source', [])))
-        return "\n".join(code_cells)
-
-    def phase1_shallow_index_non_py(self, file_path: str) -> None:
-        """Handle non-Python files by reading content and adding them as a MODULE node.
-
-        For .ipynb files, extract the Python code cells.
-        """
-        try:
-            ext = Path(file_path).suffix.lower()
-            content = ""
-            documentation = ""
-            if ext == '.ipynb':
-                # For notebooks, extract the Python code from code cells.
-                content = self.extract_ipynb_code(file_path)
-                # Optionally, you can store the full notebook JSON as documentation.
-                with open(file_path, 'r', encoding='utf-8') as f:
-                    documentation = f.read()
-            else:
-                # For other file types, simply read the full content.
-                with open(file_path, 'r', encoding='utf-8') as f:
-                    content = f.read()
-
-            module_name = self.get_module_name(file_path)
-            module_id = self._create_node('MODULE', {
-                'name': module_name,
-                'file_path': file_path,
-                'code': content,
-                'documentation': documentation  # Additional property as per your schema
-            })
-
-            # Add to symbol table for possible cross-referencing later
-            self.symbol_table[module_name] = Symbol(
-                name=module_name,
-                kind="MODULE",
-                file_path=file_path,
-                node_id=module_id
-            )
-
-        except Exception as e:
-            logger.error(f"Error processing non-Python file {file_path}: {str(e)}")
-
-    def create_knowledge_graph(self, directory_path: str):
-        """Create the complete knowledge graph from all files in the codebase."""
-        logger.info("Starting Phase 1: Shallow Indexing...")
-        for root, _, files in os.walk(directory_path):
-            for file in files:
-                file_path = os.path.join(root, file)
-                ext = Path(file).suffix.lower()
-                if ext == '.py':
-                    self.phase1_shallow_index(file_path)
-                else:
-                    self.phase1_shallow_index_non_py(file_path)
-
-        logger.info("Starting Phase 2: Creating REEXPORTS edges...")
-        self.phase2_complete_edges()
-        logger.info("Knowledge graph creation completed!")
+                        # 2) Create (m)-[:DEPENDS_ON]->(ownerModule)
+                        depends_on_query = """
+                        MATCH (m:MODULE { id: $module_id })
+                        MATCH (s)
+                        WHERE s.name = $symbol_name 
+                          AND (s:CLASS OR s:FUNCTION)
+                        MATCH (ownerModule:MODULE)-[:CONTAINS]->(s)
+                        WHERE ownerModule.id <> m.id
+                        MERGE (m)-[:DEPENDS_ON]->(ownerModule)
+                        """
+                        session.run(depends_on_query, {
+                            'module_id': module_symbol.node_id,
+                            'symbol_name': reexport
+                        })
+                    except Exception as e:
+                        logger.warning(f"Error creating relationship for {module}.{reexport}: {str(e)}")
 
     def close(self):
         """Close the Neo4j driver."""
-        self.driver.close()
+        try:
+            if self.driver:
+                self.driver.close()
+        except Exception as e:
+            logger.error(f"Error closing Neo4j connection: {str(e)}")
 
 
 class GitHubRepoProcessor:
-    """Lambda-optimized processor for GitHub repositories."""
+    """API-based processor for GitHub repositories (no Git cloning required)."""
 
     def __init__(self, github_repo: str, github_token: str,
                  neo4j_uri: str, neo4j_user: str, neo4j_password: str,
-                 branch: str = "main"):
+                 branch: str = "main", clear_existing: bool = False):
+        # Validate inputs
+        if not github_repo or not '/' in github_repo:
+            raise ValueError("Invalid GitHub repository format. Expected 'owner/repo'")
+
+        if not github_token:
+            raise ValueError("GitHub token is required")
+
+        if not neo4j_uri:
+            raise ValueError("Invalid Neo4j URI format")
+
         self.github_repo = github_repo
         self.github_token = github_token
         self.branch = branch
         self.neo4j_uri = neo4j_uri
         self.neo4j_user = neo4j_user
         self.neo4j_password = neo4j_password
-        self.temp_dir = None
+        self.clear_existing = clear_existing
         self.indexer = None
-
-    def clone_repo(self):
-        """Clone the GitHub repository to Lambda's /tmp directory."""
-        # In Lambda, we always use /tmp
-        self.temp_dir = tempfile.mkdtemp(dir=TEMP_DIR)
-        logger.info(f"Cloning repository {self.github_repo} to {self.temp_dir}...")
-
-        try:
-            # Initialize GitHub client with retry logic
-            retry_count = 0
-            max_retries = 3
-
-            while retry_count < max_retries:
-                try:
-                    g = Github(self.github_token)
-                    repo = g.get_repo(self.github_repo)
-                    break
-                except Exception as e:
-                    retry_count += 1
-                    if retry_count >= max_retries:
-                        raise
-                    wait_time = 2 ** retry_count  # Exponential backoff
-                    logger.warning(f"GitHub API error: {e}. Retrying in {wait_time} seconds...")
-                    time.sleep(wait_time)
-
-            # Clone repository with depth=1 to minimize size (important for Lambda's limited storage)
-            clone_url = f"https://{self.github_token}@github.com/{self.github_repo}.git"
-
-            # Configure git to use shallow clone to save space and time
-            git_options = ['--depth=1']
-            if self.branch:
-                git_options.extend(['--branch', self.branch, '--single-branch'])
-
-            Repo.clone_from(clone_url, self.temp_dir, multi_options=git_options)
-
-            # Check disk usage (important for Lambda's 512MB /tmp limit)
-            total_size = 0
-            for path, dirs, files in os.walk(self.temp_dir):
-                for f in files:
-                    fp = os.path.join(path, f)
-                    total_size += os.path.getsize(fp)
-
-            logger.info(f"Repository cloned. Total size: {total_size / (1024 * 1024):.2f} MB")
-
-            if total_size > 400 * 1024 * 1024:  # 400 MB
-                logger.warning("Repository is large! May approach Lambda's /tmp storage limit.")
-
-            return self.temp_dir
-
-        except Exception as e:
-            logger.error(f"Error cloning repository: {str(e)}")
-            # Clean up if we failed partway
-            if self.temp_dir and os.path.exists(self.temp_dir):
-                shutil.rmtree(self.temp_dir)
-            raise
+        self.repo_metadata = {}
 
     def process(self):
-        """Process the GitHub repository and create a knowledge graph."""
-        start_time = time.time()
+        """Process the GitHub repository and create a knowledge graph without cloning."""
+        start_time = datetime.now()
         logger.info(f"Starting knowledge graph generation for {self.github_repo}")
 
         try:
-            # Clone the repository
-            local_path = self.clone_repo()
-            clone_time = time.time()
-            logger.info(f"Repository cloned in {clone_time - start_time:.2f} seconds")
+            # Initialize GitHub API client
+            g = Github(self.github_token)
 
-            # Initialize the codebase indexer with the local path
+            # Get the repository
+            repo = g.get_repo(self.github_repo)
+            logger.info(f"Successfully connected to GitHub repository: {self.github_repo}")
+
+            # Initialize the codebase indexer
             self.indexer = CodebaseIndexer(
                 uri=self.neo4j_uri,
                 user=self.neo4j_user,
                 password=self.neo4j_password,
-                project_root=local_path
+                project_root=self.github_repo
             )
 
-            # Create the knowledge graph with timing
-            logger.info("Starting knowledge graph creation...")
-            self.indexer.create_knowledge_graph(local_path)
+            # Clear existing data if requested
+            if self.clear_existing:
+                self._clear_existing_data()
+
+            # Collect repository metadata
+            self.repo_metadata = {
+                'name': repo.name,
+                'full_name': repo.full_name,
+                'description': repo.description,
+                'default_branch': repo.default_branch,
+                'stars': repo.stargazers_count,
+                'forks': repo.forks_count,
+                'language': repo.language,
+                'created_at': repo.created_at.isoformat() if repo.created_at else None,
+                'updated_at': repo.updated_at.isoformat() if repo.updated_at else None
+            }
+
+            # Process all files in the repository
+            self._process_repository_contents(repo)
+
+            # Create REEXPORTS and DEPENDS_ON edges
+            self.indexer.phase2_complete_edges()
 
             # Add repository metadata to the graph
             self._add_repo_metadata()
 
-            end_time = time.time()
-            logger.info(f"Knowledge graph created successfully in {end_time - start_time:.2f} seconds")
+            end_time = datetime.now()
+            execution_time = (end_time - start_time).total_seconds()
+            logger.info(f"Knowledge graph created successfully in {execution_time:.2f} seconds")
             logger.info(f"Total symbols indexed: {len(self.indexer.symbol_table)}")
 
             return {
                 "success": True,
                 "repository": self.github_repo,
                 "symbols_indexed": len(self.indexer.symbol_table),
-                "execution_time_seconds": end_time - start_time
+                "execution_time_seconds": execution_time
             }
 
         except Exception as e:
@@ -482,27 +479,103 @@ class GitHubRepoProcessor:
                 except Exception as e:
                     logger.error(f"Error closing Neo4j connection: {e}")
 
-            if self.temp_dir and os.path.exists(self.temp_dir):
-                try:
-                    logger.info(f"Cleaning up temporary directory {self.temp_dir}...")
-                    shutil.rmtree(self.temp_dir)
-                except Exception as e:
-                    logger.error(f"Error cleaning up temp directory: {e}")
+    def _clear_existing_data(self):
+        """Clear existing data for this repository in Neo4j."""
+        try:
+            with self.indexer.driver.session() as session:
+                query = """
+                MATCH (repo:REPOSITORY {name: $repo_name})
+                OPTIONAL MATCH (repo)-[:CONTAINS]->(m)
+                DETACH DELETE repo, m
+                """
+                session.run(query, {'repo_name': self.github_repo})
+                logger.info(f"Cleared existing data for repository {self.github_repo}")
+        except Exception as e:
+            logger.error(f"Error clearing existing data: {str(e)}")
+
+    def _process_repository_contents(self, repo):
+        """Process all contents of the repository recursively."""
+        logger.info(f"Processing repository contents from branch: {self.branch}")
+
+        # Process files recursively
+        self._process_directory(repo, "", "/")
+
+    def _process_directory(self, repo, path, module_path):
+        """Recursively process a directory in the repository."""
+        try:
+            contents = repo.get_contents(path, ref=self.branch)
+
+            # If we got a single file instead of a list, wrap it in a list
+            if not isinstance(contents, list):
+                contents = [contents]
+
+            for content in contents:
+                if content.type == "dir":
+                    # Process subdirectory - update the module path
+                    new_module_path = f"{module_path}.{content.name}" if module_path != "/" else content.name
+                    logger.debug(f"Processing directory: {content.path}")
+                    self._process_directory(repo, content.path, new_module_path)
+
+                elif content.type == "file":
+                    # Skip very large files
+                    if content.size > 1 * 1024 * 1024:  # 1MB
+                        logger.info(f"Skipping large file: {content.path} ({content.size} bytes)")
+                        continue
+
+                    # Skip non-text files and other files we don't want to index
+                    file_extension = os.path.splitext(content.name)[1].lower()
+                    if file_extension in ['.pyc', '.so', '.dll', '.exe', '.jpg', '.jpeg', '.png', '.gif']:
+                        logger.debug(f"Skipping binary file: {content.path}")
+                        continue
+
+                    # Process the file based on its type
+                    logger.debug(f"Processing file: {content.path}")
+                    self._process_file(repo, content)
+
+        except GithubException as e:
+            logger.error(f"GitHub API error processing directory {path}: {str(e)}")
+        except Exception as e:
+            logger.error(f"Error processing directory {path}: {str(e)}")
+
+    def _process_file(self, repo, content_file):
+        """Process a single file from the repository."""
+        file_path = content_file.path
+        file_extension = os.path.splitext(file_path)[1].lower()
+
+        try:
+            # Get file content
+            file_content = content_file.decoded_content.decode('utf-8')
+
+            # Process based on file type
+            if file_extension == '.py':
+                self.indexer.process_python_file(file_content, file_path)
+            else:
+                self.indexer.process_non_python_file(file_content, file_path)
+
+        except UnicodeDecodeError:
+            logger.info(f"Skipping binary file: {file_path}")
+        except Exception as e:
+            logger.error(f"Error processing file {file_path}: {str(e)}")
 
     def _add_repo_metadata(self):
         """Add repository metadata to the graph."""
         try:
             # Connect to Neo4j
             with self.indexer.driver.session() as session:
-                # Add repository node
+                # Add repository node with additional metadata
+                repo_id = str(uuid.uuid4())
                 properties = {
+                    'id': repo_id,
                     'name': self.github_repo,
                     'url': f"https://github.com/{self.github_repo}",
                     'branch': self.branch,
                     'indexed_at': datetime.now().isoformat()
                 }
 
-                # Create repository node
+                # Add additional metadata from GitHub API
+                properties.update(self.repo_metadata)
+
+                # Create repository node with parameterized query
                 query = """
                 CREATE (repo:REPOSITORY $props)
                 RETURN repo.id
@@ -518,5 +591,27 @@ class GitHubRepoProcessor:
                 session.run(query, {'repo_name': self.github_repo})
 
                 logger.info("Added repository metadata to the graph")
+
+                # Add some additional analytics information
+                stats_query = """
+                MATCH (r:REPOSITORY {id: $repo_id})
+                MATCH (r)-[:CONTAINS]->(m:MODULE)
+                WITH r, count(m) as moduleCount
+                MATCH (m:MODULE)-[:CONTAINS]->(c:CLASS)
+                WITH r, moduleCount, count(c) as classCount
+                MATCH (m:MODULE)-[:CONTAINS]->(f:FUNCTION)
+                WITH r, moduleCount, classCount, count(f) as functionCount
+                MATCH (c:CLASS)-[:HAS_METHOD]->(mt:METHOD)
+                WITH r, moduleCount, classCount, functionCount, count(mt) as methodCount
+                SET r.stats = {
+                    moduleCount: moduleCount,
+                    classCount: classCount,
+                    functionCount: functionCount,
+                    methodCount: methodCount,
+                    totalSymbols: moduleCount + classCount + functionCount + methodCount
+                }
+                """
+                session.run(stats_query, {'repo_id': repo_id})
+
         except Exception as e:
             logger.error(f"Error adding repository metadata: {e}")

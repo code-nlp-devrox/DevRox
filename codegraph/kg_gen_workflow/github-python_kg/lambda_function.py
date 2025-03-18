@@ -3,149 +3,117 @@ import json
 import logging
 import time
 import boto3
-import requests
-from datetime import datetime, timedelta
-from github_knowledge_graph import GitHubRepoProcessor
-from codegraph.chatbot.vector_index import index_module_code
+import sys
+import urllib.request
+import urllib.parse
+from datetime import datetime
 
+# Configure logging
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
+# Report Python version
+logger.info(f"Lambda function starting with Python version: {sys.version}")
+
+# Import project modules - using GitHub API directly (no GitPython dependency)
+from .github_knowledge_graph import GitHubRepoProcessor
+from codegraph.chatbot.vector_index import index_module_code
+
+# GitHub App credentials from environment variables
+GITHUB_APP_ID = os.environ.get('GITHUB_APP_ID')
+GITHUB_APP_PRIVATE_KEY = os.environ.get('GITHUB_APP_PRIVATE_KEY', '').replace('\\n', '\n')
+
+# AWS Resources
 dynamodb = boto3.resource('dynamodb')
 user_table = dynamodb.Table(os.environ.get('USER_TABLE_NAME', 'Users'))
 
-# Environment variables for GitHub OAuth
-GITHUB_CLIENT_ID = os.environ.get('GITHUB_CLIENT_ID')
-GITHUB_CLIENT_SECRET = os.environ.get('GITHUB_CLIENT_SECRET')
 
-def get_user_data(cognito_user_id):
+def refresh_github_app_token(installation_id):
     """
-    Retrieve user data from DynamoDB using the Cognito user ID.
+    Refresh GitHub App installation token using JWT authentication.
+    """
+    try:
+        import jwt
+
+        if not GITHUB_APP_ID or not GITHUB_APP_PRIVATE_KEY:
+            raise ValueError("GitHub App credentials not properly configured in environment variables")
+
+        logger.info(f"Refreshing GitHub App token for installation ID: {installation_id}")
+
+        # Create a JWT for GitHub App authentication
+        now = int(time.time())
+        payload = {
+            'iat': now,  # issued at time
+            'exp': now + 600,  # expires after 10 minutes
+            'iss': GITHUB_APP_ID
+        }
+
+        jwt_token = jwt.encode(payload, GITHUB_APP_PRIVATE_KEY, algorithm='RS256')
+
+        # Get installation access token
+        url = f"https://api.github.com/app/installations/{installation_id}/access_tokens"
+
+        headers = {
+            'Authorization': f'Bearer {jwt_token}',
+            'Accept': 'application/vnd.github.v3+json',
+            'User-Agent': 'CodeGraph-Knowledge-Generator'
+        }
+
+        req = urllib.request.Request(url, headers=headers, method='POST')
+
+        with urllib.request.urlopen(req) as response:
+            response_data = json.loads(response.read().decode('utf-8'))
+
+            token_data = {
+                'token': response_data['token'],
+                'expires_at': response_data['expires_at'],
+                'permissions': response_data.get('permissions', {}),
+                'repository_selection': response_data.get('repository_selection', 'all')
+            }
+
+            logger.info(f"Successfully refreshed GitHub App token (expires: {token_data['expires_at']})")
+            return token_data
+
+    except Exception as e:
+        logger.error(f"Error refreshing GitHub App token: {str(e)}", exc_info=True)
+        raise
+
+
+def update_user_tokens(cognito_user_id, new_token_data):
+    """
+    Update the GitHub App token in DynamoDB.
     """
     try:
         pk = f"USER#{cognito_user_id}"
         sk = "PROFILE"
-        response = user_table.get_item(Key={'PK': pk, 'SK': sk})
 
-        if 'Item' not in response:
-            logger.warning(f"User with Cognito ID {cognito_user_id} not found in DynamoDB")
-            return None
-
-        return response['Item']
+        # Update only the gitHubAppToken field
+        user_table.update_item(
+            Key={'PK': pk, 'SK': sk},
+            UpdateExpression="SET gitHubAppToken = :app_token, updatedAt = :updated_at",
+            ExpressionAttributeValues={
+                ':app_token': new_token_data,
+                ':updated_at': datetime.utcnow().isoformat() + 'Z'
+            }
+        )
+        logger.info("GitHub App token updated in DynamoDB")
     except Exception as e:
-        logger.error(f"Error retrieving user data: {str(e)}", exc_info=True)
-        return None
+        logger.error(f"Error updating GitHub App token in DynamoDB: {str(e)}")
+        # Continue with execution even if update fails
 
-def update_user_tokens(cognito_user_id, new_tokens):
-    """
-    Update the user’s GitHub tokens in DynamoDB.
-    new_tokens is a dict with fields like:
-      {
-        "access_token": "...",
-        "expires_in": 28800,
-        "refresh_token": "...",
-        "refresh_token_expires_in": 15897600
-      }
-    """
-    pk = f"USER#{cognito_user_id}"
-    sk = "PROFILE"
-
-    # Build the UpdateExpression & ExpressionAttributeValues
-    # We assume you store them in gitHubUserTokens: { accessToken, accessTokenExpiresIn, refreshToken, refreshTokenExpiresIn }
-    user_table.update_item(
-        Key={'PK': pk, 'SK': sk},
-        UpdateExpression="""
-            SET gitHubUserTokens.accessToken = :access_token,
-                gitHubUserTokens.accessTokenExpiresIn = :expires_in,
-                gitHubUserTokens.refreshToken = :refresh_token,
-                gitHubUserTokens.refreshTokenExpiresIn = :refresh_expires_in,
-                updatedAt = :updated_at
-        """,
-        ExpressionAttributeValues={
-            ':access_token': new_tokens['access_token'],
-            ':expires_in': str(new_tokens['expires_in']),
-            ':refresh_token': new_tokens['refresh_token'],
-            ':refresh_expires_in': str(new_tokens['refresh_token_expires_in']),
-            ':updated_at': datetime.utcnow().isoformat() + 'Z'
-        }
-    )
-
-def is_token_expired(user_data):
-    """
-    Check if the current GitHub user access token is expired by comparing
-    the user’s last update time plus the stored 'accessTokenExpiresIn' seconds.
-    """
-    git_tokens = user_data.get('gitHubUserTokens', {})
-    if not git_tokens:
-        # No tokens at all -> treat as expired
-        return True
-
-    updated_at_str = user_data.get('updatedAt')
-    expires_in_str = git_tokens.get('accessTokenExpiresIn')
-
-    if not updated_at_str or not expires_in_str:
-        # Missing some crucial info -> treat as expired
-        return True
-
-    try:
-        updated_at = datetime.fromisoformat(updated_at_str.replace("Z", "+00:00"))
-        expires_in = int(expires_in_str)
-    except Exception:
-        # If parsing fails, treat as expired
-        return True
-
-    # The expiration time is updated_at + expires_in seconds
-    expiration_time = updated_at + timedelta(seconds=expires_in)
-    now = datetime.now(tz=expiration_time.tzinfo)
-
-    return now >= expiration_time
-
-def refresh_github_token(refresh_token):
-    """
-    Calls GitHub's OAuth endpoint to refresh an existing token.
-    Documentation: https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps
-
-    Returns a dictionary with new tokens: {
-        'access_token': ...,
-        'expires_in': ...,
-        'refresh_token': ...,
-        'refresh_token_expires_in': ...
-    }
-    """
-    url = "https://github.com/login/oauth/access_token"
-    headers = {
-        'Accept': 'application/json'
-    }
-    data = {
-        'client_id': GITHUB_CLIENT_ID,
-        'client_secret': GITHUB_CLIENT_SECRET,
-        'grant_type': 'refresh_token',
-        'refresh_token': refresh_token
-    }
-
-    resp = requests.post(url, headers=headers, data=data)
-    if resp.status_code != 200:
-        logger.error(f"Failed to refresh GitHub token. Status: {resp.status_code}, Body: {resp.text}")
-        raise Exception("GitHub token refresh failed")
-
-    token_data = resp.json()
-    # The JSON typically includes: access_token, expires_in, refresh_token, refresh_token_expires_in, scope, token_type
-    return {
-        'access_token': token_data['access_token'],
-        'expires_in': token_data['expires_in'],  # e.g. 28800
-        'refresh_token': token_data.get('refresh_token', ''),  # May or may not be returned
-        'refresh_token_expires_in': token_data.get('refresh_token_expires_in', 0)
-    }
 
 def lambda_handler(event, context):
     start_time = time.time()
+    logger.info(f"Lambda handler invoked with event: {json.dumps(event, default=str)}")
 
-    cognito_user_id = event.get('cognitoUserId')
-    branch = event.get('branch', 'main')
-    clear_existing = event.get('clear_existing', False)
+    # Extract user data directly from the event
+    user_data = event  # The entire event is the user data
+    cognito_user_id = user_data.get('cognitoUserId')
+    branch = user_data.get('branch', 'main')
+    clear_existing = user_data.get('clear_existing', False)
 
     if not cognito_user_id:
-        logger.error("Missing required parameter: cognitoUserId")
+        logger.error("Missing required parameter: cognitoUserId in the event")
         return {
             'statusCode': 400,
             'body': json.dumps({
@@ -169,81 +137,69 @@ def lambda_handler(event, context):
             })
         }
 
-    # Fetch user data from DynamoDB
-    user_data = get_user_data(cognito_user_id)
-    if not user_data:
-        return {
-            'statusCode': 404,
-            'body': json.dumps({
-                'success': False,
-                'error': f'User data not found for Cognito ID: {cognito_user_id}'
-            })
-        }
-
-    # Attempt to get GitHub OAuth user token from user_data
-    github_user_tokens = user_data.get('gitHubUserTokens', {})
-    github_token = github_user_tokens.get('accessToken')
-    refresh_token = github_user_tokens.get('refreshToken')
-
-    # Also get current repository info
+    # Get repository info directly from the event
     current_repo = user_data.get('currentRepo', {})
     repo_owner = current_repo.get('repoOwner')
     repo_name = current_repo.get('repoName')
     repository = f"{repo_owner}/{repo_name}" if repo_owner and repo_name else None
 
-    if not github_token or not repository:
-        logger.error("GitHub token or repository info not found in user data")
+    if not repository:
+        logger.error("Repository information not found in event data")
         return {
             'statusCode': 400,
             'body': json.dumps({
                 'success': False,
-                'error': 'GitHub token or repository information not found in user data'
+                'error': 'Repository information not found in event data'
             })
         }
 
-    # ---------------------
-    # 1) Check if token is expired
-    # ---------------------
-    try:
-        if is_token_expired(user_data):
-            logger.info("GitHub token is expired. Attempting refresh...")
-
-            if not refresh_token:
-                logger.error("No refresh token available to refresh GitHub token.")
-                return {
-                    'statusCode': 400,
-                    'body': json.dumps({
-                        'success': False,
-                        'error': 'GitHub access token expired and no refresh token is available.'
-                    })
-                }
-
-            # Refresh the token
-            new_tokens = refresh_github_token(refresh_token)
-            # Update user in DynamoDB with new tokens
-            update_user_tokens(cognito_user_id, new_tokens)
-
-            # Use the newly refreshed token for our repository processing
-            github_token = new_tokens['access_token']
-            logger.info("Token refresh successful.")
-        else:
-            logger.info("GitHub token is valid; no refresh needed.")
-    except Exception as e:
-        logger.error(f"Error during token expiration check/refresh: {str(e)}", exc_info=True)
+    # Always refresh the GitHub App token using the installation ID
+    installation_id = user_data.get('gitHubAppInstallationId')
+    if not installation_id:
+        logger.error("GitHub App installation ID not found in event data")
         return {
-            'statusCode': 500,
+            'statusCode': 400,
             'body': json.dumps({
                 'success': False,
-                'error': f"GitHub token check/refresh error: {str(e)}"
+                'error': 'GitHub App installation ID not found. Please reinstall the GitHub App.'
             })
         }
 
-    # 2) Now proceed with the repository processing
-    logger.info(f"Processing GitHub repository: {repository}, branch: {branch}")
+    try:
+        # Refresh GitHub App token
+        new_token_data = refresh_github_app_token(installation_id)
+
+        # Update the token in DynamoDB (but continue even if this fails)
+        try:
+            update_user_tokens(cognito_user_id, new_token_data)
+        except Exception as update_error:
+            logger.warning(f"Could not update token in DynamoDB: {str(update_error)}")
+
+        # Use the new token for GitHub API access
+        github_app_token = new_token_data['token']
+    except Exception as e:
+        logger.error(f"Failed to refresh GitHub App token: {str(e)}")
+
+        # Fall back to the existing token if available
+        existing_token = user_data.get('gitHubAppToken', {}).get('token')
+        if not existing_token:
+            return {
+                'statusCode': 500,
+                'body': json.dumps({
+                    'success': False,
+                    'error': f'Failed to refresh GitHub App token and no existing token available: {str(e)}'
+                })
+            }
+
+        logger.warning("Using existing GitHub App token as fallback")
+        github_app_token = existing_token
+
+    # Process the repository using the GitHub API
+    logger.info(f"Processing GitHub repository: {repository}, branch: {branch} using GitHub App token")
     try:
         processor = GitHubRepoProcessor(
             github_repo=repository,
-            github_token=github_token,
+            github_token=github_app_token,
             neo4j_uri=neo4j_uri,
             neo4j_user=neo4j_user,
             neo4j_password=neo4j_password,
@@ -295,7 +251,12 @@ def lambda_handler(event, context):
             logger.error("Error triggering Fargate task: %s", task_error, exc_info=True)
 
         # Generate vector index
-        index_module_code()
+        try:
+            index_module_code()
+            logger.info("Vector index generated successfully")
+        except Exception as index_error:
+            logger.error(f"Error generating vector index: {str(index_error)}", exc_info=True)
+            # Continue anyway since the knowledge graph was created
 
         return {
             'statusCode': 200 if result.get('success', False) else 500,
