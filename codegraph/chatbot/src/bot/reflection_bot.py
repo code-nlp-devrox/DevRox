@@ -155,7 +155,7 @@ class VectorSearchEngine:
             self.pc = Pinecone(api_key=os.environ.get("PINECONE_API_KEY", ""))
 
             # We now unify everything under one index: "codegraph"
-            index_name = "codegraph"
+            index_name = "codegraph-code"
             if index_name not in self.pc.list_indexes().names():
                 # In case the index wasn't created yet
                 self.pc.create_index(
@@ -492,7 +492,7 @@ Provide an outline in bullet points of the key aspects of the code that need to 
             # Safely access Pinecone
             try:
                 pc = Pinecone(api_key=os.environ.get("PINECONE_API_KEY", ""))
-                index = pc.Index("codegraph")
+                index = pc.Index("codegraph-code")
 
                 results = index.query(
                     vector=query_embedding,
