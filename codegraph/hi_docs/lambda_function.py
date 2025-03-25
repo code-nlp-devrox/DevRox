@@ -16,9 +16,10 @@ def lambda_handler(event, context):
     os.environ["COGNITO_USER_ID"] = event.get('cognito_user_id')
     os.environ["REPO_NAME"] = event.get('repo_name')
     os.environ["REPO_OWNER"] = event.get('repo_owner')
+    repo_description = event.get('repo_description')
 
     logger.info("Starting DocumentationWorkflow Lambda execution.")
-    workflow = DocumentationWorkflow()
+    workflow = DocumentationWorkflow(repo_description = repo_description)
     try:
         final_state = workflow.run()
         final_summary_text = final_state.get("final_summary", "No summary generated.")

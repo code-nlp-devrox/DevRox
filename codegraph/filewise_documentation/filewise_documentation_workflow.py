@@ -104,7 +104,8 @@ def main():
             Payload=json.dumps({
                 'cognito_user_id': COGNITO_USER_ID,
                 'repo_name': REPO_NAME,
-                'repo_owner': REPO_OWNER
+                'repo_owner': REPO_OWNER,
+                'repo_description': os.getenv("REPO_DESCRIPTION")
             })
         )
         logger.info(f"Lambda function triggered successfully: {response}")
@@ -121,12 +122,8 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
     """
     logger.info(f"Starting documentation generation for {file_path}")
 
-    # Create an LLM prompt or topic context
-    topic = (
-        "This is a codebase that generates a knowledge graph and uses info in this Knowledge Graph "
-        "to generate documentation for the files in the codebase using Multi-Agent System. It also has a chatbot connected to the Knowledge Graph to answer custom questions about the codebase. We are now "
-        "documenting the file of file path: " + file_path
-    )
+    # Desciption of the codebase
+    topic = os.getenv("REPO_DESCRIPTION")
 
     try:
         # Run STORM workflow

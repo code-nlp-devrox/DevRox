@@ -24,7 +24,6 @@ client = OpenAI()  # Initialize OpenAI client
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
 
-
 def get_embeddings_openai(texts: List[str], model: str = "text-embedding-3-small") -> List[List[float]]:
     """
     Get embeddings for a list of texts using OpenAI's embeddings API.
@@ -39,6 +38,214 @@ def get_embeddings_openai(texts: List[str], model: str = "text-embedding-3-small
         # Return empty embeddings as fallback
         return [[0.0] * 1536 for _ in range(len(texts))]
 
+class ContentSummarizer:
+    """
+    Utility class to summarize content from different search methods
+    while preserving all useful information.
+    """
+    
+    def __init__(self, llm):
+        self.llm = llm
+        
+    def summarize_for_query(self, search_results, query, search_type):
+        """
+        Summarize search results in the context of the user query.
+        Different search types have different summarization approaches.
+        """
+        if not search_results:
+            return search_results
+            
+        if search_type == "bm25":
+            return self._summarize_bm25_results(search_results, query)
+        elif search_type == "vector":
+            return self._summarize_vector_results(search_results, query)
+        elif search_type == "cypher":
+            return self._summarize_cypher_results(search_results, query)
+        else:
+            return search_results
+    
+    def _summarize_bm25_results(self, results, query):
+        """
+        Summarize BM25 results, focusing on filename matches and relevant documentation.
+        Preserves all useful info, especially code snippets that relate to the query.
+        """
+        summarized_results = []
+        
+        for result in results:
+            # Skip already summarized results or error messages
+            if result.source.startswith("bm25_") or not result.content:
+                summarized_results.append(result)
+                continue
+                
+            try:
+                content = result.content
+                metadata = result.metadata or {}
+                
+                # For short content, skip summarization
+                if len(content) < 1000:
+                    summarized_results.append(result)
+                    continue
+                
+                # Extract code and documentation sections
+                code_sections = []
+                doc_sections = []
+                
+                if "Code Preview:" in content:
+                    parts = content.split("Code Preview:")
+                    if len(parts) > 1:
+                        code_sections.append("Code Preview:" + parts[1])
+                        
+                if "Documentation:" in content:
+                    parts = content.split("Documentation:")
+                    if len(parts) > 1:
+                        doc_part = parts[1].split("\n\n", 1)[0] if "\n\n" in parts[1] else parts[1]
+                        doc_sections.append("Documentation:" + doc_part)
+                
+                # If we've extracted both code and documentation, summarize only the documentation
+                if code_sections and doc_sections and len(doc_sections[0]) > 500:
+                    summary_prompt = f"""
+You are an expert code analyst. Summarize the following documentation to better answer this query: "{query}"
+Focus on summarizing only the documentation to be more concise, but preserve all information relevant to the query.
+Keep all code snippets intact.
+
+{doc_sections[0]}
+"""
+                    response = self.llm.invoke(summary_prompt)
+                    summarized_doc = response.content.strip()
+                    
+                    # Reconstruct the content with file info, summarized documentation, and original code
+                    file_info = content.split("Documentation:", 1)[0] if "Documentation:" in content else ""
+                    new_content = f"{file_info}\nDocumentation: {summarized_doc}\n\n{code_sections[0]}"
+                    
+                    # Create new result with summarized content
+                    summarized_result = SearchResult(
+                        source=result.source,
+                        content=new_content,
+                        metadata={**metadata, "summarized": True}
+                    )
+                    summarized_results.append(summarized_result)
+                else:
+                    # If we can't clearly separate document and code, keep original
+                    summarized_results.append(result)
+                    
+            except Exception as e:
+                # On error, keep original result
+                logging.error(f"Error summarizing BM25 result: {e}")
+                summarized_results.append(result)
+                
+        return summarized_results
+    
+    def _summarize_vector_results(self, results, query):
+        """
+        Summarize vector search results, focusing on relevant code snippets and their meaning.
+        Preserves all useful info, especially code that answers the query.
+        """
+        summarized_results = []
+        
+        for result in results:
+            # Skip already summarized results or error messages
+            if result.source.startswith("vector_") or not result.content:
+                summarized_results.append(result)
+                continue
+                
+            try:
+                content = result.content
+                metadata = result.metadata or {}
+                
+                # For short content, skip summarization
+                if len(content) < 1000:
+                    summarized_results.append(result)
+                    continue
+                
+                # Vector results often have large code blocks - we need to identify relevant parts
+                summary_prompt = f"""
+You are an expert code analyst. Given a query and a code file, extract and highlight ONLY the most relevant parts 
+to answer the query. Your response should:
+
+1. Identify key functions/classes/methods that answer the query
+2. Maintain the full signature and important code of these elements
+3. Provide a brief description of what each element does related to the query
+4. Do not remove any imports or critical definition code
+
+Query: "{query}"
+
+File content:
+{content}
+
+Format your response to keep the file path at the top, followed by your extracted relevant code sections with brief explanations.
+"""
+                response = self.llm.invoke(summary_prompt)
+                summarized_content = response.content.strip()
+                
+                # Create new result with summarized content
+                summarized_result = SearchResult(
+                    source=result.source,
+                    content=summarized_content,
+                    metadata={**metadata, "summarized": True}
+                )
+                summarized_results.append(summarized_result)
+                    
+            except Exception as e:
+                # On error, keep original result
+                logging.error(f"Error summarizing vector result: {e}")
+                summarized_results.append(result)
+                
+        return summarized_results
+    
+    def _summarize_cypher_results(self, results, query):
+        """
+        Summarize Cypher results, focusing on structural relationships.
+        Cypher results are often already concise, so this focuses on clarifying relationships.
+        """
+        summarized_results = []
+        
+        for result in results:
+            # Skip already summarized results or error messages
+            if result.source.startswith("cypher_") or not result.content:
+                summarized_results.append(result)
+                continue
+                
+            try:
+                content = result.content
+                metadata = result.metadata or {}
+                
+                # Extract the original Cypher query if available
+                original_query = metadata.get("query", "")
+                
+                # For short content or if it's already well-formatted, skip summarization
+                if len(content) < 500 or "No results found" in content:
+                    summarized_results.append(result)
+                    continue
+                
+                # Cypher results can be verbose - enhance them with query-focused interpretation
+                summary_prompt = f"""
+You are an expert in code graph analysis. Review this Cypher query result and enhance it for the user query: "{query}"
+
+Original Cypher query: {original_query}
+
+Query result:
+{content}
+
+Create a short summary at the beginning that explains what these results show in relation to the query.
+Then organize the results clearly, preserving ALL relationships and specific module/class/function names.
+"""
+                response = self.llm.invoke(summary_prompt)
+                summarized_content = response.content.strip()
+                
+                # Create new result with summarized content
+                summarized_result = SearchResult(
+                    source=result.source,
+                    content=summarized_content, 
+                    metadata={**metadata, "summarized": True}
+                )
+                summarized_results.append(summarized_result)
+                    
+            except Exception as e:
+                # On error, keep original result
+                logging.error(f"Error summarizing Cypher result: {e}")
+                summarized_results.append(result)
+                
+        return summarized_results
 
 class SearchResult(BaseModel):
     """Container for search results."""
@@ -64,6 +271,292 @@ def add_with_limit(a: List[Any], b: List[Any], limit: int = 10) -> List[Any]:
     result = a + b
     return result[-limit:] if len(result) > limit else result
 
+class ResultFusion:
+    """
+    A class that handles the fusion of search results from different search mechanisms
+    (BM25, Vector, and Cypher) to create a more relevant combined result set with improved
+    duplicate detection and handling.
+    """
+    
+    def __init__(self):
+        self.weights = {
+            "bm25": 0.4,  # High weight for BM25 as it handles direct filename matches well
+            "vector": 0.35,  # Good weight for semantic matches
+            "cypher": 0.25  # Lower weight for structural matches
+        }
+    
+    def normalize_scores(self, results, search_type):
+        """
+        Normalize scores within a result set to be between 0 and 1.
+        """
+        if not results:
+            return []
+            
+        # Extract scores based on search type
+        if search_type == "bm25":
+            scores = [
+                float(r.get("metadata", {}).get("combined_score", 0))
+                for r in results if r.get("metadata")
+            ]
+        elif search_type == "vector":
+            scores = [
+                float(r.get("metadata", {}).get("relevance_score", 0))
+                for r in results if r.get("metadata")
+            ]
+        elif search_type == "cypher":
+            # Cypher results might not have explicit scores, so we'll assign linearly decreasing scores
+            scores = [1.0 - (i * 0.1) for i in range(len(results))]
+            scores = [max(0.1, s) for s in scores]  # Ensure minimum score
+        else:
+            scores = [0.0] * len(results)
+            
+        # Normalize scores if we have non-zero max
+        max_score = max(scores) if scores and max(scores) > 0 else 1.0
+        if max_score > 0:
+            normalized_scores = [s / max_score for s in scores]
+        else:
+            normalized_scores = [0.0] * len(scores)
+            
+        # Attach normalized scores back to results
+        for i, result in enumerate(results):
+            if i < len(normalized_scores):
+                if not result.get("metadata"):
+                    result["metadata"] = {}
+                result["metadata"]["normalized_score"] = normalized_scores[i]
+                
+        return results
+    
+    def _get_normalized_path(self, file_path):
+        """
+        Normalize a file path for better duplicate detection.
+        Handles cases where the same file might have slightly different path representations.
+        """
+        if not file_path or not isinstance(file_path, str):
+            return ""
+            
+        # Remove leading ./ or / if present
+        path = file_path.lstrip('./').lstrip('/')
+        
+        # Take just the actual filename in case paths differ
+        if '/' in path:
+            filename = path.split('/')[-1]
+            return filename
+        
+        return path
+        
+    def _results_are_duplicates(self, result1, result2):
+        """
+        Enhanced duplicate detection that goes beyond simple path matching.
+        Considers:
+        1. Normalized file paths
+        2. Content similarity
+        3. Content hash matching
+        """
+        # First check normalized path
+        path1 = self._get_normalized_path(result1.get("source", ""))
+        path2 = self._get_normalized_path(result2.get("source", ""))
+        
+        # If normalized paths match and they're not empty, they're duplicates
+        if path1 and path1 == path2:
+            return True
+            
+        # Check for path in metadata as a fallback
+        metadata1 = result1.get("metadata", {})
+        metadata2 = result2.get("metadata", {})
+        
+        meta_path1 = self._get_normalized_path(metadata1.get("file_path", ""))
+        meta_path2 = self._get_normalized_path(metadata2.get("file_path", ""))
+        
+        if meta_path1 and meta_path1 == meta_path2:
+            return True
+            
+        # Future enhancement: content-based similarity could be added here
+        # if needed to detect duplicates with completely different paths
+        
+        return False
+        
+    def fuse_results(self, grouped_results):
+        """
+        Combine results from different search mechanisms with appropriate weighting.
+        Returns the top combined results with duplicates removed using enhanced detection.
+        """
+        all_results = []
+        
+        # Normalize scores within each result type
+        for search_type, results in grouped_results.items():
+            if search_type not in self.weights or "error" in search_type:
+                continue
+                
+            normalized_results = self.normalize_scores(results, search_type)
+            
+            # Apply search type weight and add to combined results
+            for result in normalized_results:
+                source = result.get("source", "")
+                # Skip error or empty results
+                if "error" in source.lower() or "no_results" in source.lower() or not source:
+                    continue
+                    
+                # Calculate weighted score
+                norm_score = result.get("metadata", {}).get("normalized_score", 0.0)
+                weighted_score = norm_score * self.weights[search_type]
+                
+                # Add to all results with search type info
+                all_results.append({
+                    "source": source,
+                    "content": result.get("content", ""),
+                    "metadata": result.get("metadata", {}),
+                    "search_type": search_type,
+                    "weighted_score": weighted_score
+                })
+        
+        # Remove duplicates with enhanced detection, keeping the highest scoring instance
+        unique_results = []
+        for result in all_results:
+            is_duplicate = False
+            for i, existing in enumerate(unique_results):
+                if self._results_are_duplicates(result, existing):
+                    is_duplicate = True
+                    # If new result has higher score, replace the existing one
+                    if result["weighted_score"] > existing["weighted_score"]:
+                        unique_results[i] = result
+                    break
+                    
+            if not is_duplicate:
+                unique_results.append(result)
+                
+        # Sort by weighted score
+        unique_results.sort(key=lambda x: x["weighted_score"], reverse=True)
+        
+        return unique_results
+        
+    def generate_merged_content(self, results):
+        """
+        When we have duplicate results from different search methods,
+        merge their content to create a more comprehensive result.
+        """
+        # Group results by normalized path
+        path_groups = {}
+        for result in results:
+            norm_path = self._get_normalized_path(result.get("source", ""))
+            if not norm_path:
+                # Fallback to metadata path
+                norm_path = self._get_normalized_path(result.get("metadata", {}).get("file_path", ""))
+                
+            if norm_path:
+                if norm_path not in path_groups:
+                    path_groups[norm_path] = []
+                path_groups[norm_path].append(result)
+                
+        # For each group, merge content from different search types
+        merged_results = []
+        for path, group in path_groups.items():
+            if len(group) == 1:
+                merged_results.append(group[0])
+                continue
+                
+            # Sort by search type priority: BM25 > Vector > Cypher
+            search_priority = {"bm25": 0, "vector": 1, "cypher": 2}
+            group.sort(key=lambda x: search_priority.get(x.get("search_type", ""), 999))
+            
+            # Take highest scoring result as base
+            base_result = max(group, key=lambda x: x.get("weighted_score", 0))
+            
+            # Combine metadata from all sources
+            combined_metadata = {}
+            for r in group:
+                combined_metadata.update(r.get("metadata", {}))
+                
+            # Combine content (taking the most detailed parts from each)
+            content_parts = {}
+            for r in group:
+                search_type = r.get("search_type", "")
+                content = r.get("content", "")
+                
+                # Extract different parts based on markers
+                if "Documentation:" in content:
+                    doc_parts = content.split("Documentation:", 1)
+                    if len(doc_parts) > 1:
+                        content_parts["documentation"] = doc_parts[1].split("\n\n", 1)[0]
+                        
+                if "Code:" in content:
+                    code_parts = content.split("Code:", 1)
+                    if len(code_parts) > 1:
+                        content_parts["code"] = code_parts[1]
+                        
+                # For BM25, file information is valuable
+                if search_type == "bm25" and "File:" in content:
+                    file_parts = content.split("File:", 1)
+                    if len(file_parts) > 1:
+                        content_parts["file_info"] = file_parts[1].split("\n\n", 1)[0]
+                        
+                # For Cypher, structural information is valuable
+                if search_type == "cypher":
+                    content_parts["structure"] = content
+            
+            # Build merged content
+            merged_content = []
+            
+            if "file_info" in content_parts:
+                merged_content.append(f"File:{content_parts['file_info']}")
+                
+            if "documentation" in content_parts:
+                merged_content.append(f"Documentation:{content_parts['documentation']}")
+                
+            if "code" in content_parts:
+                merged_content.append(f"Code:{content_parts['code']}")
+                
+            if "structure" in content_parts and "cypher" in [r.get("search_type") for r in group]:
+                merged_content.append(f"Structure Information:\n{content_parts['structure']}")
+                
+            # Create merged result
+            merged_result = {
+                "source": base_result["source"],
+                "content": "\n\n".join(merged_content),
+                "metadata": combined_metadata,
+                "search_type": "merged",
+                "weighted_score": base_result["weighted_score"] * 1.1,  # Boost merged results slightly
+                "original_types": [r.get("search_type") for r in group]
+            }
+            
+            merged_results.append(merged_result)
+            
+        # Sort by weighted score
+        merged_results.sort(key=lambda x: x["weighted_score"], reverse=True)
+        
+        return merged_results
+        
+    def format_results(self, fused_results, max_results=10):
+        """
+        Format the fused results for presentation to the user.
+        Prioritizes showing the most relevant information.
+        """
+        # First merge content from different search methods for the same file
+        merged_results = self.generate_merged_content(fused_results)
+        
+        # Limit to top results
+        top_results = merged_results[:max_results]
+        
+        formatted_results = []
+        for i, result in enumerate(top_results):
+            source = result["source"]
+            content = result["content"]
+            search_type = result.get("search_type", "unknown")
+            score = result.get("weighted_score", 0.0)
+            
+            # Prepare the header based on search type
+            if search_type == "merged":
+                original_types = result.get("original_types", [])
+                type_str = "+".join([t.upper() for t in original_types])
+                formatted = f"Result {i+1}: {source} (via {type_str}, score: {score:.2f})\n"
+            else:
+                formatted = f"Result {i+1}: {source} (via {search_type.upper()}, score: {score:.2f})\n"
+            
+            # Add content
+            formatted += content
+                
+            formatted_results.append(formatted)
+            
+        return "\n\n" + "\n\n".join(formatted_results)
 
 class AgentState(TypedDict):
     """State type for the graph."""
@@ -247,6 +740,188 @@ class CodeVectorSearchEngine:
                 metadata={"error": str(e)}
             )]
 
+class BM25SearchEngine:
+    """
+    Implements BM25-based search for code files and documentation.
+    BM25 is particularly good for keyword matching which makes it ideal for
+    matching file names and code documentation.
+    """
+    
+    def __init__(self):
+        self.driver = None
+        try:
+            self.driver = GraphDatabase.driver(
+                NEO4J_URI, 
+                auth=(NEO4J_USER, NEO4J_PASSWORD)
+            )
+            self.is_available = True
+        except Exception as e:
+            logger.error(f"Failed to initialize Neo4j connection for BM25: {e}")
+            self.is_available = False
+            
+        # BM25 parameters
+        self.k1 = 1.5  # Term frequency saturation parameter
+        self.b = 0.75  # Document length normalization parameter
+            
+    def __del__(self):
+        if self.driver:
+            try:
+                self.driver.close()
+            except Exception:
+                pass
+    
+    def _preprocess_query(self, query: str) -> List[str]:
+        """Preprocess the query to extract meaningful terms."""
+        # Convert to lowercase
+        query = query.lower()
+        
+        # Remove special characters
+        query = re.sub(r'[^\w\s]', ' ', query)
+        
+        # Tokenize and remove stop words
+        stop_words = {'the', 'a', 'an', 'in', 'on', 'at', 'to', 'for', 'with', 'by', 'of', 'and', 'or'}
+        terms = [term for term in query.split() if term not in stop_words and len(term) > 1]
+        
+        return terms
+    
+    def search(self, query: str, max_results: int = 10) -> List[SearchResult]:
+        """
+        Perform BM25 search on the codebase.
+        Prioritizes file name matches but also considers documentation and code content.
+        """
+        if not self.is_available:
+            logger.error("Neo4j connection is not available for BM25 search")
+            return [SearchResult(
+                source="bm25_error",
+                content="BM25 search unavailable: database connection error.",
+                metadata={"error": "Neo4j connection error"}
+            )]
+            
+        try:
+            query_terms = self._preprocess_query(query)
+            if not query_terms:
+                return [SearchResult(
+                    source="bm25_warning",
+                    content="Query contains no meaningful search terms after preprocessing.",
+                    metadata={"query": query}
+                )]
+                
+            # Construct a Cypher query that will fetch modules and their metadata
+            # We'll implement BM25 calculation in Python for more flexibility
+            cypher_query = """
+            MATCH (m:MODULE)
+            RETURN m.file_path as file_path,
+                   m.name as module_name,
+                   m.documentation as documentation,
+                   m.code as code,
+                   size(m.code) as code_length
+            """
+            
+            with self.driver.session() as session:
+                result = list(session.run(cypher_query))
+                
+                # Calculate BM25 scores for each module
+                scored_results = []
+                
+                # Get corpus stats
+                avg_code_length = sum(r["code_length"] for r in result) / max(1, len(result))
+                
+                for r in result:
+                    file_path = r["file_path"]
+                    module_name = r["module_name"] or ""
+                    documentation = r["documentation"] or ""
+                    code = r["code"] or ""
+                    code_length = r["code_length"] or 1
+                    
+                    # Calculate BM25 score components
+                    file_name_score = self._calculate_filename_score(file_path, query_terms)
+                    doc_score = self._calculate_bm25_score(documentation, query_terms, code_length, avg_code_length)
+                    code_score = self._calculate_bm25_score(code, query_terms, code_length, avg_code_length)
+                    
+                    # Combine scores with weights that prioritize file names
+                    combined_score = (file_name_score * 3.0) + (doc_score * 2.0) + (code_score * 1.0)
+                    
+                    if combined_score > 0:
+                        content = f"File: {file_path}\n\nModule: {module_name}\n\nDocumentation:\n{documentation}\n\nCode Preview:\n{code[:500]}..." if len(code) > 500 else code
+                        scored_results.append({
+                            "score": combined_score,
+                            "result": SearchResult(
+                                source=file_path,
+                                content=content,
+                                metadata={
+                                    "file_path": file_path,
+                                    "module_name": module_name,
+                                    "file_score": file_name_score,
+                                    "doc_score": doc_score,
+                                    "code_score": code_score,
+                                    "combined_score": combined_score
+                                }
+                            )
+                        })
+                
+                # Sort by score and return top results
+                scored_results.sort(key=lambda x: x["score"], reverse=True)
+                top_results = [item["result"] for item in scored_results[:max_results]]
+                
+                if not top_results:
+                    top_results = [SearchResult(
+                        source="bm25_no_results",
+                        content="No relevant files found for the given query terms.",
+                        metadata={"query": query}
+                    )]
+                    
+                return top_results
+                
+        except Exception as e:
+            logger.error(f"BM25 search failed: {e}")
+            return [SearchResult(
+                source="bm25_error",
+                content=f"BM25 search error: {str(e)}",
+                metadata={"error": str(e)}
+            )]
+            
+    def _calculate_filename_score(self, file_path: str, query_terms: List[str]) -> float:
+        """Calculate a score based on how well the file name matches query terms."""
+        file_name = file_path.lower().split('/')[-1]
+        
+        # Direct match on file name gets highest score
+        score = 0.0
+        for term in query_terms:
+            # Exact file name match
+            if term == file_name or term + '.py' == file_name:
+                score += 10.0
+            # Term appears in file name
+            elif term in file_name:
+                score += 5.0
+            # Term appears in path
+            elif term in file_path.lower():
+                score += 2.0
+                
+        return score
+    
+    def _calculate_bm25_score(self, text: str, query_terms: List[str], doc_length: int, avg_doc_length: float) -> float:
+        """Calculate the BM25 score for a text against query terms."""
+        if not text or not query_terms:
+            return 0.0
+            
+        text = text.lower()
+        score = 0.0
+        
+        for term in query_terms:
+            # Count term frequency in document
+            term_freq = text.count(term)
+            if term_freq == 0:
+                continue
+                
+            # BM25 formula
+            numerator = term_freq * (self.k1 + 1)
+            denominator = term_freq + self.k1 * (1 - self.b + self.b * (doc_length / avg_doc_length))
+            term_score = numerator / denominator
+            
+            score += term_score
+            
+        return score
+
 
 class ReflectionBot:
     def __init__(
@@ -254,7 +929,7 @@ class ReflectionBot:
             model_name: str = "claude-3-5-sonnet-20240620",
             temperature: float = 0,
             max_tokens: int = 4000,  # Reduced max tokens for faster responses
-            timeout_seconds: int = 30  # Reduced timeout for quicker termination
+            timeout_seconds: int = 60  # Reduced timeout for quicker termination
     ):
         self.llm = ChatAnthropic(
             model=model_name,
@@ -263,8 +938,50 @@ class ReflectionBot:
         )
         self.cypher_engine = CypherSearchEngine(self.llm)
         self.vector_engine = CodeVectorSearchEngine()
+        self.bm25_engine = BM25SearchEngine()  # Initialize the BM25 search engine
         self.timeout_seconds = timeout_seconds
         self.graph = self._build_graph()
+
+    # Add a new method for BM25 search
+    def _bm25_search(self, state: AgentState) -> AgentState:
+        try:
+            initial_query = state["original_query"]
+            if not initial_query.strip():
+                logger.warning("Empty query received in BM25 search")
+                return state
+
+            if len(state["messages"]) > 1:
+                last_message = state["messages"][-1].content.lower()
+                missing_aspects = [
+                    line.strip('- ').strip()
+                    for line in last_message.split('\n')
+                    if line.strip() and (
+                            'missing' in line.lower() or 'could be improved' in line.lower() or 'need to' in line.lower())
+                ]
+                enhanced_query = f"{initial_query} Additionally, find details on: {', '.join(missing_aspects)}" if missing_aspects else initial_query
+            else:
+                enhanced_query = initial_query
+
+            logger.info(f"Executing BM25 search with query: {enhanced_query}")
+            
+            results = self.bm25_engine.search(enhanced_query)
+            
+            # Create a new state instead of modifying the old one
+            new_state = state.copy()
+            new_state["search_results"] = state["search_results"] + [
+                {"type": "bm25", "data": r.to_dict()} for r in results
+            ]
+            return new_state
+
+        except Exception as e:
+            logger.error(f"BM25 search failed: {e}")
+            new_state = state.copy()
+            new_state["error_count"] += 1
+            new_state["search_results"] = state["search_results"] + [{
+                "type": "bm25_error",
+                "data": {"source": "error", "content": f"BM25 search error: {str(e)}"}
+            }]
+            return new_state
 
     def _should_continue(self, state: AgentState) -> Union[
         Literal["initial"], Literal["refine_response"], Literal["error_fallback"]]:
@@ -690,115 +1407,6 @@ Symbols:
             }]
             return new_state
 
-    def _process_results(self, state: AgentState) -> AgentState:
-        try:
-            search_results = state["search_results"]
-
-            # Check if we have any results to process
-            if not search_results:
-                logger.warning("No search results to process")
-                new_state = state.copy()
-                new_state["messages"] = state["messages"] + [
-                    AIMessage(content="No relevant information found in the codebase.")]
-                return new_state
-
-            grouped_results = {
-                "cypher_results": [r["data"] for r in search_results if r["type"] == "cypher"],
-                "vector_results": [r["data"] for r in search_results if r["type"] == "vector"],
-                "errors": [r["data"] for r in search_results if "error" in r["type"]]
-            }
-
-            # Process Cypher results
-            cypher_results_str = ""
-            if grouped_results["cypher_results"]:
-                cypher_results_str = "From Cypher Search:\n" + "\n\n".join([
-                    f"Source: {r.get('source', 'Unknown')}\n{r.get('content', 'No content')}"
-                    for r in grouped_results["cypher_results"]
-                ])
-
-            # Process Vector results
-            vector_results_str = ""
-            if grouped_results["vector_results"]:
-                vector_results_str = "From Vector Search:\n" + "\n\n".join([
-                    f"File: {r.get('source', 'Unknown')}\n{r.get('content', 'No content')}"
-                    for r in grouped_results["vector_results"]
-                ])
-
-            # Process errors if any
-            errors_str = ""
-            if grouped_results["errors"]:
-                errors_str = "Search Errors (for reference):\n" + "\n".join([
-                    f"- {r.get('content', 'Unknown error')}"
-                    for r in grouped_results["errors"]
-                ])
-
-            # Combine all results
-            summary_parts = []
-            if cypher_results_str:
-                summary_parts.append(cypher_results_str)
-            if vector_results_str:
-                summary_parts.append(vector_results_str)
-            if errors_str:
-                summary_parts.append(errors_str)
-
-            summary = "Search Results:\n\n" + "\n\n".join(summary_parts)
-
-            # Create a new state with updated messages
-            new_state = state.copy()
-            new_state["messages"] = state["messages"] + [AIMessage(content=summary)]
-            # Clear search results after processing to avoid duplicates
-            new_state["search_results"] = []
-            return new_state
-
-        except Exception as e:
-            logger.error(f"Error processing results: {e}")
-            new_state = state.copy()
-            new_state["error_count"] += 1
-            new_state["messages"] = state["messages"] + [
-                AIMessage(content=f"Error processing search results: {str(e)}")]
-            # Clear search results to avoid processing them again
-            new_state["search_results"] = []
-            return new_state
-
-    def _generate_response(self, state: AgentState) -> AgentState:
-        trimmed_state = trim_state(state)  # Use the trimmed state for generating response
-
-        try:
-            messages = trimmed_state["messages"]
-            context = "\n".join(m.content for m in messages if m)
-            reflection_prompt = f"""
-Based on the initial analysis and gathered search results, provide a comprehensive answer regarding the codebase.
-
-**Comprehensive Answer:**
-- Include a detailed explanation of the code structure.
-- Reference specific code modules and symbols.
-- Describe interactions between different components.
-- Highlight important implementation notes.
-
-**Self-Reflection:**
-- Identify any gaps in the answer.
-- Indicate if further search is necessary.
-
-Format your answer using markdown with clear headers for each section.
-
-Context:
-{context}
-"""
-            response = self.llm.invoke(reflection_prompt)
-
-            # Create a new state with the response message
-            new_state = state.copy()
-            new_state["messages"] = state["messages"] + [AIMessage(content=response.content)]
-            return new_state
-
-        except Exception as e:
-            logger.error(f"Error generating response: {e}")
-            new_state = state.copy()
-            new_state["error_count"] += 1
-            new_state["messages"] = state["messages"] + [
-                AIMessage(content=f"Error generating comprehensive response: {str(e)}")]
-            return new_state
-
     def _refine_response(self, state: AgentState) -> AgentState:
         trimmed_state = trim_state(state)  # Use the trimmed state for refining
 
@@ -837,6 +1445,99 @@ Previous response:
 
             new_state["messages"] = [HumanMessage(content=query), AIMessage(content=content)]
             return new_state
+    def _generate_response(self, state: AgentState) -> AgentState:
+        trimmed_state = trim_state(state)  # Use the trimmed state for generating response
+
+        try:
+            messages = trimmed_state["messages"]
+            context = "\n".join(m.content for m in messages if m)
+            reflection_prompt = f"""
+Based on the initial analysis and gathered search results, provide a comprehensive answer regarding the codebase.
+
+**Comprehensive Answer:**
+- Include a detailed explanation of the code structure.
+- Reference specific code modules and symbols.
+- Do not guess anything or make any assumptions. Only answer with the right context. 
+- Do not include fluff that doesn't answer the user query.
+
+**Self-Reflection:**
+- Identify any gaps in the answer.
+- Indicate if further search is necessary.
+
+Format your answer using markdown with clear headers for each section.
+
+Context:
+{context}
+"""
+            response = self.llm.invoke(reflection_prompt)
+
+            # Create a new state with the response message
+            new_state = state.copy()
+            new_state["messages"] = state["messages"] + [AIMessage(content=response.content)]
+            return new_state
+
+        except Exception as e:
+            logger.error(f"Error generating response: {e}")
+            new_state = state.copy()
+            new_state["error_count"] += 1
+            new_state["messages"] = state["messages"] + [
+                AIMessage(content=f"Error generating comprehensive response: {str(e)}")]
+            return new_state
+
+    def _should_use_cypher(self, state: AgentState) -> bool:
+        """
+        Uses the LLM to determine if Cypher search should be used for the given query.
+        Returns True if the query likely benefits from graph-based search.
+        """
+        query = state["original_query"]
+
+        # Skip if query is empty
+        if not query.strip():
+            logger.warning("Empty query received, skipping Cypher search")
+            return False
+
+        try:
+            # Use the LLM to make the decision
+            prompt = f"""
+    You are an expert in code analysis and knowledge graphs. You need to determine if a graph database query (Cypher) should be used to answer a user query.
+
+    User query: "{query}"
+
+    Knowledge graph queries (using Cypher) are MOST VALUABLE for:
+    1. Understanding dependencies and relationships between components
+    2. Tracing call hierarchies or inheritance structures
+    3. Finding connection paths between different modules
+    4. Understanding the overall structure of the codebase
+
+    Knowledge graph queries are NOT VALUABLE for:
+    1. Questions about specific implementation details within a single file
+    2. Questions about specific algorithms or data structures
+    3. Questions about code style or formatting
+    4. Questions asking for explanations of how specific functions work internally
+    5. Questions about specific error messages or bugs
+    6. Questions about language features used in the code
+
+    Based ONLY on these criteria, would this query benefit significantly from Cypher search. Do not use Cypher search if these conditions are not met.
+    Answer with ONLY "yes" or "no".
+    """
+            # Use a faster call with lower temperature for this decision
+            response = self.llm.invoke(prompt, temperature=0)
+            decision = response.content.strip().lower()
+
+            # Log the decision for monitoring
+            logger.info(f"LLM Cypher decision for query '{query}': {decision}")
+
+            if "yes" in decision:
+                logger.info("Using Cypher search based on LLM decision")
+                return True
+            else:
+                logger.info("Skipping Cypher search based on LLM decision")
+                return False
+
+        except Exception as e:
+            logger.error(f"Error in LLM decision for Cypher usage: {e}")
+            # Default to using Cypher in case of error with LLM decision
+            return True
 
     def _build_graph(self) -> StateGraph:
         builder = StateGraph(AgentState)
@@ -845,30 +1546,41 @@ Previous response:
         builder.add_node("initial", self._initial_response)
         builder.add_node("cypher_search", self._cypher_search)
         builder.add_node("vector_search_and_enrich", self._vector_search_and_enrich)
+        builder.add_node("bm25_search", self._bm25_search)
         builder.add_node("process_results", self._process_results)
         builder.add_node("generate_response", self._generate_response)
         builder.add_node("refine_response", self._refine_response)
         builder.add_node("error_fallback", self._error_fallback)
 
-        # Define custom routing functions that implement forced termination
-        def initial_router(state: AgentState) -> str:
-            """Route from initial node with safety checks"""
-            if state["iteration_count"] >= 3:
-                return "refine_response"
-            if state["error_count"] >= 2:
-                return "error_fallback"
-            return "cypher_search"  # Normal flow
-
         # Start node connects to initial analysis
         builder.add_edge(START, "initial")
 
-        # Connect initial to both search methods in parallel
-        builder.add_edge("initial", "cypher_search")
-        builder.add_edge("initial", "vector_search_and_enrich")
+        # Conditional edge for Cypher search
+        builder.add_conditional_edges(
+            "initial",
+            self._should_use_cypher,
+            {
+                True: "cypher_search",
+                False: "skip_cypher"
+            }
+        )
 
-        # Both search methods feed into process_results
+        # Add a dummy "skip_cypher" node that just passes the state through
+        builder.add_node("skip_cypher", lambda x: x)
+
+        # Connect initial to other search methods
+        builder.add_edge("initial", "vector_search_and_enrich")
+        builder.add_edge("initial", "bm25_search")
+
+        # Connect cypher_search to process_results
         builder.add_edge("cypher_search", "process_results")
+
+        # Connect skip_cypher to process_results
+        builder.add_edge("skip_cypher", "process_results")
+
+        # All other search methods feed into process_results
         builder.add_edge("vector_search_and_enrich", "process_results")
+        builder.add_edge("bm25_search", "process_results")
 
         # Process results leads to generating response
         builder.add_edge("process_results", "generate_response")
@@ -890,6 +1602,85 @@ Previous response:
 
         return builder.compile()
 
+    def _process_results(self, state: AgentState) -> AgentState:
+        """
+        Process search results from all search engines and combine them intelligently.
+        Uses result fusion to prioritize the most relevant results.
+        Modified to handle cases where Cypher search was skipped.
+        """
+        try:
+            search_results = state["search_results"]
+
+            # Check if we have any results to process
+            if not search_results:
+                logger.warning("No search results to process")
+                new_state = state.copy()
+                new_state["messages"] = state["messages"] + [
+                    AIMessage(content="No relevant information found in the codebase.")]
+                return new_state
+
+            # Group results by search type
+            grouped_results = {
+                "bm25": [r["data"] for r in search_results if r["type"] == "bm25"],
+                "vector": [r["data"] for r in search_results if r["type"] == "vector"],
+                "cypher": [r["data"] for r in search_results if r["type"] == "cypher"],
+                "errors": [r["data"] for r in search_results if "error" in r["type"]]
+            }
+
+            # Check if Cypher search was used
+            cypher_was_used = len(grouped_results["cypher"]) > 0
+
+            # Initialize the result fusion mechanism
+            fusion = ResultFusion()
+
+            # Fuse the results from different search engines
+            fused_results = fusion.fuse_results(grouped_results)
+
+            # Format the combined results for presentation
+            formatted_results = fusion.format_results(fused_results, max_results=8)
+
+            # Process errors if any
+            errors_str = ""
+            if grouped_results["errors"]:
+                errors_str = "\n\nSearch Errors (for reference):\n" + "\n".join([
+                    f"- {r.get('content', 'Unknown error')}"
+                    for r in grouped_results["errors"]
+                ])
+
+            summary = f"Fused Search Results:\n\n{formatted_results}{errors_str}"
+
+            # Add search statistics
+            stats = f"\n\nSearch Statistics:\n"
+            stats += f"- BM25 Results: {len(grouped_results['bm25'])}\n"
+            stats += f"- Vector Results: {len(grouped_results['vector'])}\n"
+
+            # Report on Cypher search status
+            if cypher_was_used:
+                stats += f"- Cypher Results: {len(grouped_results['cypher'])}\n"
+            else:
+                stats += f"- Cypher Search: Skipped (not beneficial for this query type)\n"
+
+            stats += f"- Total Unique Results after Fusion: {len(fused_results)}\n"
+
+            summary += stats
+
+            # Create a new state with updated messages
+            new_state = state.copy()
+            new_state["messages"] = state["messages"] + [AIMessage(content=summary)]
+            # Clear search results after processing to avoid duplicates
+            new_state["search_results"] = []
+            return new_state
+
+        except Exception as e:
+            logger.error(f"Error processing results: {e}")
+            new_state = state.copy()
+            new_state["error_count"] += 1
+            new_state["messages"] = state["messages"] + [
+                AIMessage(content=f"Error processing search results: {str(e)}")]
+            # Clear search results to avoid processing them again
+            new_state["search_results"] = []
+            return new_state
+
     def analyze(self, query: str) -> str:
         try:
             if not query.strip():
@@ -897,12 +1688,12 @@ Previous response:
 
             # Preliminary check to see if the query is codebase related
             relevance_check_prompt = f"""
-You are an expert codebase analyst.
-Determine if the following query is related to a codebase. If it includes any technical terms that could possibly relate to a codebase then it is most likely a question about codebase.
-Answer with only one word: 'related' if it is, or 'unrelated' if it is not. If unclear, just answer with 'related'.
+    You are an expert codebase analyst.
+    Determine if the following query is related to a codebase. If it includes any technical terms that could possibly relate to a codebase then it is most likely a question about codebase.
+    Answer with only one word: 'related' if it is, or 'unrelated' if it is not. If unclear, just answer with 'related'.
 
-Query: {query}
-"""
+    Query: {query}
+    """
             relevance_response = self.llm.invoke(relevance_check_prompt)
             if "unrelated" in relevance_response.content.lower():
                 quick_prompt = f"You are a helpful assistant. {query}"
@@ -918,6 +1709,14 @@ Query: {query}
                 "error_count": 0,
                 "start_time": time.time()
             }
+
+            # Log whether we'll be using Cypher search for this query
+            dummy_state = initial_state.copy()
+            will_use_cypher = self._should_use_cypher(dummy_state)
+            if will_use_cypher:
+                logger.info(f"Query will use Cypher search: {query}")
+            else:
+                logger.info(f"Query will skip Cypher search: {query}")
 
             # Set explicit recursion limit to prevent infinite loops
             # Use invoke instead of stream to set the recursion_limit
@@ -939,13 +1738,13 @@ Query: {query}
 
                 # If the graph execution fails, fall back to a direct LLM response
                 fallback_prompt = f"""
-You are a helpful assistant responding to a technical question about a codebase.
-Please provide a general answer based on your knowledge:
+    You are a helpful assistant responding to a technical question about a codebase.
+    Please provide a general answer based on your knowledge:
 
-Query: {query}
+    Query: {query}
 
-Note: I'm providing a general response as I couldn't access the specific codebase details.
-"""
+    Note: I'm providing a general response as I couldn't access the specific codebase details.
+    """
                 fallback_response = self.llm.invoke(fallback_prompt)
                 return fallback_response.content
 
@@ -955,7 +1754,6 @@ Note: I'm providing a general response as I couldn't access the specific codebas
 
 
 _bot: Optional[ReflectionBot] = None
-
 
 def get_bot() -> ReflectionBot:
     """Get or create the global ReflectionBot instance."""

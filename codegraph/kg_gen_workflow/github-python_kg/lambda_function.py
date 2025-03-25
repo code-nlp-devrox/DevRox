@@ -233,7 +233,8 @@ def lambda_handler(event, context):
                             'environment': [
                                 {'name': 'COGNITO_USER_ID', 'value': cognito_user_id},
                                 {'name': 'REPO_NAME', 'value': repo_name},
-                                {'name': 'REPO_OWNER', 'value': repo_owner}
+                                {'name': 'REPO_OWNER', 'value': repo_owner},
+                                {'name': 'REPO_DESCRIPTION', 'value': event.get('repoDescription')}
                             ]
                         }
                     ]
