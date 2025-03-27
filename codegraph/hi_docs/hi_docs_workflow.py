@@ -1026,6 +1026,417 @@ def process_batches(state: DocumentationState) -> DocumentationState:
     return state
 
 
+def generate_mermaid_graph(state: DocumentationState) -> DocumentationState:
+    """
+    Generates a mermaid graph visualization of topics and their relationships.
+    Creates a mermaid graph definition and saves it to S3 in the same location as the Markdown file.
+    """
+    import json
+    import boto3
+    import os
+    from urllib.parse import quote
+
+    s3_bucket = os.environ.get("S3_BUCKET_NAME")
+    cognito_user_id = os.getenv("COGNITO_USER_ID")
+    repo_name = os.getenv("REPO_NAME")
+    repo_owner = os.getenv("REPO_OWNER")
+
+    topics = []
+    connections = []
+
+    # Get topics from structured summary if available
+    final_summary_text = state.get("final_summary", "")
+    structured_summary = parse_final_summary(final_summary_text)
+    codebase_doc = structured_summary.get("codebase_documentation", {})
+
+    topics_from_summary = codebase_doc.get("topics", [])
+    if topics_from_summary:
+        for topic in topics_from_summary:
+            topic_name = topic.get("topic", "Unknown Topic")
+            topics.append(topic_name)
+
+            # Add subtopics and their connections to the main topic
+            for subtopic in topic.get("sub_topics", []):
+                subtopic_name = subtopic.get("sub_topic", "Unknown Subtopic")
+                topics.append(subtopic_name)
+                connections.append((topic_name, subtopic_name, "contains"))
+
+    # If no topics found in the summary, try to use identified_topics
+    if not topics and "identified_topics" in state:
+        for topic in state.get("identified_topics", []):
+            topic_name = topic.get("topic", "Unknown Topic")
+            topics.append(topic_name)
+
+            # Add subtopics and their connections to the main topic
+            for subtopic in topic.get("sub_topics", []):
+                subtopic_name = subtopic.get("sub_topic", "Unknown Subtopic")
+                topics.append(subtopic_name)
+                connections.append((topic_name, subtopic_name, "contains"))
+
+    # Add topic connections from the topic_connections list
+    for connection in state.get("topic_connections", []):
+        topic1 = connection.get("topic1", "")
+        topic2 = connection.get("topic2", "")
+        if topic1 and topic2:
+            # Extract a short label from the connection description
+            conn_text = connection.get("connection", "related to")
+
+            # Try to extract a meaningful relationship label (first 20 chars)
+            if len(conn_text) > 30:
+                conn_text = conn_text[:30].strip() + "..."
+
+            connections.append((topic1, topic2, conn_text))
+
+    # Also add connections from the structured summary
+    topic_connections = codebase_doc.get("topic_connections", [])
+    if topic_connections:
+        # For each connection text, try to identify which topics it connects
+        for conn_text in topic_connections:
+            # Find which topics are mentioned in this connection text
+            mentioned_topics = []
+            for topic_name in topics:
+                if topic_name in conn_text:
+                    mentioned_topics.append(topic_name)
+
+            # If we found at least two topics, add a connection
+            if len(mentioned_topics) >= 2:
+                connections.append((mentioned_topics[0], mentioned_topics[1], "interacts with"))
+
+    # Generate unique node IDs by sanitizing topic names
+    node_map = {}
+    for i, topic in enumerate(set(topics)):
+        safe_id = f"topic{i}"
+        node_map[topic] = safe_id
+
+    # Create the mermaid graph definition
+    mermaid_lines = ["graph TD"]
+
+    # Add nodes
+    for topic, node_id in node_map.items():
+        # Escape quotes and apostrophes in topic names
+        safe_topic = topic.replace('"', '\\"').replace("'", "\\'")
+        mermaid_lines.append(f'  {node_id}["{safe_topic}"]')
+
+    # Add edges
+    for source, target, label in connections:
+        if source in node_map and target in node_map:
+            source_id = node_map[source]
+            target_id = node_map[target]
+            # Escape quotes and apostrophes in labels
+            safe_label = label.replace('"', '\\"').replace("'", "\\'")
+            mermaid_lines.append(f'  {source_id} -->|"{safe_label}"| {target_id}')
+
+    # Join all lines to create the complete mermaid definition
+    mermaid_content = "\n".join(mermaid_lines)
+    state["mermaid_graph"] = mermaid_content
+
+    # If S3 bucket is configured, save the mermaid definition
+    if s3_bucket:
+        s3_client = boto3.client("s3")
+
+        try:
+            # Save mermaid definition
+            mermaid_key = f"{cognito_user_id}/{repo_name}/{repo_owner}/codebase/topic_relationships.mmd"
+            s3_client.put_object(
+                Bucket=s3_bucket,
+                Key=mermaid_key,
+                Body=mermaid_content.encode("utf-8"),
+                ContentType="text/plain"
+            )
+            logger.info(f"Uploaded mermaid graph definition to s3://{s3_bucket}/{mermaid_key}")
+
+            # Create an HTML file with embedded mermaid that renders the graph
+            html_content = f"""
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+                <meta charset="UTF-8">
+                <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                <title>Codebase Topic Relationships</title>
+                <script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+                <script>
+                    mermaid.initialize({{
+                        startOnLoad: true,
+                        theme: 'default',
+                        flowchart: {{
+                            useMaxWidth: false,
+                            htmlLabels: true
+                        }}
+                    }});
+                </script>
+                <style>
+                    body {{
+                        font-family: Arial, sans-serif;
+                        margin: 20px;
+                    }}
+                    .mermaid {{
+                        overflow: auto;
+                    }}
+                    h1 {{
+                        color: #333;
+                    }}
+                </style>
+            </head>
+            <body>
+                <h1>Codebase Topic Relationships</h1>
+                <div class="mermaid">
+                {mermaid_content}
+                </div>
+            </body>
+            </html>
+            """
+
+            html_key = f"{cognito_user_id}/{repo_name}/{repo_owner}/codebase/topic_relationships.html"
+            s3_client.put_object(
+                Bucket=s3_bucket,
+                Key=html_key,
+                Body=html_content.encode("utf-8"),
+                ContentType="text/html"
+            )
+            logger.info(f"Uploaded HTML with mermaid graph to s3://{s3_bucket}/{html_key}")
+
+            # Create a link to an image rendering service that renders mermaid to SVG
+            # Note: This uses mermaid.ink public service as an example
+            # For production, you might want to use a private rendering service
+            encoded_mermaid = quote(mermaid_content)
+            # Store the image URL in the state so it can be included in the markdown
+            state["mermaid_image_url"] = f"https://mermaid.ink/svg/{encoded_mermaid}"
+
+        except Exception as e:
+            logger.error(f"Error uploading mermaid graph to S3: {e}")
+
+    return state
+
+
+def enhance_markdown_with_graph(state: DocumentationState) -> DocumentationState:
+    """
+    Enhances the markdown report by making it longer and adding the mermaid graph visualization.
+    """
+    # Get existing metadata and structured summary
+    final_summary_text = state.get("final_summary", "")
+    structured_summary = parse_final_summary(final_summary_text)
+    codebase_doc = structured_summary.get("codebase_documentation", {})
+
+    metadata = {
+        "repository": state.get("repo_info", {}),
+        "generated_at": state.get("timestamp", ""),
+        "analyzed_modules_count": len(state.get("modules", [])),
+        "batch_count": len(state.get("batches", []))
+    }
+
+    # Generate a more detailed markdown with additional sections
+    markdown = []
+
+    # Title and metadata section
+    markdown.append("# Codebase Documentation Summary\n")
+
+    if metadata:
+        markdown.append("## Metadata\n")
+        if "repository" in metadata:
+            repo = metadata["repository"]
+            markdown.append(f"**Repository:** {repo.get('name', 'Unknown')}\n")
+            markdown.append(f"**Language:** {repo.get('language', 'Unknown')}\n")
+            markdown.append(f"**Total Files:** {repo.get('file_count', 0)}\n")
+
+        if "generated_at" in metadata:
+            markdown.append(f"**Generated At:** {metadata['generated_at']}\n")
+
+        if "analyzed_modules_count" in metadata:
+            markdown.append(f"**Analyzed Modules:** {metadata['analyzed_modules_count']}\n")
+
+        markdown.append("\n")
+
+    # Overall summary
+    overall_summary = codebase_doc.get("overall_summary", "")
+    if overall_summary:
+        markdown.append("## Overall Summary\n")
+        markdown.append(overall_summary + "\n\n")
+
+    # Add visualization section with the mermaid graph
+    markdown.append("## Topic Relationships Visualization\n")
+
+    if "mermaid_image_url" in state:
+        markdown.append(f"![Topic Relationships Visualization]({state['mermaid_image_url']})\n\n")
+        markdown.append("This diagram shows the relationships between key topics and components in the codebase. ")
+        markdown.append("Main topics are connected to their subtopics, and connections between different ")
+        markdown.append("components are shown with labeled edges that describe the nature of their relationship.\n\n")
+    else:
+        # Embed the mermaid code directly if we don't have an image URL
+        mermaid_graph = state.get("mermaid_graph", "")
+        if mermaid_graph:
+            markdown.append("```mermaid\n")
+            markdown.append(mermaid_graph + "\n")
+            markdown.append("```\n\n")
+
+    # Enhanced key projects section
+    markdown.append("## Key Projects in the Codebase\n")
+
+    topics = codebase_doc.get("topics", [])
+    for topic in topics:
+        topic_name = topic.get("topic", "Unknown")
+        markdown.append(f"### {topic_name}\n")
+
+        # Enhanced topic summary with more details
+        summary = topic.get("summary", "")
+        markdown.append(f"{summary}\n\n")
+
+        # Add technical details about files
+        files = topic.get("files", [])
+        if files:
+            markdown.append("#### Associated Files\n")
+            for file in files:
+                markdown.append(f"- `{file}`\n")
+            markdown.append("\n")
+
+        # Add more detailed explanation about this topic's role
+        markdown.append("#### Role in the Codebase\n")
+        markdown.append(f"The {topic_name} component serves as a crucial part of the system, ")
+        markdown.append("handling specific responsibilities and interacting with other components. ")
+        markdown.append("Understanding this module is essential for maintaining and extending the codebase.\n\n")
+
+        # Sub-topics with enhanced descriptions
+        subtopics = topic.get("sub_topics", [])
+        if subtopics:
+            markdown.append("#### Sub-Components\n")
+            for subtopic in subtopics:
+                subtopic_name = subtopic.get("sub_topic", "Unknown")
+                markdown.append(f"##### {subtopic_name}\n")
+
+                subtopic_summary = subtopic.get("summary", "")
+                markdown.append(f"{subtopic_summary}\n\n")
+
+                # Add files associated with this subtopic
+                subtopic_files = subtopic.get("files", [])
+                if subtopic_files:
+                    markdown.append("Files:\n")
+                    for file in subtopic_files:
+                        markdown.append(f"- `{file}`\n")
+                    markdown.append("\n")
+
+    # Topic connections section with more detailed explanations
+    markdown.append("## Topic Connections\n")
+    markdown.append("Understanding how different components of the codebase interact is crucial for ")
+    markdown.append("maintaining the system and implementing new features. The following section details ")
+    markdown.append("the key relationships and dependencies between major components.\n\n")
+
+    connections = codebase_doc.get("topic_connections", [])
+    if connections:
+        for connection in connections:
+            # Convert bullet points if they exist
+            if connection.startswith('-') or connection.startswith('*'):
+                markdown.append(connection + "\n\n")
+            else:
+                markdown.append("- " + connection + "\n\n")
+
+            # Try to find which topics this connection might be about
+            mentioned_topics = []
+            for topic in topics:
+                if topic.get("topic", "") in connection:
+                    mentioned_topics.append(topic.get("topic", ""))
+
+            # Add an explanation of the importance of this connection
+            if len(mentioned_topics) >= 2:
+                markdown.append(f"  This connection between {mentioned_topics[0]} and {mentioned_topics[1]} ")
+                markdown.append("represents a key architectural decision in the codebase. Understanding this ")
+                markdown.append("relationship is important for maintaining consistency when making changes.\n\n")
+
+    # Add code architecture patterns section (new)
+    markdown.append("## Architectural Patterns\n")
+    markdown.append("Based on the analysis of the codebase, several architectural patterns and principles ")
+    markdown.append("have been identified. These patterns help explain the overall structure and design ")
+    markdown.append("philosophy of the system.\n\n")
+
+    # Try to infer patterns from the module structure and connections
+    markdown.append("### Observed Patterns\n")
+
+    # Determine if there might be a layered architecture
+    if any("api" in topic.get("topic", "").lower() for topic in topics) and any(
+            "model" in topic.get("topic", "").lower() for topic in topics):
+        markdown.append("#### Layered Architecture\n")
+        markdown.append("The codebase appears to follow a layered architecture pattern, with clear separation ")
+        markdown.append("between API layers, business logic, and data models. This promotes separation of concerns ")
+        markdown.append("and makes the system more maintainable.\n\n")
+
+    # Look for potential microservices or component-based architecture
+    if len(topics) > 3:
+        markdown.append("#### Component-Based Design\n")
+        markdown.append("The system is organized into distinct components, each with its own responsibility. ")
+        markdown.append("This suggests a component-based design approach that facilitates independent ")
+        markdown.append("development and testing of different parts of the system.\n\n")
+
+    # Check for dependency injection patterns
+    if any("factory" in str(topic).lower() or "provider" in str(topic).lower() for topic in topics):
+        markdown.append("#### Dependency Injection\n")
+        markdown.append("Evidence of dependency injection patterns can be seen in the codebase, which ")
+        markdown.append("promotes loose coupling between components and improves testability.\n\n")
+
+    # Add development guidelines section (new)
+    markdown.append("## Development Guidelines\n")
+    markdown.append("Based on the analysis of the codebase, the following guidelines are recommended ")
+    markdown.append("for developers working with this system:\n\n")
+
+    markdown.append("1. **Understand Component Boundaries**: Before making changes, understand which components ")
+    markdown.append("   are affected and their relationships with other parts of the system.\n\n")
+
+    markdown.append("2. **Follow Existing Patterns**: When adding new functionality, follow the established ")
+    markdown.append("   architectural patterns and coding conventions observed in the codebase.\n\n")
+
+    markdown.append("3. **Consider Dependencies**: Be mindful of the dependencies between components to ")
+    markdown.append("   avoid introducing circular dependencies or tight coupling.\n\n")
+
+    markdown.append("4. **Documentation Updates**: When making significant changes, update this documentation ")
+    markdown.append("   to reflect the new structure and relationships.\n\n")
+
+    # Add unanswered questions section if provided
+    if "unanswered_questions" in state and len(state["unanswered_questions"]) > 0:
+        markdown.append("\n## Open Questions\n")
+        markdown.append(
+            "The following questions about the codebase could not be fully answered with the available information. They represent areas that might benefit from further investigation:\n\n")
+
+        for i, q in enumerate(state["unanswered_questions"], 1):
+            markdown.append(f"### Question {i}\n")
+            markdown.append(f"**Question:** {q.get('question', 'Unknown')}\n")
+            if 'context' in q:
+                markdown.append(f"**Context:** {q.get('context', '')}\n")
+            markdown.append("\n")
+
+    # Add a conclusion section (new)
+    markdown.append("## Conclusion\n")
+    markdown.append("This documentation provides a comprehensive overview of the codebase structure, ")
+    markdown.append("key components, and their relationships. It serves as a starting point for developers ")
+    markdown.append("to understand the system architecture and make informed decisions when extending or ")
+    markdown.append("maintaining the codebase.\n\n")
+
+    markdown.append("Regular updates to this documentation are recommended as the codebase evolves to ")
+    markdown.append("ensure it remains an accurate representation of the system architecture.")
+
+    # Update the markdown summary in the state
+    state["enhanced_markdown"] = "\n".join(markdown)
+
+    # If S3 bucket is configured, save the enhanced markdown
+    s3_bucket = os.environ.get("S3_BUCKET_NAME")
+    if s3_bucket:
+        cognito_user_id = os.getenv("COGNITO_USER_ID")
+        repo_name = os.getenv("REPO_NAME")
+        repo_owner = os.getenv("REPO_OWNER")
+
+        try:
+            s3_client = boto3.client("s3")
+            markdown_key = f"{cognito_user_id}/{repo_name}/{repo_owner}/codebase/enhanced_documentation.md"
+
+            s3_client.put_object(
+                Bucket=s3_bucket,
+                Key=markdown_key,
+                Body=state["enhanced_markdown"].encode("utf-8"),
+                ContentType="text/markdown"
+            )
+            logger.info(f"Uploaded enhanced Markdown documentation to s3://{s3_bucket}/{markdown_key}")
+        except Exception as e:
+            logger.error(f"Error uploading enhanced markdown to S3: {e}")
+
+    return state
+
+
 def extract_topics_from_summaries(state: DocumentationState) -> DocumentationState:
     """
     Analyzes the batch summaries to extract key topics and their associated files.
@@ -1958,32 +2369,23 @@ def generate_final_summary(state: DocumentationState) -> DocumentationState:
 def store_summary(state: DocumentationState) -> DocumentationState:
     """
     Stores the final summary into the knowledge graph by updating/merging a TOPICS_SUMMARY node.
-    Also stores a markdown version of the summary in the knowledge graph.
+    Also stores the enhanced markdown version and mermaid graph in the knowledge graph.
     """
     driver = state["driver"]
     final_summary_text = state.get("final_summary", "")
+    enhanced_markdown = state.get("enhanced_markdown", "")
+    mermaid_graph = state.get("mermaid_graph", "")
 
     # Parse the final summary
     structured_summary = parse_final_summary(final_summary_text)
 
-    # Generate markdown version of the summary
-    metadata = {
-        "repository": state.get("repo_info", {}),
-        "generated_at": state.get("timestamp", ""),
-        "analyzed_modules_count": len(state.get("modules", [])),
-        "batch_count": len(state.get("batches", []))
-    }
-    markdown_summary = convert_summary_to_markdown(
-        final_summary_text,
-        metadata,
-        state.get("unanswered_questions", [])
-    )
-
-    # Store the original text and markdown version
+    # Store the original text, enhanced markdown, and mermaid graph
     summary_query = """
     MERGE (ts:TOPICS_SUMMARY {id: 1})
     SET ts.summary = $final_summary,
-        ts.markdown_summary = $markdown_summary
+        ts.markdown_summary = $markdown_summary,
+        ts.enhanced_markdown = $enhanced_markdown,
+        ts.mermaid_graph = $mermaid_graph
     RETURN ts
     """
 
@@ -2022,8 +2424,30 @@ def store_summary(state: DocumentationState) -> DocumentationState:
 
     try:
         with driver.session() as session:
-            # Store the main summary
-            session.run(summary_query, final_summary=final_summary_text, markdown_summary=markdown_summary)
+            # Generate markdown version of the original summary if enhanced_markdown not available
+            if not enhanced_markdown:
+                metadata = {
+                    "repository": state.get("repo_info", {}),
+                    "generated_at": state.get("timestamp", ""),
+                    "analyzed_modules_count": len(state.get("modules", [])),
+                    "batch_count": len(state.get("batches", []))
+                }
+                markdown_summary = convert_summary_to_markdown(
+                    final_summary_text,
+                    metadata,
+                    state.get("unanswered_questions", [])
+                )
+            else:
+                markdown_summary = enhanced_markdown
+
+            # Store the main summary with enhanced markdown and mermaid graph
+            session.run(
+                summary_query,
+                final_summary=final_summary_text,
+                markdown_summary=markdown_summary,
+                enhanced_markdown=enhanced_markdown,
+                mermaid_graph=mermaid_graph
+            )
 
             # Store each topic and its files
             topics = structured_summary.get("codebase_documentation", {}).get("topics", [])
@@ -2077,6 +2501,21 @@ def store_summary(state: DocumentationState) -> DocumentationState:
                     except Exception as e:
                         logger.warning(f"Error storing connection '{connection_text}': {e}")
 
+            # Also store connections from the topic_connections list in state
+            for connection in state.get("topic_connections", []):
+                topic1 = connection.get("topic1", "")
+                topic2 = connection.get("topic2", "")
+                connection_text = connection.get("connection", "")
+
+                if topic1 and topic2 and connection_text:
+                    try:
+                        session.run(connection_query,
+                                    topic1=topic1,
+                                    topic2=topic2,
+                                    description=connection_text)
+                    except Exception as e:
+                        logger.warning(f"Error storing connection between '{topic1}' and '{topic2}': {e}")
+
             # Store unanswered questions
             for q in state.get("unanswered_questions", []):
                 try:
@@ -2086,11 +2525,10 @@ def store_summary(state: DocumentationState) -> DocumentationState:
                 except Exception as e:
                     logger.warning(f"Error storing unanswered question: {e}")
 
-        logger.info("Stored final summary and topic structure in the knowledge graph (including markdown version).")
+        logger.info("Stored final summary, enhanced markdown, and mermaid graph in the knowledge graph.")
     except Exception as e:
         logger.error(f"Error storing summary in KG: {e}")
     return state
-
 
 def upload_summary_to_s3(state: DocumentationState) -> DocumentationState:
     """
@@ -2190,7 +2628,9 @@ class DocumentationWorkflow:
         builder.add_node("aggregate_batches", aggregate_batches)
         builder.add_node("identify_unclear_topics", identify_unclear_topics)
         builder.add_node("clarify_topics", clarify_topics)
-        builder.add_node("generate_final_summary", generate_final_summary)  # Renamed from final_summary
+        builder.add_node("generate_final_summary", generate_final_summary)
+        builder.add_node("generate_mermaid_graph", generate_mermaid_graph)  # Add new node for mermaid graph
+        builder.add_node("enhance_markdown_with_graph", enhance_markdown_with_graph)  # Add node for enhanced markdown
         builder.add_node("store_summary", store_summary)
         builder.add_node("upload_summary_to_s3", upload_summary_to_s3)
         builder.add_node("end", lambda state: state)
@@ -2208,7 +2648,9 @@ class DocumentationWorkflow:
         builder.add_edge("aggregate_batches", "identify_unclear_topics")
         builder.add_edge("identify_unclear_topics", "clarify_topics")
         builder.add_edge("clarify_topics", "generate_final_summary")
-        builder.add_edge("generate_final_summary", "store_summary")
+        builder.add_edge("generate_final_summary", "generate_mermaid_graph")  # Add edge to mermaid graph
+        builder.add_edge("generate_mermaid_graph", "enhance_markdown_with_graph")  # Add edge to enhanced markdown
+        builder.add_edge("enhance_markdown_with_graph", "store_summary")
         builder.add_edge("store_summary", "upload_summary_to_s3")
         builder.add_edge("upload_summary_to_s3", "end")
 

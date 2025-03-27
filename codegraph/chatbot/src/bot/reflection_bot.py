@@ -1173,71 +1173,80 @@ Provide an outline in bullet points of the key aspects of the code that need to 
             return new_state
 
     def _vector_search_and_enrich(self, state: AgentState) -> AgentState:
+        """
+        Optimized vector search and enrichment method with improved performance.
+        """
         try:
             initial_query = state["original_query"]
             if not initial_query.strip():
                 logger.warning("Empty query received in vector search")
-                # Don't modify the state in case of empty query
                 return state
 
+            # Extract missing aspects from last message if available
+            enhanced_query = initial_query
             if len(state["messages"]) > 1:
                 last_message = state["messages"][-1].content.lower()
                 missing_aspects = [
                     line.strip('- ').strip()
                     for line in last_message.split('\n')
                     if line.strip() and (
-                                'missing' in line.lower() or 'could be improved' in line.lower() or 'need to' in line.lower())
+                            'missing' in line.lower() or
+                            'could be improved' in line.lower() or
+                            'need to' in line.lower()
+                    )
                 ]
-                enhanced_query = f"{initial_query} Additionally, find details on: {', '.join(missing_aspects)}" if missing_aspects else initial_query
-            else:
-                enhanced_query = initial_query
-
-            if not enhanced_query.strip():
-                logger.warning("Empty enhanced query generated")
-                enhanced_query = initial_query
+                if missing_aspects:
+                    enhanced_query = f"{initial_query} Additionally, find details on: {', '.join(missing_aspects)}"
 
             logger.info(f"Executing vector search with query: {enhanced_query}")
 
+            # Create a new state object instead of modifying the existing one
+            new_state = state.copy()
+
+            # OPTIMIZATION 1: Get embeddings and query Pinecone in parallel
             try:
-                query_embedding = get_embeddings_openai([enhanced_query])[0]
+                # Use a ThreadPoolExecutor for parallel execution
+                with ThreadPoolExecutor(max_workers=2) as executor:
+                    # Submit embedding generation task
+                    embedding_future = executor.submit(get_embeddings_openai, [enhanced_query])
+
+                    # While embedding is being generated, prepare Pinecone connection
+                    pc = Pinecone(api_key=os.environ.get("PINECONE_API_KEY", ""))
+                    index = pc.Index("codegraph-code")
+
+                    # Wait for embedding completion and get the result
+                    query_embedding = embedding_future.result()[0]
+
+                    # Execute the vector search
+                    results = index.query(
+                        vector=query_embedding,
+                        top_k=5,
+                        include_metadata=True
+                    )
+
+                    logger.info(f"Vector search returned {len(results.matches)} results")
+
+                    # Extract file paths from results
+                    file_paths = [
+                        match.metadata.get("file_path")
+                        for match in results.matches
+                        if match.metadata.get("file_path")
+                    ]
+
+                    if not file_paths:
+                        logger.warning("No valid file paths found in vector search results")
+                        new_state["search_results"] = state["search_results"] + [{
+                            "type": "vector",
+                            "data": {
+                                "source": "no_results",
+                                "content": "No relevant files found.",
+                                "metadata": {"query": enhanced_query}
+                            }
+                        }]
+                        return new_state
+
             except Exception as e:
-                logger.error(f"Failed to get embeddings: {e}")
-                new_state = state.copy()
-                new_state["error_count"] += 1
-                return new_state
-
-            # Safely access Pinecone
-            try:
-                pc = Pinecone(api_key=os.environ.get("PINECONE_API_KEY", ""))
-                index = pc.Index("codegraph-code")
-
-                results = index.query(
-                    vector=query_embedding,
-                    top_k=5,
-                    include_metadata=True
-                )
-
-                logger.info(f"Vector search returned {len(results.matches)} results")
-
-                file_paths = [match.metadata.get("file_path") for match in results.matches if
-                              match.metadata.get("file_path")]
-
-                if not file_paths:
-                    logger.warning("No valid file paths found in vector search results")
-                    new_state = state.copy()
-                    new_state["search_results"] = state["search_results"] + [{
-                        "type": "vector",
-                        "data": {
-                            "file_path": "no_results",
-                            "content": "No relevant files found.",
-                            "relevance_score": 0.0
-                        }
-                    }]
-                    return new_state
-
-            except Exception as e:
-                logger.error(f"Pinecone search failed: {e}")
-                new_state = state.copy()
+                logger.error(f"Vector search failed: {e}")
                 new_state["error_count"] += 1
                 new_state["search_results"] = state["search_results"] + [{
                     "type": "vector_error",
@@ -1245,144 +1254,234 @@ Provide an outline in bullet points of the key aspects of the code that need to 
                 }]
                 return new_state
 
-            # Safely access Neo4j
-            cypher_query = """
-            MATCH (m:MODULE)
-            WHERE m.file_path IN $file_paths
-            OPTIONAL MATCH (m)-[:CONTAINS]->(symbol)
-            RETURN m.file_path as file_path,
-                   m.code as code,
-                   m.documentation as documentation,
-                   COLLECT(DISTINCT {
-                       type: CASE 
-                           WHEN 'CLASS' IN LABELS(symbol) THEN 'class'
-                           WHEN 'FUNCTION' IN LABELS(symbol) THEN 'function'
-                           WHEN 'METHOD' IN LABELS(symbol) THEN 'method'
-                           ELSE null
-                       END,
-                       name: symbol.name,
-                       code: symbol.code
-                   }) as symbols
-            """
-
+            # OPTIMIZATION 2: Use a single Neo4j session and batch processing
             try:
+                # Connect to Neo4j once
                 driver = GraphDatabase.driver(
                     NEO4J_URI,
                     auth=(NEO4J_USER, NEO4J_PASSWORD)
                 )
 
-                enriched_results = []
+                # Prepare the Cypher query - optimized to reduce data transfer
+                cypher_query = """
+                MATCH (m:MODULE)
+                WHERE m.file_path IN $file_paths
+                OPTIONAL MATCH (m)-[:CONTAINS]->(symbol)
+                WITH m, symbol
+                WHERE symbol IS NULL OR (
+                    'CLASS' IN LABELS(symbol) OR
+                    'FUNCTION' IN LABELS(symbol) OR
+                    'METHOD' IN LABELS(symbol)
+                )
+                RETURN m.file_path as file_path,
+                       m.code as code,
+                       m.documentation as documentation,
+                       COLLECT(DISTINCT {
+                           type: CASE 
+                               WHEN 'CLASS' IN LABELS(symbol) THEN 'class'
+                               WHEN 'FUNCTION' IN LABELS(symbol) THEN 'function'
+                               WHEN 'METHOD' IN LABELS(symbol) THEN 'method'
+                               ELSE null
+                           END,
+                           name: symbol.name,
+                           code: symbol.code
+                       }) as symbols
+                """
 
+                # OPTIMIZATION 3: Batch process relevance scoring
                 with driver.session() as session:
                     kg_results = list(session.run(cypher_query, {"file_paths": file_paths}))
 
-                relevance_prompt = f"""
-You are an expert code analyst. Evaluate the following file information for its relevance to the query.
+                    # OPTIMIZATION 4: Skip relevance scoring for small result sets
+                    if len(kg_results) <= 4:
+                        # With just 4 results, skip the expensive relevance scoring
+                        enriched_results = []
 
-Criteria:
-- Does the file's code directly relate to the query?
-- Does it contain implementation details that would help answer the query?
-- Are the symbols (classes/functions/methods) relevant?
-- Is it a core file for the functionality requested?
+                        for kg_result in kg_results:
+                            file_path = kg_result["file_path"]
+                            code = kg_result["code"] or ""
+                            documentation = kg_result["documentation"] or ""
+                            symbols = kg_result["symbols"] or []
 
-Query: {enhanced_query}
+                            # Get the vector score from the Pinecone results
+                            vector_score = next(
+                                (match.score for match in results.matches
+                                 if match.metadata.get("file_path") == file_path),
+                                0.0
+                            )
 
-For the file information provided below, respond with a single line containing only a float between 0 and 1:
-1.0 = Highly relevant, essential for answering the query.
-0.0 = Not relevant at all.
-
-File information:
-"""
-                for kg_result in kg_results:
-                    try:
-                        file_path = kg_result["file_path"]
-                        code = kg_result["code"] or ""
-                        documentation = kg_result["documentation"] or ""
-                        symbols = kg_result["symbols"] or []
-
-                        vector_score = next(
-                            (match.score for match in results.matches
-                             if match.metadata.get("file_path") == file_path),
-                            0.0
-                        )
-
-                        context = f"""
-File: {file_path}
-
-Documentation:
-{documentation}
-
-Code:
-{code}
-
-Symbols:
-{', '.join(f"{s['type']}: {s['name']}" for s in symbols if s['type'])}
-"""
-                        logger.info(f"Evaluating relevance of {file_path}")
-                        response = self.llm.invoke(relevance_prompt + context)
-
-                        # Improved regex to extract float with validation
-                        score_text = response.content.strip()
-                        match_float = re.search(r"^(?:Rating: )?([0-9]*\.?[0-9]+)$", score_text)
-                        if match_float:
-                            try:
-                                relevance_score = float(match_float.group(1))
-                                # Validate the range
-                                if relevance_score < 0 or relevance_score > 1:
-                                    logger.warning(f"Score out of range: {relevance_score}, clamping")
-                                    relevance_score = max(0.0, min(1.0, relevance_score))
-                            except ValueError:
-                                logger.warning(f"Could not convert to float: {match_float.group(1)}")
-                                relevance_score = vector_score  # Fallback to vector score
-                        else:
-                            logger.warning(f"Could not parse relevance score from: '{score_text}', using vector score")
-                            relevance_score = vector_score
-
-                        logger.info(f"File {file_path} received relevance score: {relevance_score}")
-
-                        # Only keep highly relevant results
-                        if relevance_score > 0.2:
+                            # Use the vector score directly
                             enriched_results.append({
                                 "type": "vector",
                                 "data": {
                                     "source": file_path,
-                                    "content": f"Documentation: {documentation}\n\nCode: {code}",
+                                    "content": f"Documentation: {documentation}\n\nCode: {code[:2000]}..." if len(
+                                        code) > 2000 else f"Documentation: {documentation}\n\nCode: {code}",
                                     "metadata": {
                                         "file_path": file_path,
                                         "symbols": symbols,
-                                        "relevance_score": relevance_score
+                                        "relevance_score": vector_score
                                     }
                                 }
                             })
-                    except Exception as e:
-                        logger.error(f"Error processing file {file_path}: {e}")
-                        continue
+                    else:
+                        # OPTIMIZATION 5: Use concurrent relevance scoring for larger result sets
+                        relevance_prompt = f"""
+    You are an expert code analyst. Evaluate the following file information for its relevance to the query.
 
-                # Sort by relevance and limit to top results
-                enriched_results.sort(key=lambda x: x["data"]["metadata"]["relevance_score"], reverse=True)
-                enriched_results = enriched_results[:5]  # Limit to top 5 most relevant
+    Criteria:
+    - Does the file's code directly relate to the query?
+    - Does it contain implementation details that would help answer the query?
+    - Are the symbols (classes/functions/methods) relevant?
+    - Is it a core file for the functionality requested?
 
-                logger.info(f"Search and enrichment complete. Keeping {len(enriched_results)} relevant results")
+    Query: {enhanced_query}
 
-                new_state = state.copy()
-                new_state["search_results"] = state["search_results"] + enriched_results
+    For the file information provided below, respond with a single line containing only a float between 0 and 1:
+    1.0 = Highly relevant, essential for answering the query.
+    0.0 = Not relevant at all.
 
-                # Add a fallback if no results
-                if not enriched_results:
-                    new_state["search_results"].append({
-                        "type": "vector",
-                        "data": {
-                            "source": "no_results",
-                            "content": "No relevant code found for the query.",
-                            "metadata": {"query": enhanced_query}
-                        }
-                    })
+    File information:
+    """
 
-                return new_state
+                        # Prepare the contexts for each file
+                        file_contexts = []
+                        for kg_result in kg_results:
+                            file_path = kg_result["file_path"]
+                            code = kg_result["code"] or ""
+                            documentation = kg_result["documentation"] or ""
+                            symbols = kg_result["symbols"] or []
+
+                            # OPTIMIZATION 6: Truncate code to reduce LLM processing time
+                            if len(code) > 2000:
+                                short_code = code[:2000] + "..."
+                            else:
+                                short_code = code
+
+                            # Create a simplified context with less data for faster processing
+                            context = f"""
+    File: {file_path}
+
+    Documentation (summary):
+    {documentation[:500] + "..." if len(documentation) > 500 else documentation}
+
+    Code (preview):
+    {short_code}
+
+    Key Symbols:
+    {', '.join(f"{s['type']}: {s['name']}" for s in symbols[:10] if s['type'] and s['name'])}
+    """
+                            file_contexts.append({
+                                "kg_result": kg_result,
+                                "context": context,
+                                "file_path": file_path
+                            })
+
+                        # OPTIMIZATION 7: Process relevance in parallel with ThreadPoolExecutor
+                        enriched_results = []
+
+                        def process_file_relevance(file_info):
+                            try:
+                                kg_result = file_info["kg_result"]
+                                file_path = file_info["file_path"]
+                                context = file_info["context"]
+
+                                # Get vector score as fallback
+                                vector_score = next(
+                                    (match.score for match in results.matches
+                                     if match.metadata.get("file_path") == file_path),
+                                    0.0
+                                )
+
+                                logger.info(f"Evaluating relevance of {file_path}")
+                                response = self.llm.invoke(relevance_prompt + context, temperature=0)
+
+                                # Extract the float score with regex
+                                score_text = response.content.strip()
+                                match_float = re.search(r"^(?:Rating: )?([0-9]*\.?[0-9]+)$", score_text)
+
+                                if match_float:
+                                    try:
+                                        relevance_score = float(match_float.group(1))
+                                        # Validate the range
+                                        if relevance_score < 0 or relevance_score > 1:
+                                            relevance_score = max(0.0, min(1.0, relevance_score))
+                                    except ValueError:
+                                        relevance_score = vector_score  # Fallback to vector score
+                                else:
+                                    relevance_score = vector_score
+
+                                logger.info(f"File {file_path} received relevance score: {relevance_score}")
+
+                                code = kg_result["code"] or ""
+                                documentation = kg_result["documentation"] or ""
+                                symbols = kg_result["symbols"] or []
+
+                                # Only keep files with a minimum relevance threshold
+                                if relevance_score > 0.2:
+                                    # OPTIMIZATION 8: Truncate code content for faster result processing
+                                    code_content = code[:2000] + "..." if len(code) > 2000 else code
+
+                                    return {
+                                        "type": "vector",
+                                        "data": {
+                                            "source": file_path,
+                                            "content": f"Documentation: {documentation}\n\nCode: {code_content}",
+                                            "metadata": {
+                                                "file_path": file_path,
+                                                "symbols": symbols,
+                                                "relevance_score": relevance_score
+                                            }
+                                        }
+                                    }
+                                return None
+                            except Exception as e:
+                                logger.error(f"Error processing file {file_path}: {e}")
+                                return None
+
+                        # Use a ThreadPoolExecutor for parallel processing
+                        with ThreadPoolExecutor(max_workers=min(3, len(file_contexts))) as executor:
+                            future_to_file = {
+                                executor.submit(process_file_relevance, file_info): file_info
+                                for file_info in file_contexts
+                            }
+
+                            for future in as_completed(future_to_file):
+                                try:
+                                    result = future.result()
+                                    if result:
+                                        enriched_results.append(result)
+                                except Exception as e:
+                                    logger.error(f"Error getting relevance result: {e}")
+
+                    # Sort enriched results by relevance score
+                    enriched_results.sort(
+                        key=lambda x: x["data"]["metadata"]["relevance_score"],
+                        reverse=True
+                    )
+
+                    # Limit to top results
+                    enriched_results = enriched_results[:5]
+
+                    logger.info(f"Search and enrichment complete. Keeping {len(enriched_results)} relevant results")
+
+                    new_state["search_results"] = state["search_results"] + enriched_results
+
+                    # Add a fallback if no results
+                    if not enriched_results:
+                        new_state["search_results"].append({
+                            "type": "vector",
+                            "data": {
+                                "source": "no_results",
+                                "content": "No relevant code found for the query.",
+                                "metadata": {"query": enhanced_query}
+                            }
+                        })
+
+                    return new_state
 
             except Exception as e:
                 logger.error(f"Neo4j query failed: {e}")
-                new_state = state.copy()
                 new_state["error_count"] += 1
                 new_state["search_results"] = state["search_results"] + [{
                     "type": "vector_error",

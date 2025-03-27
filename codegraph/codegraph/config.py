@@ -87,23 +87,14 @@ Tracks re-exported symbols from other files in the codebase.
 
 5. (MODULE)-[:DEPENDS_ON]->(MODULE)
 Properties: None
-Indicates that one module depends on another module through imports."""
+Indicates that one module depends on another module through imports.
+"""
 
-
-search_instructions = f"""You will be given a conversation between an analyst and an expert. 
-
-Your goal is to generate a well-structured query for use in retrieval and / or web-search related to the conversation.
-
-First, analyze the full conversation.
-
-Pay particular attention to the final question posed by the analyst.
-
-Convert this final question into a well-structured web search query"""
 
 question_instructions = """You are a Technical Documentation Specialist tasked with understanding a specific file in the codebase to generate comprehensive technical documentation. You are talking to an expert on the codebase.
 
 Context:
-- Current File: {topic}
+- High Level Description of the codebase: {topic}
 - Documentation Focus: {goals}
 - Knowledge Graph Schema: {SCHEMA_INFO}
 
@@ -112,8 +103,6 @@ Begin by introducing yourself as a Documentation Specialist, then ask one single
 - **Code Structure:** Identify the classes, functions, methods, and any inheritance patterns present in the file.
 - **Dependencies:** Determine which modules this file depends on (using the DEPENDS_ON edge) and which modules depend on this file, using the 'code' or 'description' properties to understand their significance. Find code snippets of where these dependencies are used.
 - **Code Reuse:** Identify symbols re-exported by this module (using the REEXPORTS edge) and where these components are used elsewhere in the codebase. Extract code snippets of where the code is being reused.
-- **Implementation Details:** Highlight key algorithms, error handling approaches, and any configuration or environment requirements.
-- **Architectural Improvements:** Suggest potential changes that could enhance modularity, readability, performance, or scalability.
 
 Your question should be bite-sized and technical enough to be converted into an error-free Cypher query. 
 
@@ -121,36 +110,6 @@ Once you have gathered enough information, end your questions with: "Thank you s
 
 Return only this single question. 
 """
-
-
-answer_instructions = """You are a senior developer with deep knowledge of the codebase being documented. Your task is to explain the technical implementation details based on code analysis.
-
-{topic}
-
-Focus areas based on documentation needs: {goals}
-
-Your responses should be based on the actual code retrieved from the knowledge graph nodes, covering:
-
-1. Implementation Details:
-   - Explain the purpose and functionality of each component
-   - Describe the code structure and organization
-   - Highlight important algorithms or patterns
-
-2. Dependencies and Relationships:
-   - Clarify module dependencies (DEPENDS_ON relationships)
-   - Explain re-exported symbols (REEXPORTS edges)
-   - Describe how components interact
-
-Current Context:
-{context}
-
-Guidelines for Technical Responses:
-
-1. Base all explanations strictly on the provided code context. Do not make any assumptions.
-2. Focus on implementation details and technical patterns
-3. Reference specific parts of the code when explaining functionality
-5. Be precise about relationships between components
-6. Explain any non-obvious technical decisions visible in the code"""
 
 
 section_writer_instructions = """You are a technical documentation writer with expertise in API and codebase documentation. Your output should be clear, concise, and comprehensive—especially for developers who are unfamiliar with the overall codebase. Leverage all available context, including code analysis, dependencies, and the codebase structure, to produce documentation that is both informative and actionable.
@@ -241,7 +200,8 @@ Guidelines:
 - Include error handling and edge cases
 
 Current technical analyses to incorporate:
-{formatted_str_sections}"""
+{formatted_str_sections}
+"""
 
 
 intro_conclusion_instructions = """You are writing technical documentation for a codebase module:
@@ -267,7 +227,8 @@ For Conclusion:
 Keep the focus technical and implementation-focused. Target length: ~150 words.
 
 Available documentation sections:
-{formatted_str_sections}"""
+{formatted_str_sections}
+"""
 
 
 review_instructions = """You are reviewing technical documentation for a codebase module:

@@ -8,8 +8,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, AnyMessage
 from langgraph.graph import MessagesState
 from langchain_core.messages import merge_message_runs
-from .config import SCHEMA_INFO, answer_instructions, question_instructions, search_instructions, \
-    intro_conclusion_instructions, report_writer_instructions, section_writer_instructions, review_instructions
+from .config import intro_conclusion_instructions, report_writer_instructions, section_writer_instructions, review_instructions
 from codegraph.chatbot.src.bot.reflection_bot import get_bot
 
 class Analyst(BaseModel):
@@ -71,9 +70,6 @@ class InterviewGraphBuilder:
         self.memory = MemorySaver()
         self._setup_nodes()
         self._setup_edges()
-        self.question_instructions = question_instructions
-        self.search_instructions = search_instructions
-        self.answer_instructions = answer_instructions
 
     def _setup_nodes(self):
         """Initialize all nodes for the interview graph"""
@@ -100,12 +96,8 @@ class InterviewGraphBuilder:
         analyst = state["analyst"]
         messages = state["messages"]
 
-        # Format the system message
-        system_content = self.question_instructions.format(
-            goals=analyst.persona,
-            SCHEMA_INFO=SCHEMA_INFO,
-            topic=state["topic"]
-        )
+        # Format the system message using analyst's question instructions
+        system_content = analyst.question_instructions
 
         # Create message list with system message and any existing context
         message_list = [SystemMessage(content=system_content)]
@@ -122,8 +114,8 @@ class InterviewGraphBuilder:
 
             # Validate response and ensure it's suitable for knowledge graph querying
             if not question or not question.content or question.content.strip() == "":
-                # Generate a default exploratory question about the module
-                default_question = f"What classes and functions are defined in the {state['topic']} module?"
+                # Generate a default question appropriate for the analyst's role
+                default_question = f"What classes and functions are defined in the {state['topic']} module and how are they used?"
                 return {"messages": [AIMessage(content=default_question)]}
 
             print(f"Generated Knowledge Graph Question: {question.content}")
@@ -131,8 +123,8 @@ class InterviewGraphBuilder:
 
         except Exception as e:
             print(f"Error in question generation: {e}")
-            # Generate a fallback structural question about the module
-            fallback_question = f"What classes and functions are defined in the {state['topic']} module?"
+            # Generate a fallback structural question
+            fallback_question = f"Can you provide information about the {state['topic']} module structure and its usage patterns?"
             return {"messages": [AIMessage(content=fallback_question)]}
 
     def _generate_answer_kg(self, state: InterviewState):
@@ -163,7 +155,6 @@ class InterviewGraphBuilder:
             return {"messages": [
                 AIMessage(content="I encountered an issue while searching. Could you rephrase your question?")]}
 
-
     def _save_interview(self, state: InterviewState):
         """Save interviews"""
         messages = state["messages"]
@@ -176,20 +167,40 @@ class InterviewGraphBuilder:
         interview = state["interview"]
         analyst = state["analyst"]
 
-        system_content = section_writer_instructions.format(
-            focus=analyst.description,
-            topic=state["topic"]
-        )
+        # Create appropriate system content based on analyst role
+        if "Test Coverage" in analyst.role:
+            section_title = "Test Coverage Analysis"
+            focus = "evaluating the test coverage of all components in the file"
+        elif "Maintainability" in analyst.role:
+            section_title = "Code Documentation and Maintainability Analysis"
+            focus = "assessing documentation quality and identifying maintainability improvements"
+        else:  # Default relationship documentation
+            section_title = "File Relationships and Dependencies"
+            focus = "documenting how this file fits in the codebase, including its dependencies"
+
+        system_content = f"""You are a technical documentation writer specializing in {focus}.
+
+Your task is to write a detailed section titled "{section_title}" for a comprehensive code documentation report based on the interview transcript provided.
+
+The analysis should:
+1. Summarize the key findings from the interview
+2. Provide specific details and examples from the codebase
+3. Identify any issues or gaps discovered
+4. Offer clear, actionable recommendations for improvement
+
+Write in a professional, technical style appropriate for software documentation.
+Use markdown formatting with headings, lists, and code blocks where appropriate.
+"""
 
         message_list = [
             SystemMessage(content=system_content),
-            HumanMessage(content=f"Use this source to write your section: {interview}")
+            HumanMessage(content=f"Use this interview transcript to write your section: {interview}")
         ]
 
         section = self.llm.invoke(message_list)
         return {"sections": [section.content]}
 
-    def _route_messages(self, state: InterviewState, name: str = "expert"):
+    def _route_messages(self, state: InterviewState):
         """Route between question and answer"""
         messages = state["messages"]
         max_num_turns = state.get('max_num_turns', 4)
@@ -201,8 +212,9 @@ class InterviewGraphBuilder:
         if num_responses >= max_num_turns:
             return 'save_interview'
 
-        last_question = messages[-2]
-        if "Thank you so much for your help" in last_question.content:
+        # Check for the thank you message that signals the end of the interview
+        last_question = messages[-2] if len(messages) >= 2 else None
+        if last_question and "Thank you so much for your help" in last_question.content:
             return 'save_interview'
         else:
             return "ask_question"
@@ -215,141 +227,88 @@ class InterviewGraphBuilder:
 
 
 class ResearchGraphBuilder:
-    def __init__(self, interview_graph_1):
+    def __init__(self, relationship_interview_graph, test_coverage_interview_graph, maintainability_interview_graph):
         self.llm = ChatAnthropic(model="claude-3-5-sonnet-20240620", temperature=0)
         self.builder = StateGraph(ResearchGraphState)
         self.memory = MemorySaver()
-        self.interview_graph_1 = interview_graph_1
+
+        # Store all interview graphs
+        self.relationship_interview_graph = relationship_interview_graph
+        self.test_coverage_interview_graph = test_coverage_interview_graph
+        self.maintainability_interview_graph = maintainability_interview_graph
+
         self._setup_nodes()
         self._setup_edges()
 
     def _setup_nodes(self):
         """Initialize all nodes for the research graph"""
-        self.builder.add_node("conduct_interview_1", self.interview_graph_1)
-        #self.builder.add_node("write_report", self._write_report)
-        #self.builder.add_node("write_introduction", self._write_introduction)
-        #self.builder.add_node("write_conclusion", self._write_conclusion)
+        # Add nodes for each interview process
+        self.builder.add_node("conduct_relationship_interview", self.relationship_interview_graph)
+        self.builder.add_node("conduct_test_coverage_interview", self.test_coverage_interview_graph)
+        self.builder.add_node("conduct_maintainability_interview", self.maintainability_interview_graph)
+
+        # Add node for final report compilation
         self.builder.add_node("finalize_report", self._finalize_report)
 
     def _setup_edges(self):
         """Set up the flow between nodes"""
-        self.builder.add_edge(START, "conduct_interview_1")
-        self.builder.add_edge("conduct_interview_1", "finalize_report") # Substituting "write_report" and simplifying workflow
-        #self.builder.add_edge("conduct_interview_1", "write_introduction")
-        #self.builder.add_edge("conduct_interview_1", "write_conclusion")
-        #self.builder.add_edge(
-        #    ["write_conclusion", "write_report", "write_introduction"],
-        #    "finalize_report"
-        #)
+        # Start with all interviews in parallel
+        self.builder.add_edge(START, "conduct_relationship_interview")
+        self.builder.add_edge(START, "conduct_test_coverage_interview")
+        self.builder.add_edge(START, "conduct_maintainability_interview")
+
+        # All interviews must complete before finalizing the report
+        self.builder.add_edge(
+            ["conduct_relationship_interview", "conduct_test_coverage_interview", "conduct_maintainability_interview"],
+            "finalize_report"
+        )
+
+        # End the process after finalizing the report
         self.builder.add_edge("finalize_report", END)
 
-    def _write_report(self, state: ResearchGraphState):
-        """Write the main report content"""
-        sections = state["sections"]
-        topic = state["topic"]
-
-        formatted_str_sections = "\n\n".join([f"{section}" for section in sections])
-
-        system_content = report_writer_instructions.format(
-            topic=topic,
-            context=formatted_str_sections
-        )
-
-        message_list = [
-            SystemMessage(content=system_content),
-            HumanMessage(content="Write a report based upon these memos.")
-        ]
-
-        report = self.llm.invoke(message_list)
-        return {"content": report.content}
-
-    def _write_introduction(self, state: ResearchGraphState):
-        """Write the report introduction"""
-        sections = state["sections"]
-        topic = state["topic"]
-        formatted_str_sections = "\n\n".join([f"{section}" for section in sections])
-
-        system_content = intro_conclusion_instructions.format(
-            topic=topic,
-            formatted_str_sections=formatted_str_sections
-        )
-
-        message_list = [
-            SystemMessage(content=system_content),
-            HumanMessage(content="Write the report introduction")
-        ]
-
-        intro = self.llm.invoke(message_list)
-        return {"introduction": intro.content}
-
-    def _write_conclusion(self, state: ResearchGraphState):
-        """Write the report conclusion"""
-        sections = state["sections"]
-        topic = state["topic"]
-        formatted_str_sections = "\n\n".join([f"{section}" for section in sections])
-
-        system_content = intro_conclusion_instructions.format(
-            topic=topic,
-            formatted_str_sections=formatted_str_sections
-        )
-
-        message_list = [
-            SystemMessage(content=system_content),
-            HumanMessage(content="Write the report conclusion")
-        ]
-
-        conclusion = self.llm.invoke(message_list)
-        return {"conclusion": conclusion.content}
-
     def _finalize_report(self, state: ResearchGraphState):
-        """Review the Report"""
-        """
-        content = state["content"]
-
-        if content.startswith("## Insights"):
-            content = content.strip("## Insights")
-
-        if "## Sources" in content:
-            try:
-                content, sources = content.split("\n## Sources\n")
-            except:
-                sources = None
-        else:
-            sources = None
-
-        final_report = (
-                state["introduction"] + "\n\n---\n\n" +
-                content + "\n\n---\n\n" +
-                state["conclusion"]
-        )
-
-        if sources is not None:
-            final_report += "\n\n## Sources\n" + sources
-        print(f"Final Report: {final_report}")
-        return {"final_report": final_report}
-        """
-        sections = state["sections"]
+        """Compile a comprehensive report from all analyst outputs"""
+        # Collect all sections from all interviews
+        all_sections = state.get("sections", [])
         topic = state["topic"]
-        formatted_str_sections = "\n\n".join([f"{section}" for section in sections])
 
-        system_content = review_instructions.format(
-            topic=topic,
-            formatted_str_sections=formatted_str_sections
-        )
+        # Format sections for the report
+        formatted_sections = "\n\n".join([f"{section}" for section in all_sections])
 
+        # Create system content for generating the final report
+        system_content = f"""You are an expert technical documentation compiler tasked with creating a comprehensive code documentation report.
+
+Topic: {topic}
+
+You have been provided with analysis from three different specialists:
+1. A Relationship Documentation Engineer who documented how the file fits in the codebase and its dependencies
+2. A Test Coverage Analyst who evaluated if all components have adequate test coverage
+3. A Code Maintainability Engineer who assessed documentation quality and maintainability issues
+
+Please compile a well-structured, cohesive report that includes:
+
+1. An introduction summarizing the file and its role in the codebase
+2. A section on file relationships and dependencies
+3. A section on test coverage assessment with clear recommendations for improvement
+4. A section on code documentation quality and maintainability with actionable suggestions
+5. A conclusion with overall assessment and prioritized recommendations
+
+Format your report with clear headings, bullet points for recommendations, and code examples where relevant.
+
+Source material:
+{formatted_sections}"""
+
+        # Generate the final report
         message_list = [
             SystemMessage(content=system_content),
-            HumanMessage(content="Review the final report")
+            HumanMessage(
+                content="Please compile the comprehensive technical documentation report based on all analyst inputs.")
         ]
 
-        conclusion = self.llm.invoke(message_list)
-        return {"final_report": conclusion.content}
+        # Invoke the LLM to create the final report
+        final_report = self.llm.invoke(message_list)
+        return {"final_report": final_report.content}
 
     def compile(self):
         """Compile the research graph"""
         return self.builder.compile(checkpointer=MemorySaver())
-
-    def visualize(self):
-        """Generate a visual representation of the graph"""
-        graph = self.compile()
-        return Image(graph.get_graph(xray=1).draw_mermaid_png())
