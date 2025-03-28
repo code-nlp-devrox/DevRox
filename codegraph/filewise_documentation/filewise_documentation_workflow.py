@@ -10,6 +10,7 @@ from codegraph.codegraph.topological_order import get_filtered_topological_order
 from codegraph.codegraph.utils.logger import logger
 from codegraph.codegraph.storm_workflow import STORMWorkflow
 from neo4j import GraphDatabase
+from codegraph.chatbot.vector_index import index_module_documentation
 
 
 def main():
@@ -33,11 +34,10 @@ def main():
     driver = GraphDatabase.driver(neo4j_uri, auth=(neo4j_user, neo4j_pass), max_connection_lifetime=200)
 
     # S3 config
-    COGNITO_USER_ID = os.getenv("COGNITO_USER_ID")
     s3_bucket = os.getenv("S3_BUCKET_NAME")
     REPO_NAME = os.getenv(f"REPO_NAME")
     REPO_OWNER = os.getenv(f"REPO_OWNER")
-    s3_prefix = f"{COGNITO_USER_ID}/{REPO_NAME}/{REPO_OWNER}/"
+    s3_prefix = f"{REPO_NAME}/{REPO_OWNER}/module"
 
     s3_client = boto3.client("s3", region_name="us-east-1")
 
@@ -102,7 +102,6 @@ def main():
             FunctionName='arn:aws:lambda:us-east-1:211125574503:function:HighDocumentationWorkflow',
             InvocationType='Event',  # Asynchronous invocation
             Payload=json.dumps({
-                'cognito_user_id': COGNITO_USER_ID,
                 'repo_name': REPO_NAME,
                 'repo_owner': REPO_OWNER,
                 'repo_description': os.getenv("REPO_DESCRIPTION")
@@ -111,6 +110,9 @@ def main():
         logger.info(f"Lambda function triggered successfully: {response}")
     except Exception as e:
         logger.error(f"Error triggering Lambda function: {e}", exc_info=True)
+
+    logger.info("Indexing Filewise Documentation")
+    index_module_documentation()
 
     driver.close()
 

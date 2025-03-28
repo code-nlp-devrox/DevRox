@@ -13,7 +13,6 @@ def lambda_handler(event, context):
     """
     AWS Lambda handler for running the DocumentationWorkflow.
     """
-    os.environ["COGNITO_USER_ID"] = event.get('cognito_user_id')
     os.environ["REPO_NAME"] = event.get('repo_name')
     os.environ["REPO_OWNER"] = event.get('repo_owner')
     repo_description = event.get('repo_description')
@@ -39,7 +38,6 @@ def lambda_handler(event, context):
                         {
                             'name': 'topicwise_documentation',
                             'environment': [
-                                {'name': 'COGNITO_USER_ID', 'value': event.get('cognito_user_id')},
                                 {'name': 'REPO_NAME', 'value': event.get('repo_name')},
                                 {'name': 'REPO_OWNER', 'value': event.get('repo_owner')}
                             ]

@@ -1037,7 +1037,6 @@ def generate_mermaid_graph(state: DocumentationState) -> DocumentationState:
     from urllib.parse import quote
 
     s3_bucket = os.environ.get("S3_BUCKET_NAME")
-    cognito_user_id = os.getenv("COGNITO_USER_ID")
     repo_name = os.getenv("REPO_NAME")
     repo_owner = os.getenv("REPO_OWNER")
 
@@ -1136,7 +1135,7 @@ def generate_mermaid_graph(state: DocumentationState) -> DocumentationState:
 
         try:
             # Save mermaid definition
-            mermaid_key = f"{cognito_user_id}/{repo_name}/{repo_owner}/codebase/topic_relationships.mmd"
+            mermaid_key = f"{repo_name}/{repo_owner}/overall/topic_relationships.mmd"
             s3_client.put_object(
                 Bucket=s3_bucket,
                 Key=mermaid_key,
@@ -1186,7 +1185,7 @@ def generate_mermaid_graph(state: DocumentationState) -> DocumentationState:
             </html>
             """
 
-            html_key = f"{cognito_user_id}/{repo_name}/{repo_owner}/codebase/topic_relationships.html"
+            html_key = f"{repo_name}/{repo_owner}/overall/topic_relationships.html"
             s3_client.put_object(
                 Bucket=s3_bucket,
                 Key=html_key,
@@ -1416,13 +1415,12 @@ def enhance_markdown_with_graph(state: DocumentationState) -> DocumentationState
     # If S3 bucket is configured, save the enhanced markdown
     s3_bucket = os.environ.get("S3_BUCKET_NAME")
     if s3_bucket:
-        cognito_user_id = os.getenv("COGNITO_USER_ID")
         repo_name = os.getenv("REPO_NAME")
         repo_owner = os.getenv("REPO_OWNER")
 
         try:
             s3_client = boto3.client("s3")
-            markdown_key = f"{cognito_user_id}/{repo_name}/{repo_owner}/codebase/enhanced_documentation.md"
+            markdown_key = f"{repo_name}/{repo_owner}/overall/enhanced_documentation.md"
 
             s3_client.put_object(
                 Bucket=s3_bucket,
@@ -2537,7 +2535,6 @@ def upload_summary_to_s3(state: DocumentationState) -> DocumentationState:
     The S3 bucket name is read from the S3_BUCKET environment variable.
     """
     s3_bucket = os.environ.get("S3_BUCKET_NAME")
-    cognito_user_id = os.getenv("COGNITO_USER_ID")
     repo_name = os.getenv("REPO_NAME")
     repo_owner = os.getenv("REPO_OWNER")
 
@@ -2566,7 +2563,7 @@ def upload_summary_to_s3(state: DocumentationState) -> DocumentationState:
         structured_summary["unanswered_questions"] = state["unanswered_questions"]
 
     # Upload JSON version
-    json_key = f"{cognito_user_id}/{repo_name}/{repo_owner}/codebase/nested_topics_summary.json"
+    json_key = f"{repo_name}/{repo_owner}/overall/nested_topics_summary.json"
     try:
         s3_client.put_object(
             Bucket=s3_bucket,
@@ -2583,7 +2580,7 @@ def upload_summary_to_s3(state: DocumentationState) -> DocumentationState:
         metadata,
         state.get("unanswered_questions", [])
     )
-    markdown_key = f"{cognito_user_id}/{repo_name}/{repo_owner}/codebase/codebase_documentation.md"
+    markdown_key = f"{repo_name}/{repo_owner}/overall/codebase_documentation.md"
 
     try:
         s3_client.put_object(

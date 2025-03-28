@@ -1,3 +1,5 @@
+PyGithub>=1.55
+GitPython>=3.1.14
 langchain-anthropic==0.3.5
 langchain-core>=0.3.33,<0.4.0
 python-dotenv==1.0.0
@@ -8,3 +10,7 @@ pinecone
 openai
 langgraph
 boto3
+requests
+PyJWT>=2.0.0
+cryptography>=36.0.0
+rank_bm25
