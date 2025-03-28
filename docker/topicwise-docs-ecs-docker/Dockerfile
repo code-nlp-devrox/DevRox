@@ -1,4 +1,4 @@
-# docker build -t topicwise-documentation -f docker/topicwise-docs-ecs-docker/Dockerfile .
+# docker build -t topicwise_documentation -f docker/topicwise-docs-ecs-docker/Dockerfile .
 
 FROM python:3.9-slim
 

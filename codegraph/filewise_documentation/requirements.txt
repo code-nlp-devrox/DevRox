@@ -14,3 +14,4 @@ requests
 PyJWT>=2.0.0
 cryptography>=36.0.0
 rank_bm25
+tiktoken
