@@ -203,7 +203,7 @@ Use markdown formatting with headings, lists, and code blocks where appropriate.
     def _route_messages(self, state: InterviewState):
         """Route between question and answer"""
         messages = state["messages"]
-        max_num_turns = state.get('max_num_turns', 4)
+        max_num_turns = state.get('max_num_turns', 6)
 
         num_responses = len(
             [m for m in messages if isinstance(m, AIMessage)]

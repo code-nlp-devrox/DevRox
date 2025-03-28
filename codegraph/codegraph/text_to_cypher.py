@@ -95,7 +95,7 @@ Return only the Cypher query, no explanations."""
             raise
 
     def execute_query(self, cypher_query: str) -> str:
-        """Execute Cypher query and return formatted results with token limiting"""
+        """Execute Cypher query and return formatted results with simple token limiting"""
         try:
             with self.driver.session() as session:
                 result = session.run(cypher_query)
@@ -104,92 +104,50 @@ Return only the Cypher query, no explanations."""
                 if not records:
                     return "No relevant code found."
 
-                # Calculate char limit based on token limit
-                char_limit = self.max_tokens * self.char_token_ratio
-                current_length = 0
-
-                # Extract and format limited results
-                file_paths = set()
-                code_snippets = []
-                truncated = False
-
-                # Track how many records we've processed
-                processed_records = 0
-
-                for record in records:
-                    record_text = ""
-
-                    # Extract file paths
-                    for key, value in record.items():
-                        if isinstance(value, str) and 'path' in key.lower():
-                            file_paths.add(value)
-
-                    # Extract code snippets with size checking
-                    for key, value in record.items():
-                        if isinstance(value, str) and any(
-                                code_term in key.lower() for code_term in ['code', 'implementation', 'source']):
-                            # Truncate code snippet if it's too large
-                            if len(value) > 2000:
-                                snippet = value[:2000] + "... [truncated]"
-                            else:
-                                snippet = value
-
-                            # Check if adding this snippet would exceed our limit
-                            if current_length + len(snippet) > char_limit:
-                                truncated = True
-                                break
-
-                            code_snippets.append(snippet)
-                            current_length += len(snippet)
-
-                    processed_records += 1
-
-                    # Check if we've reached our limit
-                    if truncated or current_length > char_limit:
-                        break
-
-                    # Hard limit on number of records to process
-                    if processed_records >= 25:
-                        truncated = True
-                        break
-
-                # Format the response
+                # Format the full response
                 response_parts = []
 
                 # Add query information
                 response_parts.append(f"Cypher Query: {cypher_query}")
 
                 # Add file paths section
+                file_paths = set()
+                for record in records:
+                    for key, value in record.items():
+                        if isinstance(value, str) and 'path' in key.lower():
+                            file_paths.add(value)
+
                 if file_paths:
-                    file_paths_text = "Relevant files:\n" + "\n".join(f"- {path}" for path in sorted(file_paths)[:20])
-                    # Check if adding this would exceed our limit
-                    if current_length + len(file_paths_text) <= char_limit:
-                        response_parts.append(file_paths_text)
-                        current_length += len(file_paths_text)
-                    else:
-                        truncated = True
+                    file_paths_text = "Relevant files:\n" + "\n".join(f"- {path}" for path in sorted(file_paths))
+                    response_parts.append(file_paths_text)
 
                 # Add code snippets section
+                code_snippets = []
+                for record in records:
+                    for key, value in record.items():
+                        if isinstance(value, str) and any(
+                                code_term in key.lower() for code_term in ['code', 'implementation', 'source']):
+                            code_snippets.append(value)
+
                 if code_snippets:
-                    # Join snippets until we reach our limit
-                    combined_snippets = ""
-                    for snippet in code_snippets:
-                        if current_length + len(snippet) + 20 <= char_limit:  # 20 for extra formatting
-                            combined_snippets += snippet + "\n\n"
-                            current_length += len(snippet) + 2
-                        else:
-                            truncated = True
-                            break
+                    combined_snippets = "\n\n".join(code_snippets)
+                    response_parts.append("Code snippets:\n```python\n" + combined_snippets + "\n```")
 
-                    if combined_snippets:
-                        response_parts.append("Code snippets:\n```python\n" + combined_snippets.strip() + "\n```")
+                # Combine all parts into the full response
+                full_response = "\n\n".join(response_parts)
 
-                # Add truncation notice
-                if truncated:
-                    response_parts.append(
-                        f"Note: Results were truncated to fit within token limit. Showing {processed_records} of {len(records)} results.")
+                # Simple token limiting - estimate token count using char_token_ratio
+                # and truncate if needed
+                estimated_tokens = len(full_response) / self.char_token_ratio
 
-                return "\n\n".join(response_parts)
+                if estimated_tokens > self.max_tokens:
+                    # Truncate to approximately max_tokens
+                    char_limit = self.max_tokens * self.char_token_ratio
+                    truncated_response = full_response[
+                                         :char_limit] + "\n\n... [Results truncated to fit 10,000 token limit]"
+                    return truncated_response
+                else:
+                    return full_response
 
         except Neo4jError as e:
             logger.error(f"Database error: {e}")
@@ -235,12 +193,7 @@ def text_to_cypher(query: str) -> Union[str, AIMessage]:
         cypher_query = generator.generate_cypher(query)
         result = generator.execute_query(cypher_query)
 
-        # Final check to ensure we're not exceeding token limits
-        if len(result) > generator.max_tokens * generator.char_token_ratio:
-            truncated_result = result[
-                               :generator.max_tokens * generator.char_token_ratio - 100] + "... [Results truncated to fit token limit]"
-            return AIMessage(content=truncated_result)
-
+        # No additional token check needed here since it's handled in execute_query
         return AIMessage(content=result)
     except Exception as e:
         logger.error(f"Tool error: {e}")
