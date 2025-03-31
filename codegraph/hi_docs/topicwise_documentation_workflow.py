@@ -299,7 +299,7 @@ Return only your single question."""
         Loads the nested documentation JSON from S3.
         The JSON file is expected at 'codebase/nested_topics_summary.json'.
         """
-        s3_key = "overall/nested_topics_summary.json"
+        s3_key = f"{REPO_NAME}/{REPO_OWNER}/overall/nested_topics_summary.json"
         if not s3_bucket:
             logger.error("S3_BUCKET environment variable not set.")
             return {}
