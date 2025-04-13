@@ -1,47 +1,279 @@
 import os
 import json
 import logging
-import tempfile
+import re
+from dotenv import load_dotenv
 import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, Set, Optional, List, Any
 from collections import defaultdict
 from dataclasses import dataclass
+import subprocess
+import tempfile
 
-import esprima
-from esprima import nodes
 from github import Github
 from github.GithubException import GithubException
-from github.ContentFile import ContentFile
 from neo4j import GraphDatabase
 
-# Configure logging for AWS Lambda
+# Configure logging
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 # Lambda has a 512MB /tmp directory that we can use for temporary storage if needed
 TEMP_DIR = "/tmp"
 
+load_dotenv()
 
 @dataclass
 class ImportInfo:
+    """Information about an import statement"""
     module_path: str
     symbols: List[str]
     is_relative: bool
     is_default: bool = False
-    import_type: str = "import"  # "import" or "require"
-
 
 @dataclass
 class Symbol:
+    """Information about a code symbol (class, function, etc.)"""
     name: str
-    kind: str  # CLASS, FUNCTION, METHOD, VARIABLE
+    kind: str  # CLASS, FUNCTION, METHOD, MODULE
     file_path: str
     node_id: str
-    scope: Optional[str] = None  # For methods, this would be the class name
     is_exported: bool = False
 
+class SimpleParser:
+    """Simple regex-based parser for JavaScript/TypeScript files"""
+    
+    def __init__(self):
+        # Regex patterns for detecting different code elements
+        self.patterns = {
+            # Match class declaration
+            'class': re.compile(r'(?:export\s+)?class\s+(\w+)(?:\s+extends\s+(?:\w+|[\w.]+))?'),
+            
+            # Match function declaration
+            'function': re.compile(r'(?:export\s+)?function\s+(\w+)\s*\('),
+            
+            # Match React functional component (PascalCase variable with arrow function)
+            'component': re.compile(r'(?:export\s+)?(?:const|let|var)\s+([A-Z]\w+)\s*=\s*(?:\([^)]*\)|[^=]*)\s*=>\s*{'),
+            
+            # Match class component (extends React.Component or Component)
+            'component_class': re.compile(r'(?:export\s+)?class\s+([A-Z]\w+)\s+extends\s+(?:React\.Component|Component)'),
+            
+            # Match import statement
+            'import': re.compile(r'import\s+(?:{([^}]+)}|([^;{]+))\s+from\s+[\'"]([^\'"]+)[\'"]'),
+            
+            # Match default import
+            'default_import': re.compile(r'import\s+(\w+)\s+from\s+[\'"]([^\'"]+)[\'"]'),
+            
+            # Match export statement
+            'export': re.compile(r'export\s+(?:{([^}]+)}|default\s+(\w+)|(?:const|let|var|function|class)\s+(\w+))'),
+            
+            # Match method definition in a class
+            'method': re.compile(r'(?:async\s+)?(\w+)\s*\([^)]*\)\s*{'),
+        }
+    
+    def parse(self, content: str, file_path: str = "") -> Dict:
+        """
+        Parse JavaScript/TypeScript content using simple regex matching.
+        Returns a dict with detected classes, functions, components, imports and exports.
+        """
+        try:
+            # Basic AST structure
+            ast = {
+                "type": "Program",
+                "classes": [],
+                "functions": [],
+                "components": [],
+                "imports": [],
+                "exports": [],
+                "methods": defaultdict(list),
+                "file_path": file_path
+            }
+            
+            # Handle encoding issues
+            if isinstance(content, bytes):
+                try:
+                    content = content.decode('utf-8-sig')
+                except UnicodeDecodeError:
+                    content = content.decode('utf-8', errors='replace')
+            
+            # Split content into lines for easier analysis
+            lines = content.split('\n')
+            
+            # Track current class for method assignment
+            current_class = None
+            
+            # Process each line
+            for i, line in enumerate(lines):
+                line = line.strip()
+                
+                # Skip empty lines and comments
+                if not line or line.startswith('//') or line.startswith('/*') or line.startswith('*'):
+                    continue
+                
+                # Check for classes
+                class_match = self.patterns['class'].search(line)
+                if class_match:
+                    class_name = class_match.group(1)
+                    is_exported = 'export' in line
+                    is_component = class_name[0].isupper()  # Consider PascalCase as component
+                    
+                    # Save class info
+                    ast["classes"].append({
+                        "name": class_name,
+                        "is_exported": is_exported,
+                        "is_component": is_component,
+                        "line": i
+                    })
+                    
+                    # Track current class for method assignment
+                    current_class = class_name
+                    continue
+                
+                # Check for class components
+                component_class_match = self.patterns['component_class'].search(line)
+                if component_class_match:
+                    component_name = component_class_match.group(1)
+                    is_exported = 'export' in line
+                    
+                    # Save component info
+                    ast["components"].append({
+                        "name": component_name,
+                        "type": "class",
+                        "is_exported": is_exported,
+                        "line": i
+                    })
+                    
+                    # Track current class for method assignment
+                    current_class = component_name
+                    continue
+                
+                # Check for functional components
+                component_match = self.patterns['component'].search(line)
+                if component_match:
+                    component_name = component_match.group(1)
+                    is_exported = 'export' in line
+                    
+                    # Save component info
+                    ast["components"].append({
+                        "name": component_name,
+                        "type": "functional",
+                        "is_exported": is_exported,
+                        "line": i
+                    })
+                    continue
+                
+                # Check for functions
+                function_match = self.patterns['function'].search(line)
+                if function_match:
+                    function_name = function_match.group(1)
+                    is_exported = 'export' in line
+                    
+                    # Skip if function name starts with uppercase (already considered as component)
+                    if function_name[0].isupper() and any(c["name"] == function_name for c in ast["components"]):
+                        continue
+                    
+                    # Save function info
+                    ast["functions"].append({
+                        "name": function_name,
+                        "is_exported": is_exported,
+                        "line": i
+                    })
+                    continue
+                
+                # Check for methods if we're in a class context
+                if current_class:
+                    method_match = self.patterns['method'].search(line)
+                    if method_match:
+                        method_name = method_match.group(1)
+                        
+                        # Skip constructor and React lifecycle methods
+                        if method_name in ['constructor', 'render', 'componentDidMount', 
+                                          'componentWillUnmount', 'shouldComponentUpdate']:
+                            continue
+                        
+                        # Skip method names that start with underscore (private)
+                        if method_name.startswith('_'):
+                            continue
+                            
+                        # Save method info
+                        ast["methods"][current_class].append({
+                            "name": method_name,
+                            "class": current_class,
+                            "line": i
+                        })
+                        continue
+                
+                # Check for imports
+                import_match = self.patterns['import'].search(line)
+                if import_match:
+                    # Extract symbols based on which group matched
+                    symbols = []
+                    if import_match.group(1):  # Named imports
+                        symbols = [s.strip() for s in import_match.group(1).split(',')]
+                    elif import_match.group(2):  # Namespace import
+                        symbols = [import_match.group(2).strip()]
+                    
+                    module_path = import_match.group(3)
+                    is_relative = module_path.startswith('./') or module_path.startswith('../')
+                    
+                    # Save import info
+                    ast["imports"].append({
+                        "symbols": symbols,
+                        "module_path": module_path,
+                        "is_relative": is_relative,
+                        "is_default": False,
+                        "line": i
+                    })
+                    continue
+                
+                # Check for default imports
+                default_import_match = self.patterns['default_import'].search(line)
+                if default_import_match:
+                    symbol = default_import_match.group(1)
+                    module_path = default_import_match.group(2)
+                    is_relative = module_path.startswith('./') or module_path.startswith('../')
+                    
+                    # Save import info
+                    ast["imports"].append({
+                        "symbols": [symbol],
+                        "module_path": module_path,
+                        "is_relative": is_relative,
+                        "is_default": True,
+                        "line": i
+                    })
+                    continue
+                
+                # Check for exports
+                export_match = self.patterns['export'].search(line)
+                if export_match:
+                    # Named exports
+                    if export_match.group(1):
+                        exports = [s.strip() for s in export_match.group(1).split(',')]
+                        ast["exports"].extend(exports)
+                    # Default export
+                    elif export_match.group(2):
+                        ast["exports"].append('default')
+                    # Declaration export
+                    elif export_match.group(3):
+                        ast["exports"].append(export_match.group(3))
+            
+            return ast
+            
+        except Exception as e:
+            logger.error(f"Error parsing content for {file_path}: {str(e)}")
+            return {
+                "type": "Program",
+                "classes": [],
+                "functions": [],
+                "components": [],
+                "imports": [],
+                "exports": [],
+                "methods": {},
+                "file_path": file_path,
+                "error": str(e)
+            }
 
 class JSCodebaseIndexer:
     def __init__(self, uri: str = "bolt://localhost:7687",
@@ -50,16 +282,16 @@ class JSCodebaseIndexer:
                  project_root: Optional[str] = None):
         self.driver = GraphDatabase.driver(uri, auth=(user, password))
         self.project_root = project_root if project_root else ""
+        self.parser = SimpleParser()
 
-        # Phase 1 tracking
-        self.symbol_table: Dict[str, Symbol] = {}  # Fully qualified name -> Symbol
-        self.import_table: Dict[str, List[ImportInfo]] = defaultdict(list)  # file_path -> [ImportInfo]
-        self.export_table: Dict[str, Set[str]] = defaultdict(set)  # module -> exported symbols
+        # Tracking data structures
+        self.symbol_table = {}  # Fully qualified name -> Symbol
+        self.import_table = defaultdict(list)  # file_path -> [ImportInfo]
+        self.export_table = defaultdict(set)  # module -> exported symbols
 
-        # File extensions to process with JS-specific parsing
+        # File extensions to process
         self.js_extensions = {'.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs'}
-        self.css_extensions = {'.css', '.scss', '.sass', '.less', '.styl'}
-        self.template_extensions = {'.html', '.vue', '.svelte', '.astro', '.ejs', '.hbs', '.pug'}
+        self.config_extensions = {'.json', '.jsonc', '.yaml', '.yml'}
 
     def get_module_name(self, file_path: str) -> str:
         """Convert GitHub file path to module name."""
@@ -67,7 +299,7 @@ class JSCodebaseIndexer:
         if file_path.startswith('/'):
             file_path = file_path[1:]
 
-        # Convert path to module notation (for JavaScript imports)
+        # Convert path to module notation
         module_path = str(Path(file_path).with_suffix(''))
 
         # Handle index files
@@ -113,7 +345,66 @@ class JSCodebaseIndexer:
         """Generic node creation with optional relationship to parent."""
         node_id = str(uuid.uuid4())
         properties['id'] = node_id
+        
+        # Ensure properties match the schema based on node label
+        if label == 'MODULE':
+            # Required properties for MODULE
+            if 'name' not in properties:
+                properties['name'] = ''
+            if 'file_path' not in properties:
+                properties['file_path'] = ''
+            if 'code' not in properties:
+                properties['code'] = ''
+            if 'documentation' not in properties:
+                properties['documentation'] = ''
+                
+        elif label == 'CLASS':
+            # Required properties for CLASS
+            if 'name' not in properties:
+                properties['name'] = ''
+            if 'file_path' not in properties:
+                properties['file_path'] = ''
+            if 'code' not in properties:
+                properties['code'] = ''
+                
+        elif label == 'METHOD':
+            # Required properties for METHOD
+            if 'name' not in properties:
+                properties['name'] = ''
+            if 'class_id' not in properties:
+                properties['class_id'] = ''
+            if 'file_path' not in properties:
+                properties['file_path'] = ''
+            if 'signature' not in properties:
+                properties['signature'] = ''
+            if 'code' not in properties:
+                properties['code'] = ''
+                
+        elif label == 'FUNCTION':
+            # Required properties for FUNCTION
+            if 'name' not in properties:
+                properties['name'] = ''
+            if 'file_path' not in properties:
+                properties['file_path'] = ''
+            if 'signature' not in properties:
+                properties['signature'] = ''
+            if 'code' not in properties:
+                properties['code'] = ''
+                
+        elif label == 'REPOSITORY':
+            # Required properties for REPOSITORY
+            if 'name' not in properties:
+                properties['name'] = ''
+            if 'url' not in properties:
+                properties['url'] = ''
+            if 'branch' not in properties:
+                properties['branch'] = ''
+            if 'indexed_at' not in properties:
+                properties['indexed_at'] = datetime.now().isoformat()
+            if 'high-level documentation' not in properties:
+                properties['high-level documentation'] = ''
 
+        # Create the node with appropriate relationship
         if parent_match and relationship:
             query = f"""
             {parent_match}
@@ -128,22 +419,23 @@ class JSCodebaseIndexer:
             """
 
         with self.driver.session() as session:
-            session.run(query, {'props': properties})
-
-        return node_id
+            result = session.run(query, {'props': properties})
+            return node_id
 
     def process_js_file(self, content: str, github_path: str) -> None:
-        """Process a JavaScript/TypeScript file content from GitHub API."""
+        """Process a JavaScript/TypeScript file."""
         try:
-            # Parse the content
-            ast = esprima.parseModule(content, {'jsx': True, 'comment': True, 'loc': True, 'range': True})
-
+            # Parse the file content
+            ast = self.parser.parse(content, github_path)
+            
             # Create module node
             module_name = self.get_module_name(github_path)
             module_id = self._create_node('MODULE', {
                 'name': module_name,
                 'file_path': github_path,
-                'code': content
+                'code': content,
+                'documentation': self._generate_module_documentation(ast, github_path),
+                'language': 'javascript' if github_path.endswith(('.js', '.jsx', '.mjs', '.cjs')) else 'typescript'
             })
 
             # Track in symbol table
@@ -153,493 +445,281 @@ class JSCodebaseIndexer:
                 file_path=github_path,
                 node_id=module_id
             )
-
-            # Lists to track different node types
-            classes = []
-            functions = []
-            exports = []
-            imports = []
-            variables = []
-
-            # Traverse the AST to find declarations
-            self._traverse_js_ast(ast.body, classes, functions, exports, imports, variables)
-
-            # Process import statements
-            for import_node in imports:
-                self._process_import(import_node, github_path, module_name)
-
-            # Process export statements
-            for export_node in exports:
-                self._process_export(export_node, github_path, module_name)
-
-            # Process class declarations
-            for class_node in classes:
-                self._process_class(class_node, github_path, module_id, module_name)
-
-            # Process function declarations
-            for func_node in functions:
-                self._process_function(func_node, github_path, module_id, module_name)
-
-            # Process variable declarations (for component functions, etc.)
-            for var_node in variables:
-                self._process_variable(var_node, github_path, module_id, module_name)
-
-        except Exception as e:
-            logger.warning(f"Error processing JS file {github_path}: {str(e)}")
-
-    def _traverse_js_ast(self, body, classes, functions, exports, imports, variables, parent=None):
-        """Recursively traverse the JavaScript AST to collect nodes."""
-        for node in body:
-            if isinstance(node, nodes.ClassDeclaration):
-                classes.append(node)
-                # Also mark as exported if the parent is an export declaration
-                if parent and isinstance(parent, nodes.ExportNamedDeclaration):
-                    node.is_exported = True
-
-            elif isinstance(node, nodes.FunctionDeclaration):
-                functions.append(node)
-                # Also mark as exported if the parent is an export declaration
-                if parent and isinstance(parent, nodes.ExportNamedDeclaration):
-                    node.is_exported = True
-
-            elif isinstance(node, nodes.VariableDeclaration):
-                # For arrow functions stored in variables
-                variables.append(node)
-                # Also mark as exported if the parent is an export declaration
-                if parent and isinstance(parent, nodes.ExportNamedDeclaration):
-                    node.is_exported = True
-
-            elif isinstance(node, nodes.ExportNamedDeclaration) or isinstance(node, nodes.ExportDefaultDeclaration):
-                exports.append(node)
-                # Recursively process the declaration within the export
-                if hasattr(node, 'declaration') and node.declaration:
-                    if isinstance(node.declaration, (nodes.ClassDeclaration, nodes.FunctionDeclaration)):
-                        # Add the export flag to the declaration
-                        node.declaration.is_exported = True
-                        if isinstance(node.declaration, nodes.ClassDeclaration):
-                            classes.append(node.declaration)
-                        else:
-                            functions.append(node.declaration)
-                    elif isinstance(node.declaration, nodes.VariableDeclaration):
-                        node.declaration.is_exported = True
-                        variables.append(node.declaration)
-
-            elif isinstance(node, nodes.ImportDeclaration):
-                imports.append(node)
-
-            # Handle blocks that might contain more declarations
-            elif hasattr(node, 'body') and isinstance(node.body, list):
-                self._traverse_js_ast(node.body, classes, functions, exports, imports, variables, node)
-            elif hasattr(node, 'body') and hasattr(node.body, 'body') and isinstance(node.body.body, list):
-                self._traverse_js_ast(node.body.body, classes, functions, exports, imports, variables, node)
-
-    def _process_import(self, node, github_path, module_name):
-        """Process an import statement."""
-        if isinstance(node, nodes.ImportDeclaration):
-            # ES Modules import
-            source = node.source.value
-            is_relative = source.startswith('./') or source.startswith('../')
-
-            # Process import specifiers
-            symbols = []
-            has_default = False
-
-            for specifier in node.specifiers:
-                if isinstance(specifier, nodes.ImportDefaultSpecifier):
-                    symbols.append(specifier.local.name)
-                    has_default = True
-                elif isinstance(specifier, nodes.ImportSpecifier):
-                    imported_name = specifier.imported.name if hasattr(specifier, 'imported') else specifier.local.name
-                    symbols.append(imported_name)
-
-            import_info = ImportInfo(
-                module_path=source,
-                symbols=symbols,
-                is_relative=is_relative,
-                is_default=has_default,
-                import_type="import"
-            )
-
-            self.import_table[github_path].append(import_info)
-
-    def _process_export(self, node, github_path, module_name):
-        """Process an export statement to track exported symbols."""
-        if isinstance(node, nodes.ExportNamedDeclaration):
-            # Named exports like: export { foo, bar }
-            if node.specifiers:
-                for specifier in node.specifiers:
-                    if hasattr(specifier, 'exported'):
-                        symbol_name = specifier.exported.name
-                        self.export_table[module_name].add(symbol_name)
-
-            # Direct exports like: export function foo() {}
-            elif hasattr(node, 'declaration') and node.declaration:
-                if isinstance(node.declaration, nodes.FunctionDeclaration):
-                    self.export_table[module_name].add(node.declaration.id.name)
-                elif isinstance(node.declaration, nodes.ClassDeclaration):
-                    self.export_table[module_name].add(node.declaration.id.name)
-                elif isinstance(node.declaration, nodes.VariableDeclaration):
-                    for declarator in node.declaration.declarations:
-                        if hasattr(declarator, 'id') and hasattr(declarator.id, 'name'):
-                            self.export_table[module_name].add(declarator.id.name)
-
-        elif isinstance(node, nodes.ExportDefaultDeclaration):
-            # Default exports
-            if hasattr(node, 'declaration'):
-                if hasattr(node.declaration, 'id') and node.declaration.id:
-                    # Named function or class as default export
-                    self.export_table[module_name].add('default')
-                else:
-                    # Anonymous function or expression as default export
-                    self.export_table[module_name].add('default')
-
-    def _process_class(self, node, github_path, module_id, module_name):
-        """Process a class declaration."""
-        # Extract class name and create class node
-        class_name = node.id.name if hasattr(node, 'id') and node.id else "AnonymousClass"
-
-        # Extract class source code
-        class_code = self._get_node_code(node, github_path)
-
-        # Check if the class is exported
-        is_exported = hasattr(node, 'is_exported') and node.is_exported
-
-        # Create class node
-        class_id = self._create_node(
-            'CLASS',
-            {
-                'name': class_name,
-                'file_path': github_path,
-                'code': class_code,
-                'is_exported': is_exported
-            },
-            f"MATCH (m:MODULE {{id: '{module_id}'}})",
-            "(m)-[:CONTAINS]->(n)"
-        )
-
-        # Add to symbol table
-        self.symbol_table[f"{module_name}.{class_name}"] = Symbol(
-            name=class_name,
-            kind="CLASS",
-            file_path=github_path,
-            node_id=class_id,
-            is_exported=is_exported
-        )
-
-        # Process methods
-        if hasattr(node, 'body') and hasattr(node.body, 'body'):
-            for element in node.body.body:
-                if isinstance(element, nodes.MethodDefinition):
-                    method_name = element.key.name if hasattr(element.key, 'name') else "anonymousMethod"
-                    method_code = self._get_node_code(element, github_path)
-
-                    # Get method signature
-                    method_params = []
-                    if hasattr(element, 'value') and hasattr(element.value, 'params'):
-                        for param in element.value.params:
-                            if hasattr(param, 'name'):
-                                method_params.append(param.name)
-                            elif hasattr(param, 'left') and hasattr(param.left, 'name'):
-                                method_params.append(f"{param.left.name}=default")
-
+            
+            # Process classes
+            for class_info in ast["classes"]:
+                class_name = class_info["name"]
+                is_exported = class_info["is_exported"]
+                
+                # Find approximate code range for the class
+                class_line = class_info["line"]
+                class_code = self._extract_code_block(content, class_line)
+                
+                # Create class node
+                class_id = self._create_node(
+                    'CLASS',
+                    {
+                        'name': class_name,
+                        'file_path': github_path,
+                        'code': class_code,
+                        'is_exported': is_exported,
+                        'is_component': class_info.get("is_component", False)
+                    },
+                    f"MATCH (m:MODULE {{id: '{module_id}'}})",
+                    "(m)-[:CONTAINS]->(n)"
+                )
+                
+                # Add to symbol table
+                self.symbol_table[f"{module_name}.{class_name}"] = Symbol(
+                    name=class_name,
+                    kind="CLASS",
+                    file_path=github_path,
+                    node_id=class_id,
+                    is_exported=is_exported
+                )
+                
+                # Process methods for this class
+                for method_info in ast["methods"].get(class_name, []):
+                    method_name = method_info["name"]
+                    
+                    # Find approximate code range for the method
+                    method_line = method_info["line"]
+                    method_code = self._extract_code_block(content, method_line)
+                    
                     # Create method node
                     self._create_node(
                         'METHOD',
                         {
                             'name': method_name,
+                            'class_id': class_id,
                             'file_path': github_path,
-                            'code': method_code,
-                            'signature': f"({', '.join(method_params)})",
-                            'class_id': class_id
+                            'signature': '()',  # Simplified
+                            'code': method_code
                         },
                         f"MATCH (c:CLASS {{id: '{class_id}'}})",
                         "(c)-[:HAS_METHOD]->(n)"
                     )
-
-    def _process_function(self, node, github_path, module_id, module_name):
-        """Process a function declaration."""
-        # Only process top-level functions
-        if not hasattr(node, 'id') or not node.id:
-            return
-
-        function_name = node.id.name
-        function_code = self._get_node_code(node, github_path)
-
-        # Check if the function is exported
-        is_exported = hasattr(node, 'is_exported') and node.is_exported
-
-        # Get function signature
-        params = []
-        if hasattr(node, 'params'):
-            for param in node.params:
-                if hasattr(param, 'name'):
-                    params.append(param.name)
-                elif hasattr(param, 'left') and hasattr(param.left, 'name'):
-                    params.append(f"{param.left.name}=default")
-
-        # Create function node
-        function_id = self._create_node(
-            'FUNCTION',
-            {
-                'name': function_name,
-                'file_path': github_path,
-                'code': function_code,
-                'signature': f"({', '.join(params)})",
-                'is_exported': is_exported
-            },
-            f"MATCH (m:MODULE {{id: '{module_id}'}})",
-            "(m)-[:CONTAINS]->(n)"
-        )
-
-        # Add to symbol table
-        self.symbol_table[f"{module_name}.{function_name}"] = Symbol(
-            name=function_name,
-            kind="FUNCTION",
-            file_path=github_path,
-            node_id=function_id,
-            is_exported=is_exported
-        )
-
-    def _process_variable(self, node, github_path, module_id, module_name):
-        """Process a variable declaration that might contain function expressions."""
-        if not hasattr(node, 'declarations'):
-            return
-
-        # Check if the variable declaration is exported
-        is_exported = hasattr(node, 'is_exported') and node.is_exported
-
-        for declarator in node.declarations:
-            if not hasattr(declarator, 'id') or not hasattr(declarator.id, 'name'):
-                continue
-
-            var_name = declarator.id.name
-
-            # Check if this is a function expression or arrow function
-            is_function = False
-            if hasattr(declarator, 'init'):
-                init = declarator.init
-                is_function = (hasattr(init, 'type') and
-                               (init.type == 'FunctionExpression' or init.type == 'ArrowFunctionExpression'))
-
-            if is_function:
-                var_code = self._get_node_code(declarator, github_path)
-
-                # Get function signature
-                params = []
-                if hasattr(declarator.init, 'params'):
-                    for param in declarator.init.params:
-                        if hasattr(param, 'name'):
-                            params.append(param.name)
-                        elif hasattr(param, 'left') and hasattr(param.left, 'name'):
-                            params.append(f"{param.left.name}=default")
-
-                # For React components (convention: starts with uppercase)
-                if var_name[0].isupper():
-                    # Likely a React component
-                    node_id = self._create_node(
-                        'CLASS',  # We'll use CLASS for components too
-                        {
-                            'name': var_name,
-                            'file_path': github_path,
-                            'code': var_code,
-                            'is_component': True,
-                            'is_exported': is_exported
-                        },
-                        f"MATCH (m:MODULE {{id: '{module_id}'}})",
-                        "(m)-[:CONTAINS]->(n)"
-                    )
-
-                    # Add to symbol table
-                    self.symbol_table[f"{module_name}.{var_name}"] = Symbol(
-                        name=var_name,
-                        kind="CLASS",  # Using CLASS for component consistency
-                        file_path=github_path,
-                        node_id=node_id,
-                        is_exported=is_exported
-                    )
-                else:
-                    # Regular function
-                    node_id = self._create_node(
-                        'FUNCTION',
-                        {
-                            'name': var_name,
-                            'file_path': github_path,
-                            'code': var_code,
-                            'signature': f"({', '.join(params)})",
-                            'is_exported': is_exported
-                        },
-                        f"MATCH (m:MODULE {{id: '{module_id}'}})",
-                        "(m)-[:CONTAINS]->(n)"
-                    )
-
-                    # Add to symbol table
-                    self.symbol_table[f"{module_name}.{var_name}"] = Symbol(
-                        name=var_name,
-                        kind="FUNCTION",
-                        file_path=github_path,
-                        node_id=node_id,
-                        is_exported=is_exported
-                    )
-
-    def _get_node_code(self, node, github_path):
-        """Extract the source code for a specific node."""
-        # In a real implementation, we'd use the source map or location info
-        # to extract the exact source. Here we're simplifying.
-        # For a complete implementation, we'd need to track the original file content
-        # and use node.range or node.loc to extract the exact source
-
-        # Since we don't have direct access to source maps here,
-        # we'll return a placeholder. In a real implementation,
-        # you'd extract the actual source code based on node.range
-        return f"/* Source code for {node.type} in {github_path} */"
-
-    def process_css_file(self, content: str, github_path: str) -> None:
-        """Process a CSS file content from GitHub API."""
-        try:
-            # For CSS files, we'll just create a module node with the content
-            module_name = self.get_module_name(github_path)
-            module_id = self._create_node('MODULE', {
-                'name': module_name,
-                'file_path': github_path,
-                'code': content,
-                'language': 'css'
-            })
-
-            # Add to symbol table
-            self.symbol_table[module_name] = Symbol(
-                name=module_name,
-                kind="MODULE",
-                file_path=github_path,
-                node_id=module_id
-            )
-
-            # A more advanced implementation would parse the CSS
-            # and extract classes, IDs, and other selectors
+            
+            # Process components (as CLASS nodes for consistency)
+            for component_info in ast["components"]:
+                component_name = component_info["name"]
+                is_exported = component_info["is_exported"]
+                
+                # Skip if already processed as a class
+                if any(c["name"] == component_name for c in ast["classes"]):
+                    continue
+                
+                # Find approximate code range for the component
+                component_line = component_info["line"]
+                component_code = self._extract_code_block(content, component_line)
+                
+                # Create component node
+                component_id = self._create_node(
+                    'CLASS',  # Using CLASS for components
+                    {
+                        'name': component_name,
+                        'file_path': github_path,
+                        'code': component_code,
+                        'is_exported': is_exported,
+                        'is_component': True
+                    },
+                    f"MATCH (m:MODULE {{id: '{module_id}'}})",
+                    "(m)-[:CONTAINS]->(n)"
+                )
+                
+                # Add to symbol table
+                self.symbol_table[f"{module_name}.{component_name}"] = Symbol(
+                    name=component_name,
+                    kind="CLASS",  # Using CLASS for component consistency
+                    file_path=github_path,
+                    node_id=component_id,
+                    is_exported=is_exported
+                )
+            
+            # Process functions
+            for function_info in ast["functions"]:
+                function_name = function_info["name"]
+                is_exported = function_info["is_exported"]
+                
+                # Skip if already processed as a component or class
+                if any(c["name"] == function_name for c in ast["components"]) or \
+                   any(c["name"] == function_name for c in ast["classes"]):
+                    continue
+                
+                # Find approximate code range for the function
+                function_line = function_info["line"]
+                function_code = self._extract_code_block(content, function_line)
+                
+                # Create function node
+                function_id = self._create_node(
+                    'FUNCTION',
+                    {
+                        'name': function_name,
+                        'file_path': github_path,
+                        'code': function_code,
+                        'signature': '()',  # Simplified
+                        'is_exported': is_exported
+                    },
+                    f"MATCH (m:MODULE {{id: '{module_id}'}})",
+                    "(m)-[:CONTAINS]->(n)"
+                )
+                
+                # Add to symbol table
+                self.symbol_table[f"{module_name}.{function_name}"] = Symbol(
+                    name=function_name,
+                    kind="FUNCTION",
+                    file_path=github_path,
+                    node_id=function_id,
+                    is_exported=is_exported
+                )
+            
+            # Process imports
+            for import_info in ast["imports"]:
+                self.import_table[github_path].append(ImportInfo(
+                    module_path=import_info["module_path"],
+                    symbols=import_info["symbols"],
+                    is_relative=import_info["is_relative"],
+                    is_default=import_info["is_default"]
+                ))
+            
+            # Process exports
+            for export_name in ast["exports"]:
+                self.export_table[module_name].add(export_name)
 
         except Exception as e:
-            logger.warning(f"Error processing CSS file {github_path}: {str(e)}")
-
-    def process_html_template_file(self, content: str, github_path: str) -> None:
-        """Process HTML, Vue, Svelte, or other template files from GitHub API."""
+            logger.warning(f"Error processing JS/TS file {github_path}: {str(e)}")
+            # Create a basic module node even if processing fails
+            try:
+                module_name = self.get_module_name(github_path)
+                module_id = self._create_node('MODULE', {
+                    'name': module_name,
+                    'file_path': github_path,
+                    'code': content,
+                    'documentation': f"This module encountered an error during processing: {str(e)}",
+                    'language': 'javascript' if github_path.endswith(('.js', '.jsx', '.mjs', '.cjs')) else 'typescript'
+                })
+                
+                self.symbol_table[module_name] = Symbol(
+                    name=module_name,
+                    kind="MODULE",
+                    file_path=github_path,
+                    node_id=module_id
+                )
+            except Exception as inner_e:
+                logger.error(f"Failed to create module node for {github_path}: {str(inner_e)}")
+    
+    def _extract_code_block(self, content: str, start_line: int) -> str:
+        """
+        Extract a code block starting from a given line.
+        Simple heuristic implementation.
+        """
+        lines = content.split('\n')
+        if start_line >= len(lines):
+            return "// Code extraction failed"
+        
+        result = [lines[start_line]]
+        
+        # Count braces to find the end of the block
+        depth = 0
+        for i in range(start_line, len(lines)):
+            line = lines[i]
+            
+            # Count opening and closing braces
+            depth += line.count('{') - line.count('}')
+            
+            if i > start_line:
+                result.append(line)
+            
+            # End of block reached
+            if depth <= 0 and i > start_line and ('}' in line or ';' in line):
+                break
+            
+            # Safety limit
+            if len(result) > 100:
+                result.append('// ... truncated')
+                break
+        
+        return '\n'.join(result)
+    
+    def _generate_module_documentation(self, ast, file_path):
+        """Generate documentation for a module."""
         try:
-            # For template files, we'll create a module node with the content
+            # Get file type
+            is_typescript = file_path.endswith(('.ts', '.tsx'))
+            is_react = file_path.endswith(('.jsx', '.tsx')) or 'react' in file_path.lower()
+            
+            # Build documentation
+            doc_parts = []
+            
+            # File type description
+            if is_react:
+                if is_typescript:
+                    doc_parts.append("TypeScript React module.")
+                else:
+                    doc_parts.append("JavaScript React module.")
+            else:
+                if is_typescript:
+                    doc_parts.append("TypeScript module.")
+                else:
+                    doc_parts.append("JavaScript module.")
+            
+            # Component information
+            components = ast["components"]
+            if components:
+                component_names = [comp["name"] for comp in components]
+                if len(component_names) == 1:
+                    doc_parts.append(f"Contains React component: {component_names[0]}.")
+                elif len(component_names) > 1:
+                    doc_parts.append(f"Contains multiple React components: {', '.join(component_names)}.")
+            
+            # Class information
+            classes = ast["classes"]
+            if classes and not components:  # Only add if not already covered by components
+                class_names = [cls["name"] for cls in classes 
+                              if not any(comp["name"] == cls["name"] for comp in components)]
+                if class_names:
+                    if len(class_names) == 1:
+                        doc_parts.append(f"Contains class: {class_names[0]}.")
+                    else:
+                        doc_parts.append(f"Contains classes: {', '.join(class_names)}.")
+            
+            # Function information
+            functions = ast["functions"]
+            if functions:
+                function_names = [func["name"] for func in functions 
+                                if not any(comp["name"] == func["name"] for comp in components)]
+                if function_names:
+                    if len(function_names) == 1:
+                        doc_parts.append(f"Contains function: {function_names[0]}.")
+                    else:
+                        doc_parts.append(f"Contains functions: {', '.join(function_names)}.")
+            
+            return " ".join(doc_parts)
+        except Exception as e:
+            logger.debug(f"Error generating module documentation: {str(e)}")
+            return "JavaScript/TypeScript module."  # Fallback
+    
+    def process_config_file(self, content: str, github_path: str) -> None:
+        """Process configuration files."""
+        try:
             module_name = self.get_module_name(github_path)
             file_ext = Path(github_path).suffix.lower()
-
-            # Determine the template type
-            template_type = file_ext.lstrip('.')
-
+            file_name = Path(github_path).name
+            
+            # Generate documentation based on file type
+            if file_name == 'package.json':
+                documentation = "NPM package configuration file."
+            elif file_name in ('tsconfig.json', 'jsconfig.json'):
+                documentation = "TypeScript/JavaScript compiler configuration."
+            else:
+                documentation = f"Configuration file ({file_ext})."
+            
             module_id = self._create_node('MODULE', {
                 'name': module_name,
                 'file_path': github_path,
                 'code': content,
-                'language': template_type
-            })
-
-            # Add to symbol table
-            self.symbol_table[module_name] = Symbol(
-                name=module_name,
-                kind="MODULE",
-                file_path=github_path,
-                node_id=module_id
-            )
-
-            # A more advanced implementation would parse the template files
-            # and extract components, script sections, etc.
-
-        except Exception as e:
-            logger.warning(f"Error processing template file {github_path}: {str(e)}")
-
-    def process_json_file(self, content: str, github_path: str) -> None:
-        """Process JSON configuration files from GitHub API."""
-        try:
-            # Parse JSON content
-            json_data = json.loads(content)
-
-            module_name = self.get_module_name(github_path)
-            file_name = Path(github_path).name
-
-            # Special handling for package.json
-            if file_name == 'package.json':
-                # Extract dependencies
-                dependencies = {}
-                if 'dependencies' in json_data:
-                    dependencies.update(json_data['dependencies'])
-                if 'devDependencies' in json_data:
-                    dependencies.update(json_data['devDependencies'])
-
-                module_id = self._create_node('MODULE', {
-                    'name': module_name,
-                    'file_path': github_path,
-                    'code': content,
-                    'language': 'json',
-                    'package_name': json_data.get('name', ''),
-                    'version': json_data.get('version', ''),
-                    'description': json_data.get('description', ''),
-                    'dependencies': dependencies
-                })
-            else:
-                # Regular JSON file
-                module_id = self._create_node('MODULE', {
-                    'name': module_name,
-                    'file_path': github_path,
-                    'code': content,
-                    'language': 'json'
-                })
-
-            # Add to symbol table
-            self.symbol_table[module_name] = Symbol(
-                name=module_name,
-                kind="MODULE",
-                file_path=github_path,
-                node_id=module_id
-            )
-
-        except json.JSONDecodeError:
-            logger.warning(f"Invalid JSON in file {github_path}")
-        except Exception as e:
-            logger.warning(f"Error processing JSON file {github_path}: {str(e)}")
-
-    def process_typescript_file(self, content: str, github_path: str) -> None:
-        """Process TypeScript files from GitHub API."""
-        # For TypeScript, we'll leverage the same JS parser but with extended handling
-        # Since esprima has some TypeScript support, we'll use the process_js_file method
-        # as a starting point
-        try:
-            # Process with JS parser first
-            self.process_js_file(content, github_path)
-
-            # Update the module node to indicate it's TypeScript
-            module_name = self.get_module_name(github_path)
-            symbol = self.symbol_table.get(module_name)
-
-            if symbol:
-                with self.driver.session() as session:
-                    session.run("""
-                    MATCH (m:MODULE {id: $node_id})
-                    SET m.language = 'typescript'
-                    """, {'node_id': symbol.node_id})
-
-            # A more complete implementation would handle:
-            # - TypeScript interfaces
-            # - Type aliases
-            # - Enums
-            # - Generic types
-
-        except Exception as e:
-            logger.warning(f"Error processing TypeScript file {github_path}: {str(e)}")
-
-    def process_non_js_file(self, content: str, github_path: str) -> None:
-        """Process a non-JS/TS file content from GitHub API."""
-        try:
-            ext = Path(github_path).suffix.lower()
-
-            # Create a basic module node
-            module_name = self.get_module_name(github_path)
-            module_id = self._create_node('MODULE', {
-                'name': module_name,
-                'file_path': github_path,
-                'code': content[:100000] if len(content) > 100000 else content
+                'documentation': documentation,
+                'language': file_ext.lstrip('.')
             })
 
             # Add to symbol table
@@ -651,67 +731,113 @@ class JSCodebaseIndexer:
             )
 
         except Exception as e:
-            logger.error(f"Error processing file {github_path}: {str(e)}")
+            logger.warning(f"Error processing config file {github_path}: {str(e)}")
 
-    def phase2_complete_edges(self):
-        """Phase 2: Create REEXPORTS edges and DEPENDS_ON edges."""
-        logger.info("Starting Phase 2: Creating REEXPORTS and DEPENDS_ON edges...")
-
+    def create_relationships(self):
+        """Create REEXPORTS and DEPENDS_ON relationships in batches."""
         with self.driver.session() as session:
-            # Process exports
-            for module, exported_symbols in self.export_table.items():
-                module_symbol = self.symbol_table.get(module)
-                if not module_symbol:
-                    continue
-
-                for symbol_name in exported_symbols:
-                    # Create REEXPORTS relationships
-                    try:
-                        reexport_query = """
-                        MATCH (m:MODULE { id: $module_id })
-                        MATCH (s)
-                        WHERE s.name = $symbol_name 
-                              AND (s:CLASS OR s:FUNCTION OR s:METHOD)
-                        MERGE (m)-[:REEXPORTS]->(s)
-                        """
-                        session.run(reexport_query, {
-                            'module_id': module_symbol.node_id,
-                            'symbol_name': symbol_name
-                        })
-                    except Exception as e:
-                        logger.warning(f"Error creating REEXPORTS relationship for {module}.{symbol_name}: {str(e)}")
-
+            # Process exports in batches
+            self._create_reexport_relationships(session)
+            
             # Process imports to create DEPENDS_ON relationships
-            for file_path, imports in self.import_table.items():
-                # Get the module symbol for this file
-                module_name = self.get_module_name(file_path)
-                source_module = self.symbol_table.get(module_name)
-                if not source_module:
-                    continue
+            self._create_dependency_relationships(session)
+    
+    def _create_reexport_relationships(self, session, batch_size=50):
+        """Create REEXPORTS relationships."""
+        reexport_relationships = []
+        
+        # Collect all relationships to create
+        for module, exported_symbols in self.export_table.items():
+            module_symbol = self.symbol_table.get(module)
+            if not module_symbol:
+                continue
 
-                for import_info in imports:
-                    try:
+            for symbol_name in exported_symbols:
+                # Skip wildcard exports
+                if symbol_name == '*':
+                    continue
+                    
+                # For default exports, try to find the actual symbol
+                if symbol_name == 'default':
+                    # Look for exported symbols in this module
+                    for full_name, symbol in self.symbol_table.items():
+                        if full_name.startswith(f"{module}.") and symbol.is_exported:
+                            reexport_relationships.append({
+                                'module_id': module_symbol.node_id,
+                                'symbol_id': symbol.node_id
+                            })
+                else:
+                    # Find the symbol with this name
+                    symbol_to_reexport = self.symbol_table.get(f"{module}.{symbol_name}")
+                    if symbol_to_reexport:
+                        reexport_relationships.append({
+                            'module_id': module_symbol.node_id,
+                            'symbol_id': symbol_to_reexport.node_id
+                        })
+        
+        # Process in batches
+        for i in range(0, len(reexport_relationships), batch_size):
+            batch = reexport_relationships[i:i+batch_size]
+            try:
+                # Create batch of REEXPORTS relationships
+                batch_query = """
+                UNWIND $relationships AS rel
+                MATCH (m:MODULE {id: rel.module_id})
+                MATCH (s {id: rel.symbol_id})
+                WHERE s:CLASS OR s:FUNCTION OR s:METHOD
+                MERGE (m)-[:REEXPORTS]->(s)
+                """
+                session.run(batch_query, {'relationships': batch})
+                
+                logger.info(f"Created batch of {len(batch)} REEXPORTS relationships")
+            except Exception as e:
+                logger.warning(f"Error creating batch of REEXPORTS relationships: {str(e)}")
+    
+    def _create_dependency_relationships(self, session, batch_size=100):
+        """Create DEPENDS_ON relationships."""
+        dependency_relationships = []
+        
+        # Collect all dependency relationships to create
+        for file_path, imports in self.import_table.items():
+            # Get the module symbol for this file
+            module_name = self.get_module_name(file_path)
+            source_module = self.symbol_table.get(module_name)
+            if not source_module:
+                continue
+
+            for import_info in imports:
+                try:
+                    # Only process relative imports within the project
+                    if import_info.is_relative:
                         # Resolve the import path
                         resolved_path = self.resolve_relative_import(import_info, file_path)
+                        target_module_name = self.get_module_name(resolved_path)
+                        target_module = self.symbol_table.get(target_module_name)
 
-                        # Don't create dependencies for external modules
-                        if import_info.is_relative:
-                            target_module_name = self.get_module_name(resolved_path)
-                            target_module = self.symbol_table.get(target_module_name)
-
-                            if target_module:
-                                depends_query = """
-                                MATCH (source:MODULE { id: $source_id })
-                                MATCH (target:MODULE { id: $target_id })
-                                MERGE (source)-[:DEPENDS_ON]->(target)
-                                """
-                                session.run(depends_query, {
-                                    'source_id': source_module.node_id,
-                                    'target_id': target_module.node_id
-                                })
-                    except Exception as e:
-                        logger.warning(
-                            f"Error creating DEPENDS_ON relationship for {file_path} -> {import_info.module_path}: {str(e)}")
+                        if target_module:
+                            dependency_relationships.append({
+                                'source_id': source_module.node_id,
+                                'target_id': target_module.node_id
+                            })
+                except Exception as e:
+                    logger.debug(f"Error resolving import {file_path} -> {import_info.module_path}: {str(e)}")
+        
+        # Process in batches
+        for i in range(0, len(dependency_relationships), batch_size):
+            batch = dependency_relationships[i:i+batch_size]
+            try:
+                # Create batch of DEPENDS_ON relationships
+                batch_query = """
+                UNWIND $dependencies AS dep
+                MATCH (source:MODULE {id: dep.source_id})
+                MATCH (target:MODULE {id: dep.target_id})
+                MERGE (source)-[:DEPENDS_ON]->(target)
+                """
+                session.run(batch_query, {'dependencies': batch})
+                
+                logger.info(f"Created batch of {len(batch)} DEPENDS_ON relationships")
+            except Exception as e:
+                logger.warning(f"Error creating batch of DEPENDS_ON relationships: {str(e)}")
 
     def close(self):
         """Close the Neo4j driver."""
@@ -719,11 +845,11 @@ class JSCodebaseIndexer:
             if self.driver:
                 self.driver.close()
         except Exception as e:
-            logger.error(f"Error closing Neo4j connection: {str(e)}")
+            logger.error(f"Error closing connections: {str(e)}")
 
 
-class GitHubJSRepoProcessor:
-    """API-based processor for JavaScript GitHub repositories."""
+class GitHubRepoProcessor:
+    """Process GitHub repositories to create a knowledge graph."""
 
     def __init__(self, github_repo: str, github_token: str,
                  neo4j_uri: str, neo4j_user: str, neo4j_password: str,
@@ -749,9 +875,9 @@ class GitHubJSRepoProcessor:
         self.repo_metadata = {}
 
     def process(self):
-        """Process the GitHub repository and create a knowledge graph without cloning."""
+        """Process the GitHub repository and create a knowledge graph."""
         start_time = datetime.now()
-        logger.info(f"Starting JavaScript knowledge graph generation for {self.github_repo}")
+        logger.info(f"Starting knowledge graph generation for {self.github_repo}")
 
         try:
             # Initialize GitHub API client
@@ -789,10 +915,10 @@ class GitHubJSRepoProcessor:
             # Process all files in the repository
             self._process_repository_contents(repo)
 
-            # Create REEXPORTS and DEPENDS_ON edges
-            self.indexer.phase2_complete_edges()
+            # Create relationships
+            self.indexer.create_relationships()
 
-            # Add repository metadata to the graph
+            # Add repository metadata
             self._add_repo_metadata()
 
             end_time = datetime.now()
@@ -838,14 +964,44 @@ class GitHubJSRepoProcessor:
             logger.error(f"Error clearing existing data: {str(e)}")
 
     def _process_repository_contents(self, repo):
-        """Process all contents of the repository recursively."""
-        logger.info(f"Processing repository contents from branch: {self.branch}")
+        """Process all contents of the repository."""
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        
+        logger.info(f"Collecting files from repository: {self.github_repo}")
+        
+        # First collect all files
+        all_files = []
+        self._collect_files_to_process(repo, "", all_files)
+        
+        # Then process files in parallel
+        logger.info(f"Processing {len(all_files)} files...")
+        
+        # Process in batches to avoid GitHub API rate limits
+        batch_size = 50
+        max_workers = min(10, len(all_files))
+        
+        for i in range(0, len(all_files), batch_size):
+            batch = all_files[i:i+batch_size]
+            
+            with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                # Submit all tasks
+                future_to_file = {
+                    executor.submit(self._process_file, repo, file): file 
+                    for file in batch
+                }
+                
+                # Process as they complete
+                for future in as_completed(future_to_file):
+                    file = future_to_file[future]
+                    try:
+                        future.result()
+                    except Exception as e:
+                        logger.error(f"Error processing file {file.path}: {str(e)}")
+            
+            logger.info(f"Processed {min(i+batch_size, len(all_files))}/{len(all_files)} files")
 
-        # Process files recursively
-        self._process_directory(repo, "", "/")
-
-    def _process_directory(self, repo, path, module_path):
-        """Recursively process a directory in the repository."""
+    def _collect_files_to_process(self, repo, path, all_files):
+        """Recursively collect files to process from repository."""
         try:
             contents = repo.get_contents(path, ref=self.branch)
 
@@ -856,14 +1012,12 @@ class GitHubJSRepoProcessor:
             for content in contents:
                 if content.type == "dir":
                     # Skip node_modules and other common directories to exclude
-                    if content.name in ['node_modules', '.git', 'dist', 'build', 'out', '.next', '.nuxt', '.output']:
+                    if content.name in ['node_modules', '.git', 'dist', 'build', 'out', '.next', '.nuxt']:
                         logger.info(f"Skipping directory: {content.path}")
                         continue
 
-                    # Process subdirectory
-                    new_module_path = f"{module_path}.{content.name}" if module_path != "/" else content.name
-                    logger.debug(f"Processing directory: {content.path}")
-                    self._process_directory(repo, content.path, new_module_path)
+                    # Collect files from subdirectory
+                    self._collect_files_to_process(repo, content.path, all_files)
 
                 elif content.type == "file":
                     # Skip very large files
@@ -871,71 +1025,87 @@ class GitHubJSRepoProcessor:
                         logger.info(f"Skipping large file: {content.path} ({content.size} bytes)")
                         continue
 
-                    # Skip binary files and other files we don't want to index
+                    # Only process JS/TS and config files
                     file_extension = os.path.splitext(content.name)[1].lower()
-                    if file_extension in ['.jpg', '.jpeg', '.png', '.gif', '.svg', '.ico', '.woff', '.ttf', '.eot']:
-                        logger.debug(f"Skipping binary file: {content.path}")
-                        continue
-
-                    # Process the file based on its type
-                    logger.debug(f"Processing file: {content.path}")
-                    self._process_file(repo, content)
-
+                    if file_extension in self.indexer.js_extensions or file_extension in self.indexer.config_extensions:
+                        all_files.append(content)
+                    
         except GithubException as e:
-            logger.error(f"GitHub API error processing directory {path}: {str(e)}")
+            logger.error(f"GitHub API error scanning directory {path}: {str(e)}")
         except Exception as e:
-            logger.error(f"Error processing directory {path}: {str(e)}")
+            logger.error(f"Error scanning directory {path}: {str(e)}")
 
     def _process_file(self, repo, content_file):
-        """Process a single file from the repository based on its type."""
+        """Process a single file from the repository."""
         file_path = content_file.path
         file_extension = os.path.splitext(file_path)[1].lower()
 
         try:
-            # Get file content
+            # Skip common excluded files
+            if (
+                '.git/' in file_path or 
+                'node_modules/' in file_path or
+                'dist/' in file_path or
+                'build/' in file_path
+            ):
+                logger.debug(f"Skipping excluded file: {file_path}")
+                return
+            
+            # Get file content with better error handling
             try:
-                file_content = content_file.decoded_content.decode('utf-8')
-            except UnicodeDecodeError:
-                logger.info(f"Skipping binary file: {file_path}")
+                # Download raw content
+                raw_content = content_file.decoded_content
+                
+                # Try to decode the content
+                try:
+                    # First try with UTF-8 with BOM
+                    file_content = raw_content.decode('utf-8-sig') 
+                except UnicodeDecodeError:
+                    # Fallback to regular UTF-8
+                    try:
+                        file_content = raw_content.decode('utf-8')
+                    except UnicodeDecodeError:
+                        # Last resort: replace invalid characters
+                        file_content = raw_content.decode('utf-8', errors='replace')
+                        logger.warning(f"Replaced invalid characters in {file_path}")
+            except Exception as decode_err:
+                logger.info(f"Skipping file due to decoding issues: {file_path}: {str(decode_err)}")
                 return
 
             # Process based on file type
             if file_extension in self.indexer.js_extensions:
-                if file_extension in ['.ts', '.tsx']:
-                    self.indexer.process_typescript_file(file_content, file_path)
-                else:
-                    self.indexer.process_js_file(file_content, file_path)
-            elif file_extension in self.indexer.css_extensions:
-                self.indexer.process_css_file(file_content, file_path)
-            elif file_extension in self.indexer.template_extensions:
-                self.indexer.process_html_template_file(file_content, file_path)
-            elif file_extension == '.json':
-                self.indexer.process_json_file(file_content, file_path)
-            else:
-                self.indexer.process_non_js_file(file_content, file_path)
+                self.indexer.process_js_file(file_content, file_path)
+            elif file_extension in self.indexer.config_extensions:
+                self.indexer.process_config_file(file_content, file_path)
 
         except Exception as e:
             logger.error(f"Error processing file {file_path}: {str(e)}")
 
     def _add_repo_metadata(self):
-        """Add repository metadata to the graph."""
+        """Add repository metadata to the graph with correct schema properties."""
         try:
             # Connect to Neo4j
             with self.indexer.driver.session() as session:
-                # Add repository node with additional metadata
+                # Add repository node with schema-compliant properties
                 repo_id = str(uuid.uuid4())
                 properties = {
                     'id': repo_id,
                     'name': self.github_repo,
                     'url': f"https://github.com/{self.github_repo}",
                     'branch': self.branch,
-                    'indexed_at': datetime.now().isoformat()
+                    'indexed_at': datetime.now().isoformat(),
+                    'high-level documentation': self._generate_repo_documentation(),
+                    'file_count': 0,  # Will be updated in stats
+                    'last_updated': self.repo_metadata.get('updated_at'),
+                    'created_at': self.repo_metadata.get('created_at'),
+                    'language': self.repo_metadata.get('language', '')
                 }
 
-                # Add additional metadata from GitHub API
-                properties.update(self.repo_metadata)
+                # Add additional metadata
+                if 'forks_count' in self.repo_metadata:
+                    properties['forks'] = self.repo_metadata.get('forks_count')
 
-                # Create repository node with parameterized query
+                # Create repository node
                 query = """
                 CREATE (repo:REPOSITORY $props)
                 RETURN repo.id
@@ -952,29 +1122,57 @@ class GitHubJSRepoProcessor:
 
                 logger.info("Added repository metadata to the graph")
 
-                # Add some additional analytics information
-                stats_query = """
-                MATCH (r:REPOSITORY {id: $repo_id})
-                MATCH (r)-[:CONTAINS]->(m:MODULE)
-                WITH r, count(m) as moduleCount
-                MATCH (m:MODULE)-[:CONTAINS]->(c:CLASS)
-                WITH r, moduleCount, count(c) as classCount
-                MATCH (m:MODULE)-[:CONTAINS]->(f:FUNCTION)
-                WITH r, moduleCount, classCount, count(f) as functionCount
-                MATCH (c:CLASS)-[:HAS_METHOD]->(mt:METHOD)
-                WITH r, moduleCount, classCount, functionCount, count(mt) as methodCount
-                SET r.stats = {
-                    moduleCount: moduleCount,
-                    classCount: classCount,
-                    functionCount: functionCount,
-                    methodCount: methodCount,
-                    totalSymbols: moduleCount + classCount + functionCount + methodCount
-                }
+                # Update file count
+                update_stats_query = """
+                MATCH (r:REPOSITORY {id: $repo_id})-[:CONTAINS]->(m:MODULE)
+                WITH r, count(m) as file_count
+                SET r.file_count = file_count
                 """
-                session.run(stats_query, {'repo_id': repo_id})
+                session.run(update_stats_query, {'repo_id': repo_id})
 
         except Exception as e:
             logger.error(f"Error adding repository metadata: {e}")
+            
+    def _generate_repo_documentation(self):
+        """Generate high-level documentation for the repository."""
+        try:
+            doc_parts = []
+            
+            # Basic repository information
+            if self.repo_metadata.get('description'):
+                doc_parts.append(self.repo_metadata.get('description'))
+                
+            # Language information
+            if self.repo_metadata.get('language'):
+                doc_parts.append(f"Primary language: {self.repo_metadata.get('language')}.")
+                
+            # Repository statistics
+            stats = []
+            if self.repo_metadata.get('stars'):
+                stats.append(f"{self.repo_metadata.get('stars')} stars")
+            if self.repo_metadata.get('forks'):
+                stats.append(f"{self.repo_metadata.get('forks')} forks")
+                
+            if stats:
+                doc_parts.append(f"Repository statistics: {', '.join(stats)}.")
+                
+            # Add creation date
+            if self.repo_metadata.get('created_at'):
+                created_date = self.repo_metadata.get('created_at').split('T')[0]
+                doc_parts.append(f"Created on {created_date}.")
+                
+            # Combine all documentation parts
+            documentation = " ".join(doc_parts)
+            
+            # If we couldn't generate any documentation, provide a generic message
+            if not documentation:
+                documentation = f"Repository: {self.github_repo}"
+                
+            return documentation
+            
+        except Exception as e:
+            logger.error(f"Error generating repository documentation: {str(e)}")
+            return f"Repository: {self.github_repo}"
 
 
 def lambda_handler(event, context):
@@ -1015,7 +1213,7 @@ def lambda_handler(event, context):
 
     try:
         # Process the repository
-        processor = GitHubJSRepoProcessor(
+        processor = GitHubRepoProcessor(
             github_repo=github_repo,
             github_token=github_token,
             neo4j_uri=neo4j_uri,
@@ -1047,7 +1245,7 @@ if __name__ == "__main__":
     # Parse command-line arguments
     import argparse
 
-    parser = argparse.ArgumentParser(description='Process a JavaScript GitHub repository into a Neo4j knowledge graph.')
+    parser = argparse.ArgumentParser(description='Process a JavaScript/TypeScript GitHub repository into a Neo4j knowledge graph.')
     parser.add_argument('--repo', required=True, help='GitHub repository in format owner/repo')
     parser.add_argument('--token', help='GitHub API token (or set GITHUB_TOKEN env var)')
     parser.add_argument('--uri', help='Neo4j URI (e.g., bolt://localhost:7687) (or set NEO4J_URI env var)')
@@ -1076,7 +1274,7 @@ if __name__ == "__main__":
             "Neo4j credentials are required. Provide as arguments or set NEO4J_URI, NEO4J_USER, and NEO4J_PASSWORD environment variables.")
 
     # Process the repository
-    processor = GitHubJSRepoProcessor(
+    processor = GitHubRepoProcessor(
         github_repo=args.repo,
         github_token=github_token,
         neo4j_uri=neo4j_uri,
