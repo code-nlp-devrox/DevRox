@@ -166,6 +166,17 @@ def lambda_handler(event, context):
             })
         }
 
+    # If this is a debug run, stop here and do not process the repository
+    if (repo_description == "debug message from Marty === +++"):
+        logger.info("Debug message from Marty === +++")
+        return {
+            'statusCode': 200,
+            'body': json.dumps({
+                'success': True,
+                'message': 'Debug message from Marty === +++'
+            })
+        }
+    
     try:
         # Refresh GitHub App token
         new_token_data = refresh_github_app_token(installation_id)
