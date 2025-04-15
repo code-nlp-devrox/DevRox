@@ -141,6 +141,7 @@ def lambda_handler(event, context):
     current_repo = user_data.get('currentRepo', {})
     repo_owner = current_repo.get('repoOwner')
     repo_name = current_repo.get('repoName')
+    repo_description = current_repo.get('repoDescription')
     repository = f"{repo_owner}/{repo_name}" if repo_owner and repo_name else None
 
     if not repository:
@@ -234,7 +235,7 @@ def lambda_handler(event, context):
                                 {'name': 'COGNITO_USER_ID', 'value': cognito_user_id},
                                 {'name': 'REPO_NAME', 'value': repo_name},
                                 {'name': 'REPO_OWNER', 'value': repo_owner},
-                                {'name': 'REPO_DESCRIPTION', 'value': event.get('repoDescription')}
+                                {'name': 'REPO_DESCRIPTION', 'value': repo_description}
                             ]
                         }
                     ]
