@@ -77,7 +77,7 @@ def main():
                         s3_client,
                         s3_bucket,
                         s3_prefix,
-                        codebase_path  # Pass the codebase root so we can compute relative paths
+                        codebase_path
                     )
                 )
 
@@ -94,7 +94,8 @@ def main():
         logger.info(f"Total files processed so far: {len(processed_files)}")
 
     logger.info(f"Documentation generation complete. Total files processed: {len(processed_files)}")
-
+    
+    index_module_documentation()
     # Trigger Lambda function after processing is complete
     try:
         lambda_client = boto3.client('lambda', region_name='us-east-1')
@@ -112,7 +113,7 @@ def main():
         logger.error(f"Error triggering Lambda function: {e}", exc_info=True)
 
     logger.info("Indexing Filewise Documentation")
-    index_module_documentation()
+    
 
     driver.close()
 
