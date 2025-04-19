@@ -1,6 +1,6 @@
 import concurrent.futures
 from langchain_anthropic import ChatAnthropic
-from typing import List, Annotated, Optional
+from typing import List, Annotated, Optional, Dict
 from pydantic import BaseModel, Field
 import operator
 from langgraph.graph import START, END, StateGraph
@@ -10,6 +10,10 @@ from langgraph.graph import MessagesState
 from langchain_core.messages import merge_message_runs
 from codegraph.chatbot.src.bot.reflection_bot import get_bot
 from codegraph.codegraph.config import get_openai_llm
+from neo4j import GraphDatabase
+import os
+import re
+import math
 
 
 class Analyst(BaseModel):
@@ -214,6 +218,33 @@ class STORMWorkflow:
         self.thread = {"configurable": {"thread_id": "my-thread", "recursion_limit": 10000}}
         self.llm = get_openai_llm()
 
+        # Add file content analyst
+        self.file_content_analyst = Analyst(
+            role="File Content Specialist",
+            question_instructions=(
+                f"""You are a File Content Specialist tasked with understanding the structure and implementation details of a specific file in the codebase. You are talking to an expert on the codebase.
+
+Context:
+High Level Description of the codebase: {topic}
+You need to analyze the following file path: {file_path}
+Focus: Your main focus is to understand what this file does, its key components, and how these components interact.
+
+Begin by introducing yourself as a File Content Specialist, then ask one single, concise, and focused question. Your questions should address the following aspects:
+
+- **File Purpose:** Understand the overall purpose and functionality of the file.
+- **Key Components:** Identify the main classes, functions, and data structures defined in the file.
+- **Implementation Logic:** Understand the core algorithms and business logic implemented.
+- **Usage Patterns:** Determine how the components in this file are intended to be used.
+- **Architectural Decisions:** Understand why certain design choices were made in the implementation.
+
+Make sure to include the file path in every question you ask. The expert needs to know the file path to answer your question accurately.
+
+Once you have gathered enough information, end your questions with: "Thank you so much for your help!" If the expert system is having trouble generating a response and asking to rephrase the question, ask the same question in a new manner or try asking a new question.
+
+Return only this single question."""
+            )
+        )
+
         # Original analyst for relationship documentation
         self.relationship_analyst = Analyst(
             role="Relationship Documentation Engineer",
@@ -280,7 +311,10 @@ Focus: Your main focus is to evaluate code documentation quality and identify ma
 Begin by introducing yourself as a Code Maintainability Engineer, then ask one single, concise, and focused question. Your questions should address the following aspects:
 
 - **Documentation Quality:** Check if all classes, methods, and functions have appropriate docstrings that explain purpose, parameters, and return values.
-- **Code Complexity:** Identify any overly complex methods or functions that could benefit from refactoring.
+- **Code Complexity:** Identify any overly complex methods or functions that could benefit from refactoring. Specifically analyze:
+  - **Cyclomatic Complexity:** Measure and evaluate the number of independent paths through the code (defined as the number of decisions in the code plus one). Identify methods with a complexity score above 10, which may indicate need for refactoring.
+  - **Nested Loops and Conditionals:** Find areas with deeply nested logic that reduce readability.
+  - **Function/Method Length:** Identify overly long functions that may be doing too much.
 - **Naming Conventions:** Evaluate if variable and function names clearly communicate their purpose.
 - **Code Organization:** Assess if the code follows a logical structure and separation of concerns.
 - **Technical Debt:** Identify areas with potential technical debt, such as duplicate code, hardcoded values, or TODO comments.
@@ -298,6 +332,14 @@ Return only this single question."""
         self.relationship_interview_graph = self._create_interview_graph()
         self.test_coverage_interview_graph = self._create_interview_graph()
         self.maintainability_interview_graph = self._create_interview_graph()
+        self.file_content_interview_graph = self._create_interview_graph()
+
+        # Initialize the complexity calculator
+        self.complexity_calculator = FileComplexityCalculator()
+        
+        # Calculate dynamic interview turns based on file complexity
+        self.interview_turns = self.complexity_calculator.determine_interview_turns(file_path)
+        print(f"Dynamic interview turns: {self.interview_turns}")
 
     def _create_interview_graph(self):
         """Create an interview graph"""
@@ -310,26 +352,37 @@ Return only this single question."""
         relationship_thread = {"configurable": {"thread_id": "relationship-thread", "recursion_limit": 10000}}
         test_coverage_thread = {"configurable": {"thread_id": "test-coverage-thread", "recursion_limit": 10000}}
         maintainability_thread = {"configurable": {"thread_id": "maintainability-thread", "recursion_limit": 10000}}
+        file_content_thread = {"configurable": {"thread_id": "file-content-thread", "recursion_limit": 10000}}
 
-        # Define interview configurations
+        # Define interview configurations with dynamic turn counts
         interviews = [
+            {
+                "name": "File Content Interview",
+                "graph": self.file_content_interview_graph,
+                "analyst": self.file_content_analyst,
+                "thread": file_content_thread,
+                "max_turns": self.interview_turns.get("file_content", 2)
+            },
             {
                 "name": "Relationship Documentation Interview",
                 "graph": self.relationship_interview_graph,
                 "analyst": self.relationship_analyst,
-                "thread": relationship_thread
+                "thread": relationship_thread,
+                "max_turns": self.interview_turns.get("relationship", 4)
             },
             {
                 "name": "Test Coverage Interview",
                 "graph": self.test_coverage_interview_graph,
                 "analyst": self.test_coverage_analyst,
-                "thread": test_coverage_thread
+                "thread": test_coverage_thread,
+                "max_turns": self.interview_turns.get("test_coverage", 2)
             },
             {
                 "name": "Maintainability Interview",
                 "graph": self.maintainability_interview_graph,
                 "analyst": self.maintainability_analyst,
-                "thread": maintainability_thread
+                "thread": maintainability_thread,
+                "max_turns": self.interview_turns.get("maintainability", 2)
             }
         ]
 
@@ -342,7 +395,8 @@ Return only this single question."""
                     self._run_interview,
                     interview["graph"],
                     interview["analyst"],
-                    interview["thread"]
+                    interview["thread"],
+                    interview["max_turns"]
                 ): interview
                 for interview in interviews
             }
@@ -355,18 +409,26 @@ Return only this single question."""
         # Collect sections from each interview - check for either .values() method or .get() method
         try:
             # First try the original .values() approach
+            file_content_sections = self.file_content_interview_graph.get_state(file_content_thread).values['sections']
             relationship_sections = self.relationship_interview_graph.get_state(relationship_thread).values['sections']
             test_coverage_sections = self.test_coverage_interview_graph.get_state(test_coverage_thread).values['sections']
             maintainability_sections = self.maintainability_interview_graph.get_state(maintainability_thread).values['sections']
         except (TypeError, AttributeError):
             print("No interview state to retrieve - check logs")
+            file_content_sections = []
+            relationship_sections = []
+            test_coverage_sections = []
+            maintainability_sections = []
 
         # Combine all sections
-        all_sections = relationship_sections + test_coverage_sections + maintainability_sections
+        all_sections = file_content_sections + relationship_sections + test_coverage_sections + maintainability_sections
 
         print("--Generating Final Report with Direct LLM Call--")
         final_report = self._generate_final_file_report(all_sections)
         print("--Final Report Generated--")
+        
+        # Close the complexity calculator
+        self.complexity_calculator.close()
 
         return final_report
 
@@ -381,20 +443,22 @@ Return only this single question."""
         High Level Description of the codebase: {self.topic}
         File Path: {self.file_path}
 
-        You have been provided with analysis from three different specialists:
-        1. A Relationship Documentation Engineer who documented how the file fits in the codebase and its dependencies
-        2. A Test Coverage Analyst who evaluated if all components have adequate test coverage
-        3. A Code Maintainability Engineer who assessed documentation quality and maintainability issues
+        You have been provided with analysis from four different specialists:
+        1. A File Content Specialist who analyzed what the file does and its key components
+        2. A Relationship Documentation Engineer who documented how the file fits in the codebase and its dependencies
+        3. A Test Coverage Analyst who evaluated if all components have adequate test coverage
+        4. A Code Maintainability Engineer who assessed documentation quality and maintainability issues
 
         Please compile a well-structured, cohesive report that includes:
 
         1. An introduction summarizing the file and its role in the codebase
-        2. A section on file relationships and dependencies
-        3. A section on test coverage assessment with clear recommendations for improvement
-        4. A section on code documentation quality and maintainability with actionable suggestions
-        5. A conclusion with overall assessment and prioritized recommendations
+        2. A section describing the file's content, structure, and key components
+        3. A section on file relationships and dependencies
+        4. A section on test coverage assessment with clear recommendations for improvement
+        5. A section on code documentation quality and maintainability with actionable suggestions
+        6. A conclusion with overall assessment and prioritized recommendations
 
-        Format your report with clear headings, bullet points for recommendations, and code examples where relevant. Keep all details from all three reports. It should be a large, detailed final refined report.
+        Format your report with clear headings, bullet points for recommendations, and code examples where relevant. Keep all details from all four reports. It should be a large, detailed final refined report.
 
         Source material:
         {formatted_sections}"""
@@ -412,13 +476,13 @@ Return only this single question."""
 
         return final_report.content
 
-    def _run_interview(self, graph, analyst, thread):
+    def _run_interview(self, graph, analyst, thread, max_turns=6):
         """Run a single interview with the specified analyst"""
         # Create initial state for the interview
         initial_state = {
             "analyst": analyst,
             "topic": self.topic,
-            "max_num_turns": 6,
+            "max_num_turns": max_turns,
             "messages": [],
             "references": {},
             "context": [],
@@ -427,7 +491,7 @@ Return only this single question."""
         }
 
         # Print start of this interview
-        print(f"--Running {analyst.role} Interview--")
+        print(f"--Running {analyst.role} Interview with {max_turns} max turns--")
 
         # Run the interview
         for event in graph.stream(
@@ -439,3 +503,324 @@ Return only this single question."""
             print(f"  Node: {node_name}")
 
         print(f"--Completed {analyst.role} Interview--")
+
+
+class FileComplexityCalculator:
+    """Calculates complexity metrics for files in the codebase using Neo4j data"""
+    
+    def __init__(self):
+        """Initialize the complexity calculator with Neo4j connection"""
+        try:
+            self.driver = GraphDatabase.driver(
+                os.environ['NEO4J_URI'],
+                auth=(os.environ['NEO4J_USER'], os.environ['NEO4J_PASSWORD'])
+            )
+            self._verify_connection()
+        except Exception as e:
+            print(f"Failed to initialize Neo4j connection for complexity analysis: {e}")
+            self.driver = None
+    
+    def _verify_connection(self):
+        """Verify database connection is working"""
+        try:
+            with self.driver.session() as session:
+                session.run("RETURN 1")
+        except Exception as e:
+            print(f"Database connection test failed: {e}")
+            raise
+    
+    def calculate_file_complexity(self, file_path: str) -> Dict:
+        """
+        Calculate complexity metrics for a specific file
+        
+        Args:
+            file_path: The path of the file to analyze
+            
+        Returns:
+            Dictionary with complexity metrics
+        """
+        if not self.driver:
+            return self._fallback_complexity(file_path)
+        
+        try:
+            with self.driver.session() as session:
+                # Query Neo4j for file module data
+                query = """
+                MATCH (m:MODULE {file_path: $file_path})
+                RETURN m.file_path AS file_path,
+                       m.code AS code,
+                       size((m)-[:DEPENDS_ON]->()) AS dependencies_count,
+                       size(()-->(m)) AS dependents_count
+                """
+                result = session.run(query, {"file_path": file_path})
+                record = result.single()
+                
+                if not record:
+                    return self._fallback_complexity(file_path)
+                
+                code = record["code"] or ""
+                dependencies = record["dependencies_count"] or 0
+                dependents = record["dependents_count"] or 0
+                
+                # Calculate metrics
+                metrics = self._calculate_code_metrics(code)
+                metrics.update({
+                    "dependencies_count": dependencies,
+                    "dependents_count": dependents,
+                    "dependency_ratio": dependents / max(dependencies, 1)
+                })
+                
+                # Get method complexities
+                method_complexities = self._get_method_complexities(session, file_path)
+                metrics["method_complexities"] = method_complexities
+                
+                # Calculate a normalized complexity score (0-100)
+                metrics["complexity_score"] = self._calculate_complexity_score(metrics)
+                
+                return metrics
+                
+        except Exception as e:
+            print(f"Error calculating complexity for {file_path}: {e}")
+            return self._fallback_complexity(file_path)
+    
+    def _get_method_complexities(self, session, file_path):
+        """Get cyclomatic complexity for individual methods"""
+        try:
+            # Query for methods/functions in this file
+            query = """
+            MATCH (m:MODULE {file_path: $file_path})
+            OPTIONAL MATCH (m)-[:CONTAINS]->(func:FUNCTION)
+            OPTIONAL MATCH (m)-[:CONTAINS]->(cls:CLASS)-[:HAS_METHOD]->(method:METHOD)
+            WITH collect(func) + collect(method) AS code_units
+            UNWIND code_units AS unit
+            RETURN unit.name AS name, unit.code AS code
+            """
+            
+            results = session.run(query, {"file_path": file_path})
+            
+            method_complexities = []
+            for record in results:
+                name = record["name"]
+                code = record["code"] or ""
+                
+                if code:
+                    complexity = self._estimate_cyclomatic_complexity(code)
+                    method_complexities.append({
+                        "name": name,
+                        "code_length": len(code.splitlines()),
+                        "cyclomatic_complexity": complexity
+                    })
+            
+            return sorted(method_complexities, key=lambda x: x["cyclomatic_complexity"], reverse=True)
+            
+        except Exception as e:
+            print(f"Error getting method complexities: {e}")
+            return []
+    
+    def _estimate_cyclomatic_complexity(self, code):
+        """
+        Estimate cyclomatic complexity for a code snippet
+        Formula: Cyclomatic Complexity = E - N + 2P where:
+        - E = number of edges
+        - N = number of nodes
+        - P = number of connected components (usually 1)
+        
+        Simplified as: 1 + decision points
+        """
+        # Count decision points in code
+        decision_patterns = [
+            r'\bif\b',          # if statements
+            r'\belse if\b',     # else if statements
+            r'\belif\b',        # Python elif
+            r'\bcase\b',        # switch/case
+            r'\bcatch\b',       # try/catch
+            r'\bwhile\b',       # while loops
+            r'\bfor\b',         # for loops
+            r'\b&&\b',          # logical AND
+            r'\|\|',            # logical OR
+            r'\?',              # ternary operator
+            r'\band\b',         # Python 'and'
+            r'\bor\b'           # Python 'or'
+        ]
+        
+        # Count decisions
+        decision_count = 0
+        for pattern in decision_patterns:
+            matches = re.findall(pattern, code)
+            decision_count += len(matches)
+        
+        # Calculate complexity (1 + decision points)
+        return 1 + decision_count
+    
+    def _calculate_code_metrics(self, code):
+        """Calculate various code metrics from source code"""
+        if not code:
+            return {
+                "lines_of_code": 0,
+                "empty_lines": 0,
+                "comment_lines": 0,
+                "avg_line_length": 0,
+                "max_line_length": 0,
+                "nesting_depth": 0
+            }
+        
+        lines = code.splitlines()
+        total_lines = len(lines)
+        
+        # Count empty lines
+        empty_lines = sum(1 for line in lines if not line.strip())
+        
+        # Count comment lines (simple heuristic)
+        comment_lines = sum(1 for line in lines if line.strip().startswith(('#', '//', '/*', '*')))
+        
+        # Line length metrics
+        line_lengths = [len(line) for line in lines if line.strip()]
+        avg_line_length = sum(line_lengths) / max(len(line_lengths), 1)
+        max_line_length = max(line_lengths) if line_lengths else 0
+        
+        # Estimate max nesting depth
+        max_nesting = self._estimate_max_nesting(code)
+        
+        return {
+            "lines_of_code": total_lines,
+            "empty_lines": empty_lines,
+            "comment_lines": comment_lines,
+            "avg_line_length": avg_line_length,
+            "max_line_length": max_line_length,
+            "nesting_depth": max_nesting
+        }
+    
+    def _estimate_max_nesting(self, code):
+        """Estimate maximum nesting depth in code"""
+        lines = code.splitlines()
+        max_indent = 0
+        current_indent = 0
+        
+        for line in lines:
+            if not line.strip():
+                continue
+                
+            # Count leading spaces/tabs
+            indent = len(line) - len(line.lstrip())
+            
+            # Approximate indent level (assuming 4 spaces per level)
+            indent_level = indent // 4
+            
+            if indent_level > max_indent:
+                max_indent = indent_level
+        
+        return max_indent
+    
+    def _calculate_complexity_score(self, metrics):
+        """Calculate normalized complexity score (0-100) from metrics"""
+        scores = []
+        
+        # Score based on lines of code (more lines = higher complexity)
+        loc = metrics["lines_of_code"]
+        loc_score = min(100, (loc / 1000) * 100)  # 1000+ lines = max score
+        scores.append(loc_score * 0.15)  # 15% weight
+        
+        # Score based on nesting depth
+        nesting = metrics["nesting_depth"]
+        nesting_score = min(100, (nesting / 5) * 100)  # 5+ levels = max score
+        scores.append(nesting_score * 0.2)  # 20% weight
+        
+        # Score based on method complexity
+        method_scores = [min(100, (m["cyclomatic_complexity"] / 15) * 100) for m in metrics.get("method_complexities", [])]
+        avg_method_score = sum(method_scores) / max(len(method_scores), 1)
+        scores.append(avg_method_score * 0.4)  # 40% weight
+        
+        # Score based on dependency complexity
+        dependency_score = min(100, (metrics["dependencies_count"] + metrics["dependents_count"]) * 5)
+        scores.append(dependency_score * 0.25)  # 25% weight
+        
+        # Calculate final score
+        return sum(scores)
+    
+    def _fallback_complexity(self, file_path):
+        """Return fallback complexity when Neo4j is not available"""
+        return {
+            "lines_of_code": 0,
+            "complexity_score": 50,  # Default medium complexity
+            "method_complexities": [],
+            "dependencies_count": 0,
+            "dependents_count": 0,
+            "dependency_ratio": 1.0,
+            "error": "Could not calculate complexity: Neo4j connection unavailable"
+        }
+    
+    def relative_file_complexity(self, file_paths):
+        """
+        Calculate relative complexity of files compared to each other
+        
+        Args:
+            file_paths: List of file paths to compare
+            
+        Returns:
+            Dictionary mapping file paths to their relative complexity rank (1-5)
+        """
+        # Calculate complexity for each file
+        complexities = {}
+        for file_path in file_paths:
+            metrics = self.calculate_file_complexity(file_path)
+            complexities[file_path] = metrics["complexity_score"]
+        
+        # Rank files by complexity
+        sorted_files = sorted(complexities.items(), key=lambda x: x[1])
+        
+        # Divide into 5 complexity levels
+        num_files = len(sorted_files)
+        if num_files <= 5:
+            # Simple case: each file gets its own rank
+            ranks = {file: rank + 1 for rank, (file, _) in enumerate(sorted_files)}
+        else:
+            # Group files into 5 complexity ranks
+            ranks = {}
+            for i, (file, _) in enumerate(sorted_files):
+                # Calculate rank (1-5) based on position in sorted list
+                rank = min(5, max(1, int((i / num_files) * 5) + 1))
+                ranks[file] = rank
+        
+        return ranks
+    
+    def determine_interview_turns(self, file_path, min_turns=2, max_turns=6):
+        """
+        Determine number of interview turns based on file complexity
+        
+        Args:
+            file_path: Path to the file
+            min_turns: Minimum number of turns
+            max_turns: Maximum number of turns
+            
+        Returns:
+            Dictionary with recommended turn counts for each analyst
+        """
+        # Calculate file complexity
+        metrics = self.calculate_file_complexity(file_path)
+        complexity_score = metrics["complexity_score"]
+        
+        # Normalize complexity to 0-1 range
+        normalized_complexity = min(1.0, complexity_score / 100)
+        
+        # Calculate turns for each analyst type
+        turns = {
+            # File content analyst: 2-3 questions based on complexity
+            "file_content": min_turns if normalized_complexity < 0.5 else min_turns + 1,
+            
+            # Relationship analyst: 2-6 questions based on complexity and dependencies
+            "relationship": min(max_turns, 
+                             int(min_turns + math.ceil(normalized_complexity * (max_turns - min_turns)))),
+            
+            # Test coverage analyst: 2-3 questions based on complexity
+            "test_coverage": min_turns if normalized_complexity < 0.6 else min_turns + 1,
+            
+            # Maintainability analyst: 2-4 questions based on complexity
+            "maintainability": min(4, min_turns + int(normalized_complexity * 3))
+        }
+        
+        return turns
+    
+    def close(self):
+        """Close Neo4j connection"""
+        if self.driver:
+            self.driver.close()
