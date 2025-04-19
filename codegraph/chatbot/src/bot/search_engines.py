@@ -40,22 +40,72 @@ logging.basicConfig(level=logging.INFO)
 class CypherSearchEngine:
     """
     Implements Cypher-based graph search.
-    Now uses an LLM (ChatAnthropic) call to generate multiple bite-sized Cypher queries.
+    Uses BM25 and vector search to retrieve relevant file paths first,
+    then generates targeted Cypher queries that focus on these relevant files.
     """
 
     def __init__(self, llm: ChatAnthropic):
         self.llm = llm
+        self.bm25_engine = BM25SearchEngine()
+        self.vector_engine = VectorSearchEngine()
 
-    def generate_cypher_queries(self, query: str) -> List[str]:
+    def get_relevant_files(self, query: str, max_files: int = 10) -> List[str]:
+        """
+        Use both BM25 and vector search to identify relevant files 
+        for the given query.
+        """
+        relevant_files = set()
+        
+        # Get files from BM25 search
         try:
+            bm25_results = self.bm25_engine.search(query, max_results=max_files)
+            for result in bm25_results:
+                if hasattr(result, 'source') and result.source and 'error' not in result.source.lower():
+                    relevant_files.add(result.source)
+                    
+                # Also check metadata file_path
+                metadata = getattr(result, 'metadata', {}) or {}
+                if metadata.get('file_path'):
+                    relevant_files.add(metadata['file_path'])
+        except Exception as e:
+            logger.error(f"Error in BM25 search for relevant files: {e}")
+            
+        # Get files from vector search
+        try:
+            vector_results = self.vector_engine.search(query, top_k=max_files)
+            for result in vector_results:
+                if result.get('file_path'):
+                    relevant_files.add(result['file_path'])
+        except Exception as e:
+            logger.error(f"Error in vector search for relevant files: {e}")
+            
+        logger.info(f"Found {len(relevant_files)} relevant files for Cypher queries")
+        return list(relevant_files)
+
+    def generate_cypher_queries(self, query: str, relevant_files: List[str] = None) -> List[str]:
+        try:
+            # If we have relevant files, include them in the prompt
+            files_context = ""
+            if relevant_files and len(relevant_files) > 0:
+                files_str = "\n".join([f"- {file}" for file in relevant_files[:10]])
+                files_context = f"""
+Based on preliminary analysis, these files are most relevant to the query:
+{files_str}
+
+Focus your Cypher queries on exploring these files and their relationships.
+"""
+            
             prompt = f"""
 You are an expert Neo4j developer. Given the following query about a codebase:
 {query}
 
+{files_context}
 Generate exactly 4 concise Cypher queries, one per line with no additional commentary.
 
 You are generating queries for a knowledge graph with the following schema:
 {SCHEMA_INFO}
+
+If specific files were provided, make sure at least 2 queries directly reference or filter by these file paths.
 
 Output only the queries.
 """
@@ -65,14 +115,37 @@ Output only the queries.
             return queries
         except Exception as e:
             logger.error(f"Error generating Cypher queries: {e}")
-            # Return simple fallback query in case of error
-            return ["MATCH (n) RETURN n LIMIT 5"]
+            
+            # Create a fallback query that uses the relevant files if available
+            if relevant_files and len(relevant_files) > 0:
+                fallback_query = "MATCH (m:MODULE) WHERE m.file_path IN $file_paths RETURN m.file_path, m.code LIMIT 5"
+                return [fallback_query]
+            else:
+                # Simple fallback query in case of error
+                return ["MATCH (n) RETURN n LIMIT 5"]
 
     def search(self, query: str) -> List[SearchResult]:
-        queries = self.generate_cypher_queries(query)
+        # First get relevant files using BM25 and vector search
+        relevant_files = self.get_relevant_files(query)
+        
+        # Generate Cypher queries that focus on the relevant files
+        queries = self.generate_cypher_queries(query, relevant_files)
+        
         results = []
         with ThreadPoolExecutor(max_workers=2) as executor:
-            future_to_query = {executor.submit(text_to_cypher, {"query": q}): q for q in queries}
+            future_to_query = {}
+            
+            for q in queries:
+                # For queries that use file paths parameter, add it
+                if "$file_paths" in q and relevant_files:
+                    # Create a parameter dict with the file paths
+                    params = {"query": q, "params": {"file_paths": relevant_files}}
+                    future = executor.submit(text_to_cypher, params)
+                else:
+                    future = executor.submit(text_to_cypher, {"query": q})
+                    
+                future_to_query[future] = q
+                
             for future in as_completed(future_to_query):
                 q = future_to_query[future]
                 try:
@@ -81,7 +154,7 @@ Output only the queries.
                         results.append(SearchResult(
                             source="cypher",
                             content=res.content,
-                            metadata={"query": q}
+                            metadata={"query": q, "relevant_files": relevant_files[:5] if relevant_files else []}
                         ))
                 except Exception as e:
                     logger.error(f"Cypher search failed for query '{q}': {e}")
@@ -91,7 +164,7 @@ Output only the queries.
             results.append(SearchResult(
                 source="cypher_fallback",
                 content="No results found in knowledge graph.",
-                metadata={"query": query, "error": "All queries failed"}
+                metadata={"query": query, "error": "All queries failed", "relevant_files": relevant_files[:5] if relevant_files else []}
             ))
 
         return results
@@ -196,69 +269,6 @@ class CodeVectorSearchEngine:
                 content=f"Vector search failed: {str(e)}",
                 metadata={"error": str(e)}
             )]
-
-
-class VectorSearchEngine:
-    def __init__(self):
-        try:
-            self.pc = Pinecone(api_key=os.environ.get("PINECONE_API_KEY", ""))
-
-            # We now unify everything under one index: "codegraph"
-            index_name = "codegraph-code"
-            if index_name not in self.pc.list_indexes().names():
-                # In case the index wasn't created yet
-                self.pc.create_index(
-                    name=index_name,
-                    dimension=1536,  # Dimension for your chosen embedding model
-                    metric="cosine",
-                    spec=ServerlessSpec(
-                        cloud=os.environ.get("PINECONE_CLOUD", "aws"),
-                        region=os.environ.get("PINECONE_REGION", "us-east-1")
-                    )
-                )
-            self.index = self.pc.Index(index_name)
-            self.is_available = True
-        except Exception as e:
-            logger.error(f"Failed to initialize Pinecone: {e}")
-            self.is_available = False
-
-    def search(self, query: str, top_k: int = 5) -> List[Dict[str, Any]]:
-        if not self.is_available:
-            logger.error("Pinecone is not available, skipping vector search")
-            return []
-
-        try:
-            logger.info(f"Generating embedding for query: {query}")
-            query_embedding = get_embeddings_openai([query])[0]
-
-            logger.info("Querying Pinecone index...")
-            results = self.index.query(
-                vector=query_embedding,
-                top_k=top_k,  # This is now controlled by the parameter
-                include_metadata=True
-            )
-
-            logger.info(f"Raw Pinecone results: {results}")
-
-            modules = []
-            for match in results.matches:
-                metadata = match.metadata
-                logger.info(f"Match metadata: {metadata}")
-
-                modules.append({
-                    'file_path': metadata.get('file_path', ''),
-                    # We now retrieve the actual code or docs from 'document'
-                    'text': metadata.get('document', ''),
-                    'score': match.score,
-                    'has_code': metadata.get('has_code', False),
-                    'has_documentation': metadata.get('has_documentation', False)
-                })
-
-            logger.info(f"Processed {len(modules)} results with content")
-            return modules
-        except Exception as e:
-            logger.error(f"Vector search failed: {str(e)}", exc_info=True)
-            return []
 
 
 class BM25SearchEngine:

@@ -1,5 +1,7 @@
 import os
 from dotenv import load_dotenv
+from langchain_anthropic import ChatAnthropic
+from langchain_openai import ChatOpenAI
 
 load_dotenv()
 
@@ -14,6 +16,161 @@ OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 LANGCHAIN_TRACING_V2 = os.getenv("LANGCHAIN_TRACING_V2")
 TOKENIZERS_PARALLELISM=True
 retrieval_error_str = "Having trouble retrieving relevant context from Knowledge Graph for this question. Please ask a different question to broaden your understanding of the file."
+
+# Default LLM provider to use - can be set as environment variable
+DEFAULT_LLM_PROVIDER = os.getenv("DEFAULT_LLM_PROVIDER", "anthropic").lower()
+
+# Default LLM configuration for Anthropic Claude
+DEFAULT_CLAUDE_MODEL = "claude-3-5-sonnet-20240620"
+DEFAULT_CLAUDE_TEMPERATURE = 0
+DEFAULT_CLAUDE_MAX_TOKENS = 8000
+
+# Default LLM configuration for OpenAI
+DEFAULT_OPENAI_MODEL = "gpt-4.1-mini"
+DEFAULT_OPENAI_TEMPERATURE = 0
+DEFAULT_OPENAI_MAX_TOKENS = None
+DEFAULT_OPENAI_TIMEOUT = None
+DEFAULT_OPENAI_MAX_RETRIES = 2
+
+def get_llm_attribute(llm, attr_name, default="Not available"):
+    """
+    Safely get an attribute from an LLM object, with fallback to default value.
+    Handles different attribute locations between ChatOpenAI and ChatAnthropic.
+    
+    Args:
+        llm: The LLM instance
+        attr_name: The name of the attribute to access
+        default: Default value to return if attribute is not found
+        
+    Returns:
+        The attribute value or the default value
+    """
+    try:
+        return getattr(llm, attr_name)
+    except (AttributeError, TypeError):
+        # For ChatOpenAI, some attributes might be in client configuration
+        if isinstance(llm, ChatOpenAI) and hasattr(llm, 'client'):
+            try:
+                # Try to access from client configuration if available
+                return getattr(llm.client, attr_name, default)
+            except (AttributeError, TypeError):
+                pass
+        return default
+
+def get_model_name(llm):
+    """
+    Get the model name from either ChatAnthropic or ChatOpenAI instance.
+    This handles the difference in attribute naming between the two LLM providers.
+    
+    Args:
+        llm: Either a ChatAnthropic or ChatOpenAI instance
+        
+    Returns:
+        str: The name of the model being used
+    """
+    if isinstance(llm, ChatAnthropic):
+        return llm.model
+    elif isinstance(llm, ChatOpenAI):
+        return llm.model_name
+    else:
+        return "Unknown model"
+
+def get_llm(model_name=None, temperature=None, max_tokens=None, provider=None, **kwargs):
+    """
+    Unified LLM factory function that creates and returns an LLM instance based on the specified
+    provider or the default provider from environment variables.
+    
+    Args:
+        model_name (str): The name of the model to use
+        temperature (float): The temperature parameter for generation (0-1)
+        max_tokens (int): The maximum number of tokens to generate
+        provider (str): 'anthropic' or 'openai' to specify which provider to use
+        **kwargs: Additional keyword arguments to pass to the specific provider's function
+        
+    Returns:
+        An LLM instance (either ChatAnthropic or ChatOpenAI)
+    """
+    # Determine which provider to use
+    provider = provider or DEFAULT_LLM_PROVIDER
+    
+    if provider == "anthropic":
+        return get_claude_llm(
+            model_name=model_name or DEFAULT_CLAUDE_MODEL,
+            temperature=temperature if temperature is not None else DEFAULT_CLAUDE_TEMPERATURE,
+            max_tokens=max_tokens or DEFAULT_CLAUDE_MAX_TOKENS,
+            **kwargs
+        )
+    elif provider == "openai":
+        return get_openai_llm(
+            model_name=model_name or DEFAULT_OPENAI_MODEL,
+            temperature=temperature if temperature is not None else DEFAULT_OPENAI_TEMPERATURE,
+            max_tokens=max_tokens,  # allow None as valid value
+            **kwargs
+        )
+    else:
+        raise ValueError(f"Unsupported LLM provider: {provider}. Use 'anthropic' or 'openai'.")
+
+def get_claude_llm(model_name=DEFAULT_CLAUDE_MODEL, temperature=DEFAULT_CLAUDE_TEMPERATURE, max_tokens=DEFAULT_CLAUDE_MAX_TOKENS):
+    """
+    Creates and returns a configured ChatAnthropic instance with the specified parameters.
+    
+    Args:
+        model_name (str): The name of the Claude model to use
+        temperature (float): The temperature parameter for generation (0-1)
+        max_tokens (int): The maximum number of tokens to generate
+        
+    Returns:
+        ChatAnthropic: A configured ChatAnthropic instance
+    """
+    return ChatAnthropic(
+        model=model_name,
+        temperature=temperature,
+        max_tokens=max_tokens
+    )
+
+def get_openai_llm(
+    model_name=DEFAULT_OPENAI_MODEL, 
+    temperature=DEFAULT_OPENAI_TEMPERATURE, 
+    max_tokens=DEFAULT_OPENAI_MAX_TOKENS,
+    timeout=DEFAULT_OPENAI_TIMEOUT,
+    max_retries=DEFAULT_OPENAI_MAX_RETRIES,
+    api_key=None,
+    base_url=None,
+    organization=None
+):
+    """
+    Creates and returns a configured ChatOpenAI instance with the specified parameters.
+    
+    Args:
+        model_name (str): The name of the OpenAI model to use
+        temperature (float): The temperature parameter for generation (0-1)
+        max_tokens (int): The maximum number of tokens to generate
+        timeout (int): Timeout in seconds for the API call
+        max_retries (int): Maximum number of retries for failed API calls
+        api_key (str): OpenAI API key (defaults to environment variable if None)
+        base_url (str): Custom base URL for API calls
+        organization (str): OpenAI organization ID
+        
+    Returns:
+        ChatOpenAI: A configured ChatOpenAI instance
+    """
+    kwargs = {
+        "model": model_name,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "timeout": timeout,
+        "max_retries": max_retries
+    }
+    
+    # Add optional parameters only if they're provided
+    if api_key:
+        kwargs["api_key"] = api_key
+    if base_url:
+        kwargs["base_url"] = base_url
+    if organization:
+        kwargs["organization"] = organization
+        
+    return ChatOpenAI(**kwargs)
 
 # A detailed schema of the KG
 SCHEMA_INFO = """

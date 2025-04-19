@@ -15,6 +15,7 @@ from langgraph.graph import MessagesState
 from langchain_core.messages import merge_message_runs
 from dotenv import load_dotenv
 from codegraph.chatbot.src.bot.reflection_bot import get_bot
+from codegraph.codegraph.config import get_openai_llm
 
 load_dotenv()
 # Configure logging.
@@ -73,7 +74,7 @@ class InterviewGraphBuilder:
     """Builds and manages the interview graph for topic analysis"""
 
     def __init__(self):
-        self.llm = ChatAnthropic(model="claude-3-5-sonnet-20240620", temperature=0)
+        self.llm = get_openai_llm(max_tokens=4000)
         self.builder = StateGraph(InterviewState)
         self.memory = MemorySaver()
         self._setup_nodes()
@@ -246,7 +247,7 @@ Use markdown formatting with headings, lists, and code blocks where appropriate.
 class TopicDocumentationWorkflow:
     def __init__(self):
         """Initialize the documentation workflow"""
-        self.llm = ChatAnthropic(model="claude-3-5-sonnet-20240620", temperature=0, max_tokens=8000)
+        self.llm = get_openai_llm()
         self.s3_client = boto3.client("s3")
         # Technical analyst template - will be populated with context for each topic/subtopic
         self.technical_analyst_template = """You are a Technical Architecture Analyst tasking with documenting a component of a software system.

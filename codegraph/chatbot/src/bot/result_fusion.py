@@ -10,12 +10,13 @@ class ResultFusion:
     duplicate detection and handling.
     """
 
-    def __init__(self):
+    def __init__(self, small_llm=None):
         self.weights = {
             "bm25": 0.3,
             "vector": 0.3,
             "cypher": 0.4
         }
+        self.small_llm = small_llm
 
     def normalize_scores(self, results, search_type):
         """
@@ -32,7 +33,7 @@ class ResultFusion:
             ]
         elif search_type == "vector":
             scores = [
-                float(r.get("metadata", {}).get("relevance_score", 0))
+                float(r.get("metadata", {}).get("vector_score", 0))
                 for r in results if r.get("metadata")
             ]
         elif search_type == "cypher":
@@ -150,12 +151,153 @@ class ResultFusion:
         similarity = self._calculate_content_similarity(content1, content2)
         return similarity > content_similarity_threshold
 
+    def _deduplicate_results_with_llm(self, all_results, original_query=None):
+        """
+        Use the small_llm to identify and remove duplicates and irrelevant results.
+        Returns a filtered list of results.
+        """
+        if not self.small_llm or not all_results:
+            return all_results
+
+        # First apply basic deduplication to reduce LLM input size
+        basic_unique_results = []
+        seen_content_hashes = set()
+        for result in all_results:
+            content = result.get("content", "")
+            if not content:
+                continue
+                
+            content_hash = hash(content[:1000]) # Use first 1000 chars for quick hash
+            if content_hash not in seen_content_hashes:
+                seen_content_hashes.add(content_hash)
+                basic_unique_results.append(result)
+        
+        logger.info(f"Basic deduplication: {len(basic_unique_results)} unique results from {len(all_results)} total")
+        
+        # If we have too many results, LLM might struggle, so limit
+        if len(basic_unique_results) <= 3:
+            logger.info("Too few results for LLM deduplication, skipping")
+            return basic_unique_results
+            
+        # Prepare prompt for LLM deduplication and relevance filtering
+        dedup_prompt = """
+        You are an expert code analyst helping filter search results.
+        """
+        
+        # Include the original query if available
+        if original_query:
+            logger.info(f"Including original query in LLM deduplication: '{original_query}'")
+            dedup_prompt += f"""
+        User Query: {original_query}
+        
+        Below are code search results. For each result, evaluate:
+        1. If it's a duplicate of any previous result (even if paths differ but content is similar)
+        2. If it's relevant to answering the user query
+        """
+        else:
+            dedup_prompt += """
+        Below are code search results. For each result:
+        1. Identify if it's a duplicate of any previous result (even if paths differ but content is similar)
+        2. Identify if it's completely irrelevant to a typical code query
+        """
+        
+        dedup_prompt += """
+        For each result, respond with ONLY:
+        KEEP - if the result should be kept (relevant and unique)
+        DUPLICATE - if the result is a duplicate of an earlier result
+        IRRELEVANT - if the result is irrelevant to the query
+        
+        Use EXACTLY this format for each result, one per line:
+        RESULT #: KEEP/DUPLICATE/IRRELEVANT
+        
+        Here are the results:
+        """
+        
+        # Add truncated result content to the prompt
+        for i, result in enumerate(basic_unique_results):
+            source = result.get("source", "unknown")
+            content = result.get("content", "")
+            # Truncate content to avoid token limits
+            if len(content) > 500:
+                content = content[:500] + "... [content truncated]"
+                
+            dedup_prompt += f"\n--- RESULT {i+1} (from {source}) ---\n{content}\n--- END RESULT {i+1} ---\n"
+        
+        try:
+            # Get LLM response
+            logger.info(f"Sending {len(basic_unique_results)} results to LLM for deduplication/relevance filtering")
+            response = self.small_llm.invoke(dedup_prompt)
+            content = response.content if hasattr(response, "content") else str(response)
+            
+            # Process the decisions
+            decisions = {}
+            keep_indices = []
+            lines = content.strip().split('\n')
+            
+            logger.info(f"LLM returned {len(lines)} decision lines")
+            
+            for line in lines:
+                line = line.strip()
+                # Match patterns like "RESULT 1: KEEP" or "1: KEEP" or "Result 1: KEEP"
+                if not line or ":" not in line:
+                    continue
+                    
+                # Try to extract result number and decision
+                try:
+                    parts = line.split(":", 1)
+                    left_part = parts[0].lower()
+                    if "result" in left_part:
+                        result_num = int(''.join(filter(str.isdigit, left_part)))
+                    else:
+                        result_num = int(''.join(filter(str.isdigit, left_part)))
+                        
+                    decision = parts[1].strip().upper()
+                    
+                    # Convert to 0-based index
+                    result_idx = result_num - 1
+                    
+                    if 0 <= result_idx < len(basic_unique_results):
+                        decisions[result_idx] = decision
+                        source = basic_unique_results[result_idx].get("source", "unknown")
+                        logger.info(f"Result {result_num} ({source}): {decision}")
+                        
+                        if "KEEP" in decision:
+                            keep_indices.append(result_idx)
+                except Exception as e:
+                    logger.error(f"Error parsing decision line '{line}': {e}")
+                    continue
+            
+            # If we have keeps, return only those results
+            if keep_indices:
+                logger.info(f"LLM decided to keep {len(keep_indices)} results")
+                kept_results = [basic_unique_results[i] for i in keep_indices]
+                
+                # Add the decision to metadata
+                for i, result in enumerate(kept_results):
+                    if not result.get("metadata"):
+                        result["metadata"] = {}
+                    result["metadata"]["llm_decision"] = "KEEP"
+                
+                return kept_results
+                
+            # Otherwise fall back to basic deduplication
+            logger.warning("No KEEP decisions from LLM, falling back to basic deduplication")
+            return basic_unique_results
+            
+        except Exception as e:
+            logger.error(f"Error in LLM deduplication: {e}")
+            # Fall back to basic deduplication
+            return basic_unique_results
+
     def fuse_results(self, grouped_results):
         """
         Combine results from different search mechanisms with appropriate weighting.
         Returns the top combined results with duplicates removed using enhanced detection.
         """
         all_results = []
+        
+        # Extract original query if available
+        original_query = grouped_results.pop("original_query", None)
 
         # Normalize scores within each result type
         for search_type, results in grouped_results.items():
@@ -183,6 +325,10 @@ class ResultFusion:
                     "search_type": search_type,
                     "weighted_score": weighted_score
                 })
+
+        # First use LLM-based deduplication and relevance filtering if available
+        if self.small_llm:
+            all_results = self._deduplicate_results_with_llm(all_results, original_query)
 
         # Enhanced duplicate removal with improved content similarity detection
         unique_results = []
@@ -324,29 +470,41 @@ class ResultFusion:
         top_results = merged_results[:max_results]
 
         formatted_results = []
+        llm_filtered = any(r.get("metadata", {}).get("llm_decision") == "KEEP" for r in top_results)
+        
         for i, result in enumerate(top_results):
             source = result["source"]
             content = result["content"]
             search_type = result.get("search_type", "unknown")
             score = result.get("weighted_score", 0.0)
+            llm_decision = result.get("metadata", {}).get("llm_decision", "")
 
             # Prepare the header based on search type
             if search_type == "merged":
                 original_types = result.get("original_types", [])
                 type_str = "+".join([t.upper() for t in original_types])
-                formatted = f"Result {i + 1}: {source} (via {type_str}, score: {score:.2f})\n"
+                formatted = f"Result {i + 1}: {source} (via {type_str}, score: {score:.2f})"
             else:
                 # If there's information about merged sources, show it
                 merged_from = result.get("metadata", {}).get("merged_from", "")
                 if merged_from:
-                    formatted = f"Result {i + 1}: {source} (via {search_type.upper()}+{merged_from.upper()}, score: {score:.2f})\n"
+                    formatted = f"Result {i + 1}: {source} (via {search_type.upper()}+{merged_from.upper()}, score: {score:.2f})"
                 else:
-                    formatted = f"Result {i + 1}: {source} (via {search_type.upper()}, score: {score:.2f})\n"
-
-            # Add content
-            formatted += content
+                    formatted = f"Result {i + 1}: {source} (via {search_type.upper()}, score: {score:.2f})"
+            
+            # Add LLM decision info if available
+            if llm_decision:
+                formatted += f" [LLM: {llm_decision}]"
+                
+            formatted += "\n" + content
 
             formatted_results.append(formatted)
 
-        return "\n\n" + "\n\n".join(formatted_results)
+        result_text = "\n\n" + "\n\n".join(formatted_results)
+        
+        # Add a note about LLM filtering if it was performed
+        if llm_filtered and self.small_llm:
+            result_text += "\n\nNote: Results were filtered using LLM-based deduplication and relevance filtering."
+            
+        return result_text
 

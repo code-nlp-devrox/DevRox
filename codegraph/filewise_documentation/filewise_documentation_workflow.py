@@ -4,13 +4,173 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import boto3
 import json
 import sys
+import numpy as np
+from collections import defaultdict
+from typing import List, Dict, Tuple, Any
 #sys.path.append("/Users/arjungathwala/DevRox/DevRox")
 
-from codegraph.codegraph.topological_order import get_filtered_topological_order
+from codegraph.codegraph.topological_order import FileRelevanceScorer, CodeEmbeddingClusterer
 from codegraph.codegraph.utils.logger import logger
 from codegraph.codegraph.storm_workflow import STORMWorkflow
 from neo4j import GraphDatabase
 from codegraph.chatbot.vector_index import index_module_documentation
+
+
+def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50, n_base=3, scaling_factor=0.15):
+    """
+    Get modules organized by clusters based on their code embeddings.
+    Uses CodeEmbeddingClusterer to identify clusters and FileRelevanceScorer to 
+    find the most important files in each cluster.
+    
+    This implementation replaces the previous topological ordering approach and instead
+    focuses on clustering semantically similar files and identifying key modules in each cluster.
+    
+    Args:
+        driver: Neo4j driver connection
+        eps: DBSCAN epsilon parameter (clustering distance threshold)
+        min_samples: Minimum samples to form a cluster
+        reduced_dimensions: Dimensions to reduce embeddings to
+        n_base: Base number of files to select from each cluster
+        scaling_factor: Additional files to select based on cluster size
+        
+    Returns:
+        List of layers, where each layer represents a cluster of semantically similar files
+        and contains a list of (file_path, node_id) tuples
+    """
+    try:
+        logger.info("Clustering code files based on semantic similarity...")
+        
+        # Initialize the clusterer
+        clusterer = CodeEmbeddingClusterer(
+            neo4j_driver=driver,
+            eps=eps,
+            min_samples=min_samples,
+            reduced_dimensions=reduced_dimensions
+        )
+        
+        # Get node IDs for all files
+        with driver.session() as session:
+            node_id_query = """
+            MATCH (m:MODULE)
+            WHERE m.file_path IS NOT NULL
+            RETURN m.file_path AS file_path, id(m) AS node_id
+            """
+            node_id_results = list(session.run(node_id_query))
+            file_to_node_id = {r["file_path"]: r["node_id"] for r in node_id_results}
+            logger.info(f"Found {len(file_to_node_id)} module node IDs")
+        
+        # Get key files per cluster
+        key_files_dict = clusterer.get_key_files_per_cluster(
+            n_base=n_base,
+            scaling_factor=scaling_factor
+        )
+        
+        # Also get files that weren't assigned to clusters (noise points)
+        clusters = clusterer.cluster_files()
+        noise_files = clusters.get(-1, [])
+        
+        if noise_files:
+            logger.info(f"Found {len(noise_files)} unclustered files (noise points)")
+            
+            # For noise files, use FileRelevanceScorer to get the most important ones
+            file_scorer = FileRelevanceScorer(driver)
+            relevance_scores = file_scorer.compute_file_scores()
+            
+            # Score and sort noise files
+            scored_noise_files = [(file_path, relevance_scores.get(file_path, 0)) 
+                                 for file_path in noise_files]
+            scored_noise_files.sort(key=lambda x: x[1], reverse=True)
+            
+            # Take top 20% of noise files
+            top_n_noise = max(3, int(len(scored_noise_files) * 0.2))
+            top_noise_files = [file_path for file_path, _ in scored_noise_files[:top_n_noise]]
+            
+            # Add noise files as a special "cluster"
+            key_files_dict[-1] = [(file_path, relevance_scores.get(file_path, 0)) 
+                                 for file_path in top_noise_files]
+        
+        # Convert to layers format - each cluster becomes a layer
+        layers = []
+        
+        for cluster_id, files_with_scores in key_files_dict.items():
+            layer_description = "unclustered files" if cluster_id == -1 else f"cluster {cluster_id}"
+            logger.info(f"Processing {len(files_with_scores)} key files from {layer_description}")
+            
+            # Convert to (file_path, node_id) format, filtering out files without node IDs
+            layer = []
+            for file_path, score in files_with_scores:
+                if file_path in file_to_node_id:
+                    layer.append((file_path, file_to_node_id[file_path]))
+                    logger.debug(f"Adding {file_path} (score: {score:.4f}) to layer")
+                else:
+                    logger.warning(f"File {file_path} from cluster {cluster_id} not found in Neo4j")
+            
+            if layer:
+                layers.append(layer)
+                logger.info(f"Added layer from {layer_description} with {len(layer)} files")
+        
+        # If there are no clusters with key files, fall back to a simple relevance-based approach
+        if not layers:
+            logger.warning("No clusters with key files found. Falling back to relevance-based approach.")
+            return fallback_relevance_based_modules(driver)
+            
+        logger.info(f"Created {len(layers)} layers with a total of {sum(len(layer) for layer in layers)} files")
+        return layers
+        
+    except Exception as e:
+        logger.error(f"Error in clustering: {e}", exc_info=True)
+        logger.warning("Falling back to relevance-based approach...")
+        return fallback_relevance_based_modules(driver)
+
+
+def fallback_relevance_based_modules(driver):
+    """
+    Fallback method that selects important modules based solely on FileRelevanceScorer.
+    Used when clustering fails or returns no results.
+    
+    Args:
+        driver: Neo4j driver connection
+        
+    Returns:
+        List containing a single layer with the most relevant files
+    """
+    try:
+        # Get node IDs and files
+        with driver.session() as session:
+            node_id_query = """
+            MATCH (m:MODULE)
+            WHERE m.file_path IS NOT NULL
+            RETURN m.file_path AS file_path, id(m) AS node_id
+            """
+            node_id_results = list(session.run(node_id_query))
+            file_to_node_id = {r["file_path"]: r["node_id"] for r in node_id_results}
+        
+        # Get relevance scores
+        file_scorer = FileRelevanceScorer(driver)
+        relevance_scores = file_scorer.compute_file_scores()
+        
+        # Sort files by relevance score
+        scored_files = [(file_path, relevance_scores.get(file_path, 0)) 
+                       for file_path in file_to_node_id.keys()]
+        scored_files.sort(key=lambda x: x[1], reverse=True)
+        
+        # Take the top 20% most relevant files, or at least 10 files
+        top_n = max(10, int(len(scored_files) * 0.2))
+        top_files = [file_path for file_path, _ in scored_files[:top_n]]
+        
+        # Convert to (file_path, node_id) format
+        layer = [(file_path, file_to_node_id[file_path]) for file_path in top_files 
+                if file_path in file_to_node_id]
+        
+        logger.info(f"Fallback relevance approach selected {len(layer)} files")
+        return [layer]  # Return as a single layer
+        
+    except Exception as e:
+        logger.error(f"Error in fallback relevance-based selection: {e}", exc_info=True)
+        
+        # Last resort fallback - just return an empty list
+        logger.warning("All approaches failed. Returning empty list.")
+        return []
 
 
 def main():
@@ -41,11 +201,11 @@ def main():
 
     s3_client = boto3.client("s3", region_name="us-east-1")
 
-    logger.info("Beginning parallel documentation generation with topological ordering...")
+    logger.info("Beginning parallel documentation generation with file clustering...")
 
-    # Get all layers first to verify the structure
-    all_layers = list(get_filtered_topological_order(driver))
-    logger.info(f"Total number of layers to process: {len(all_layers)}")
+    # Get modules organized by clusters - each cluster becomes a layer
+    all_layers = get_clustered_modules(driver)
+    logger.info(f"Total number of clusters/layers to process: {len(all_layers)}")
 
     # Track processed files
     processed_files = set()

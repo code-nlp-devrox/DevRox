@@ -11,7 +11,7 @@ from langchain_core.messages import BaseMessage, HumanMessage, AIMessage
 from langgraph.graph import START, END, StateGraph
 
 # Import your KG schema and cypher conversion function
-from codegraph.codegraph.config import SCHEMA_INFO, NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD
+from codegraph.codegraph.config import SCHEMA_INFO, NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD, get_openai_llm
 from codegraph.codegraph.text_to_cypher import text_to_cypher
 
 from pinecone import Pinecone, ServerlessSpec
@@ -78,20 +78,19 @@ def trim_state(state: AgentState) -> AgentState:
 class ReflectionBot:
     def __init__(
             self,
-            model_name: str = "claude-3-5-sonnet-20240620",
+            big_model_name: str = "gpt-4.1",
+            small_model_name: str = "gpt-4.1-mini",
             temperature: float = 0,
             max_tokens: int = 8000,
             timeout_seconds: int = 30
     ):
-        self.llm = ChatAnthropic(
-            model=model_name,
-            temperature=temperature,
-            max_tokens=max_tokens
-        )
-        self.cypher_engine = CypherSearchEngine(self.llm)
+        self.big_llm = get_openai_llm(model_name=big_model_name, temperature=temperature, max_tokens=max_tokens)
+        self.small_llm = get_openai_llm(model_name=small_model_name, temperature=temperature, max_tokens=max_tokens)
+        self.cypher_engine = CypherSearchEngine(self.big_llm)
         self.vector_engine = CodeVectorSearchEngine()
         self.bm25_engine = BM25SearchEngine()  # Initialize the BM25 search engine
         self.timeout_seconds = timeout_seconds
+        self.result_fusion = ResultFusion(small_llm=self.small_llm)  # Initialize ResultFusion with small_llm
         self.graph = self._build_graph()
 
     # Add a new method for BM25 search
@@ -170,6 +169,12 @@ class ReflectionBot:
                 return state
 
             last_message = state["messages"][-1].content
+            
+            # Check if already filtered by ResultFusion's LLM-based filtering
+            if "LLM decided to keep" in last_message or "llm_decision" in last_message:
+                logger.info("Skipping redundant relevance filtering - already filtered by ResultFusion")
+                return state
+                
             original_query = state["original_query"]
 
             # Extract the individual results from the formatted message
@@ -241,7 +246,7 @@ class ReflectionBot:
                 relevance_prompt += f"\n--- RESULT {i + 1} ---\n{content}\n--- END RESULT {i + 1} ---\n"
 
             logger.info("Sending results to LLM for relevance evaluation")
-            relevance_response = self.llm.invoke(relevance_prompt)
+            relevance_response = self.big_llm.invoke(relevance_prompt)
             logger.info(f"LLM relevance response: {relevance_response.content}")
 
             # Parse the response to get relevance scores
@@ -458,7 +463,7 @@ Answer to evaluate:
 
 If uncertain, respond with 'refine_response'.
 """
-            evaluation_response = self.llm.invoke(eval_prompt)
+            evaluation_response = self.small_llm.invoke(eval_prompt)
             decision = evaluation_response.content.strip().lower()
 
             # Only accepting very specific responses now
@@ -485,7 +490,7 @@ Based on general knowledge, provide a helpful response to this query about code:
 
 Please acknowledge that you weren't able to search the specific codebase and are responding with general information.
 """
-        response = self.llm.invoke(fallback_prompt)
+        response = self.small_llm.invoke(fallback_prompt)
         new_state = state.copy()
         new_state["messages"] = [AIMessage(content=response.content)]
         return new_state
@@ -518,7 +523,7 @@ Analyze the following query:
 
 Provide an outline in bullet points of the key aspects of the code that need to be examined to answer this query comprehensively.
 """
-            response = self.llm.invoke(prompt)
+            response = self.small_llm.invoke(prompt)
 
             # Create a new state instead of modifying the old one
             new_state = state.copy()
@@ -629,7 +634,7 @@ Provide an outline in bullet points of the key aspects of the code that need to 
                 pc = Pinecone(api_key=os.environ.get("PINECONE_API_KEY", ""))
                 index = pc.Index("codegraph-code")
 
-                # Remove any top_k limit to get all relevant results
+                # Get vector results
                 results = index.query(
                     vector=query_embedding,
                     top_k=20,  # Increased from 5 to 20 to get more results before deduplication
@@ -695,23 +700,7 @@ Provide an outline in bullet points of the key aspects of the code that need to 
                 with driver.session() as session:
                     kg_results = list(session.run(cypher_query, {"file_paths": file_paths}))
 
-                relevance_prompt = f"""
-    You are an expert code analyst. Evaluate the following file information for its relevance to the query.
-
-    Criteria:
-    - Does the file's code directly relate to the query?
-    - Does it contain implementation details that would help answer the query?
-    - Are the symbols (classes/functions/methods) relevant?
-    - Is it a core file for the functionality requested?
-
-    Query: {enhanced_query}
-
-    For the file information provided below, respond with a single line containing only a float between 0 and 1:
-    1.0 = Highly relevant, essential for answering the query.
-    0.0 = Not relevant at all.
-
-    File information:
-    """
+                # Process the results from Neo4j without LLM-based relevance scoring
                 for kg_result in kg_results:
                     try:
                         file_path = kg_result["file_path"]
@@ -719,65 +708,33 @@ Provide an outline in bullet points of the key aspects of the code that need to 
                         documentation = kg_result["documentation"] or ""
                         symbols = kg_result["symbols"] or []
 
+                        # Get the original vector score from Pinecone
                         vector_score = next(
                             (match.score for match in results.matches
                              if match.metadata.get("file_path") == file_path),
                             0.0
                         )
 
-                        context = f"""
-    File: {file_path}
-
-    Documentation:
-    {documentation}
-
-    Code:
-    {code}
-
-    Symbols:
-    {', '.join(f"{s['type']}: {s['name']}" for s in symbols if s['type'])}
-    """
-                        logger.info(f"Evaluating relevance of {file_path}")
-                        response = self.llm.invoke(relevance_prompt + context)
-
-                        # Improved regex to extract float with validation
-                        score_text = response.content.strip()
-                        match_float = re.search(r"^(?:Rating: )?([0-9]*\.?[0-9]+)$", score_text)
-                        if match_float:
-                            try:
-                                relevance_score = float(match_float.group(1))
-                                # Validate the range
-                                if relevance_score < 0 or relevance_score > 1:
-                                    logger.warning(f"Score out of range: {relevance_score}, clamping")
-                                    relevance_score = max(0.0, min(1.0, relevance_score))
-                            except ValueError:
-                                logger.warning(f"Could not convert to float: {match_float.group(1)}")
-                                relevance_score = vector_score  # Fallback to vector score
-                        else:
-                            logger.warning(f"Could not parse relevance score from: '{score_text}', using vector score")
-                            relevance_score = vector_score
-
-                        logger.info(f"File {file_path} received relevance score: {relevance_score}")
-
-                        # Only keep relevance threshold - but lowered to 0.1 to be more inclusive
-                        if relevance_score > 0.1:
-                            enriched_results.append({
-                                "type": "vector",
-                                "data": {
-                                    "source": file_path,
-                                    "content": f"Documentation: {documentation}\n\nCode: {code}",
-                                    "metadata": {
-                                        "file_path": file_path,
-                                        "symbols": symbols,
-                                        "relevance_score": relevance_score
-                                    }
+                        # Include all results without LLM-based relevance filtering
+                        enriched_results.append({
+                            "type": "vector",
+                            "data": {
+                                "source": file_path,
+                                "content": f"Documentation: {documentation}\n\nCode: {code}",
+                                "metadata": {
+                                    "file_path": file_path,
+                                    "symbols": symbols,
+                                    "vector_score": vector_score  # Keep original vector score
                                 }
-                            })
+                            }
+                        })
+                        logger.info(f"Added vector result: {file_path}")
+                        
                     except Exception as e:
                         logger.error(f"Error processing file {file_path}: {e}")
                         continue
 
-                # Deduplicate results based on content hash
+                # Deduplicate results based on content hash (keeping this logic)
                 deduplicated_results = []
                 seen_content_hashes = set()
 
@@ -797,10 +754,9 @@ Provide an outline in bullet points of the key aspects of the code that need to 
                 logger.info(
                     f"Deduplicated vector results: {len(deduplicated_results)} unique items from {len(enriched_results)} total")
 
-                # Sort by relevance
-                deduplicated_results.sort(key=lambda x: x["data"]["metadata"]["relevance_score"], reverse=True)
+                # Do not sort by relevance - results will be ordered as they came from the vector search
 
-                logger.info(f"Search and enrichment complete. Keeping {len(deduplicated_results)} relevant results")
+                logger.info(f"Vector search complete. Keeping {len(deduplicated_results)} results")
 
                 new_state = state.copy()
                 new_state["search_results"] = state["search_results"] + deduplicated_results
@@ -852,6 +808,7 @@ Provide an outline in bullet points of the key aspects of the code that need to 
         """
         try:
             search_results = state["search_results"]
+            original_query = state["original_query"]  # Get the original query
 
             # Check if we have any results to process
             if not search_results:
@@ -869,14 +826,15 @@ Provide an outline in bullet points of the key aspects of the code that need to 
                 "errors": [r["data"] for r in search_results if "error" in r["type"]]
             }
 
-            # Initialize the result fusion mechanism
-            fusion = ResultFusion()
+            # Add the original query to help with relevance determination
+            grouped_results["original_query"] = original_query
 
+            # Use the result_fusion instance created in __init__
             # Fuse the results from different search engines
-            fused_results = fusion.fuse_results(grouped_results)
+            fused_results = self.result_fusion.fuse_results(grouped_results)
 
             # Format the combined results for presentation
-            formatted_results = fusion.format_results(fused_results,
+            formatted_results = self.result_fusion.format_results(fused_results,
                                                       max_results=15)  # Increased max_results to give relevance filter more to work with
 
             # Process errors if any
@@ -935,7 +893,7 @@ Return only the answer to the user query formatted in markdown format.
 Previous response:
 {context}
 """
-            response = self.llm.invoke(refinement_prompt)
+            response = self.small_llm.invoke(refinement_prompt)
 
             # Create a new state with the refined response
             new_state = state.copy()
@@ -970,12 +928,12 @@ Previous response:
 
     Original Query: {original_query}
 
-    Based on the context below, provide a comprehensive answer that directly addresses the query.
+    Based on the context below, provide a comprehensive answer that directly addresses the query. Include all relevant details and code snippets.
 
     Filtered Search Results:
     {context}
     """
-            response = self.llm.invoke(reflection_prompt)
+            response = self.big_llm.invoke(reflection_prompt)
 
             # Create a new state with the response message
             new_state = state.copy()
@@ -1053,10 +1011,10 @@ Answer with only one word: 'related' if it is, or 'unrelated' if it is not. If u
 
 Query: {query}
 """
-            relevance_response = self.llm.invoke(relevance_check_prompt)
+            relevance_response = self.big_llm.invoke(relevance_check_prompt)
             if "unrelated" in relevance_response.content.lower():
                 quick_prompt = f"You are a helpful assistant. {query}"
-                quick_response = self.llm.invoke(quick_prompt)
+                quick_response = self.big_llm.invoke(quick_prompt)
                 return quick_response.content
 
             # Initialize the state with proper values for all fields
@@ -1096,7 +1054,7 @@ Query: {query}
 
 Note: I'm providing a general response as I couldn't access the specific codebase details.
 """
-                fallback_response = self.llm.invoke(fallback_prompt)
+                fallback_response = self.small_llm.invoke(fallback_prompt)
                 return fallback_response.content
 
         except Exception as e:

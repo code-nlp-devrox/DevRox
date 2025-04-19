@@ -9,6 +9,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, AnyM
 from langgraph.graph import MessagesState
 from langchain_core.messages import merge_message_runs
 from codegraph.chatbot.src.bot.reflection_bot import get_bot
+from codegraph.codegraph.config import get_openai_llm
 
 
 class Analyst(BaseModel):
@@ -45,7 +46,7 @@ class InterviewState(MessagesState):
 # Graph Builder Classes
 class InterviewGraphBuilder:
     def __init__(self):
-        self.llm = ChatAnthropic(model="claude-3-5-sonnet-20240620", temperature=0)
+        self.llm = get_openai_llm(max_tokens=8000)
         self.builder = StateGraph(InterviewState)
         self.memory = MemorySaver()
         self._setup_nodes()
@@ -211,7 +212,7 @@ class STORMWorkflow:
         self.topic = topic
         self.file_path = file_path
         self.thread = {"configurable": {"thread_id": "my-thread", "recursion_limit": 10000}}
-        self.llm = ChatAnthropic(model="claude-3-5-sonnet-20240620", temperature=0, max_tokens=8000)
+        self.llm = get_openai_llm()
 
         # Original analyst for relationship documentation
         self.relationship_analyst = Analyst(

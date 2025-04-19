@@ -2,6 +2,7 @@ import logging
 from datetime import datetime
 from langgraph.graph import START, END, StateGraph
 from langchain_anthropic import ChatAnthropic
+from codegraph.codegraph.config import get_openai_llm
 
 # Import the node functions and the DocumentationState
 from .types import DocumentationState
@@ -36,11 +37,7 @@ logger = logging.getLogger(__name__)
 class DocumentationWorkflow:
     def __init__(self, repo_description: str = "", batch_token_limit: int = 100000):
         # Set up the LLM and driver
-        self.llm = ChatAnthropic(
-            model="claude-3-5-sonnet-20240620",
-            temperature=0,
-            max_tokens=8000
-        )
+        self.llm = get_openai_llm()
         from neo4j import GraphDatabase
         from codegraph.codegraph.config import NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD
         self.driver = GraphDatabase.driver(

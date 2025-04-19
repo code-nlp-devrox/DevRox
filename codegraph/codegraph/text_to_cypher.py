@@ -8,7 +8,7 @@ from neo4j import GraphDatabase
 from neo4j.exceptions import Neo4jError
 from langchain_core.messages import AIMessage, SystemMessage, HumanMessage
 from langchain_anthropic import ChatAnthropic
-from .config import SCHEMA_INFO
+from .config import SCHEMA_INFO, get_openai_llm
 from langchain_core.tools import tool
 
 logging.basicConfig(level=logging.INFO)
@@ -40,11 +40,7 @@ class CypherQueryGenerator:
             logger.error(f"Failed to initialize Neo4j connection: {e}")
             raise
 
-        self.llm = ChatAnthropic(
-            model="claude-3-5-sonnet-20240620",
-            temperature=0,
-            max_tokens=4000
-        )
+        self.llm = get_openai_llm(max_tokens=4000)
 
         # Set the maximum token limit for results
         self.max_tokens = max_tokens
