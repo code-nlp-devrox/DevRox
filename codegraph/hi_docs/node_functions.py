@@ -4,7 +4,7 @@ import logging
 from typing import Dict, Any, List
 from neo4j import GraphDatabase
 from codegraph.codegraph.config import NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD
-from codegraph.codegraph.topological_order import get_filtered_topological_order
+from codegraph.codegraph.topological_order import get_filtered_topological_order, FileRelevanceScorer, CodeEmbeddingClusterer
 from codegraph.chatbot.src.bot.reflection_bot import get_bot
 import boto3
 
@@ -128,106 +128,278 @@ def load_repository_info(state: DocumentationState) -> DocumentationState:
 
 
 def load_modules(state: DocumentationState) -> DocumentationState:
+    """
+    Load module documentation from Neo4j, organized by cluster structure.
+    This uses the enhanced hierarchical clustering algorithm to prioritize important modules
+    and maintain their semantic relationships when creating documentation.
+    Only selects files that have documentation available.
+    """
+    logger.info("Loading modules with cluster information...")
+    
     driver = state["driver"]
-    modules = []
-    layers = list(get_filtered_topological_order(driver))
-    logger.info(f"Found {len(layers)} topological layers.")
-    CODE_TOKEN_LIMIT = 8000
-
-    for layer in layers:
-        for file_path, node_id in layer:
-            if file_path.endswith("__init__.py"):
-                logger.info(f"Skipping __init__.py file: {file_path}")
+    
+    # Import the clustering functionality
+    from codegraph.codegraph.topological_order import FileRelevanceScorer, CodeEmbeddingClusterer
+    
+    # Initialize the clusterer with auto-tuning enabled
+    clusterer = CodeEmbeddingClusterer(
+        neo4j_driver=driver,
+        auto_tune_parameters=True  # Use adaptive parameters based on codebase size
+    )
+    
+    # Get hierarchical clusters with our enhanced algorithm
+    hierarchical_clusters = clusterer.smart_hierarchical_clustering()
+    
+    # Load documentation for all modules - only modules with documentation will be returned
+    with driver.session() as session:
+        result = session.run("""
+        MATCH (m:MODULE)
+        WHERE m.documentation IS NOT NULL AND trim(m.documentation) <> "" AND m.file_path IS NOT NULL
+        RETURN m.file_path AS file_path, m.documentation AS documentation, id(m) AS node_id
+        """)
+        
+        modules_by_path = {}
+        for record in result:
+            modules_by_path[record["file_path"]] = {
+                "file_path": record["file_path"],
+                "documentation": record["documentation"],
+                "node_id": record["node_id"],
+                "cluster_id": None,  # Will be set below
+                "subcluster_id": None  # Will be set below
+            }
+    
+    if not modules_by_path:
+        logger.warning("No modules with documentation found in the database")
+        state["modules"] = []
+        state["cluster_structure"] = {
+            "hierarchical_clusters": {},
+            "module_clusters": {}
+        }
+        return state
+        
+    # Organize modules by their hierarchical cluster structure
+    ordered_modules = []
+    module_clusters = {}
+    
+    # Track clusters with no documentation to log later
+    empty_clusters = []
+    empty_subclusters = []
+    
+    # First, identify the cluster and subcluster for each module
+    for cluster_id, file_paths in hierarchical_clusters.items():
+        # Check if any files in this cluster have documentation
+        docs_found = False
+        
+        # Determine if this is a top-level cluster or subcluster
+        if "." in cluster_id:
+            parent_id, sub_id = cluster_id.split(".", 1)
+            
+            # For each file in this subcluster
+            cluster_files_with_docs = []
+            for file_path in file_paths:
+                if file_path in modules_by_path:
+                    docs_found = True
+                    modules_by_path[file_path]["cluster_id"] = parent_id
+                    modules_by_path[file_path]["subcluster_id"] = cluster_id
+                    cluster_files_with_docs.append(file_path)
+                    
+                    # Add to module_clusters dict for tracking
+                    if cluster_id not in module_clusters:
+                        module_clusters[cluster_id] = []
+                    module_clusters[cluster_id].append(modules_by_path[file_path])
+            
+            # If no files with documentation in this subcluster
+            if not docs_found:
+                empty_subclusters.append((cluster_id, len(file_paths)))
+        else:
+            # Top-level cluster
+            cluster_files_with_docs = []
+            for file_path in file_paths:
+                if file_path in modules_by_path:
+                    docs_found = True
+                    modules_by_path[file_path]["cluster_id"] = cluster_id
+                    cluster_files_with_docs.append(file_path)
+                    
+                    # Add to module_clusters dict for tracking
+                    if cluster_id not in module_clusters:
+                        module_clusters[cluster_id] = []
+                    module_clusters[cluster_id].append(modules_by_path[file_path])
+            
+            # If no files with documentation in this cluster
+            if not docs_found:
+                empty_clusters.append((cluster_id, len(file_paths)))
+    
+    # Now order the modules by cluster structure: first by top-level cluster, then by subcluster
+    for cluster_id in sorted(hierarchical_clusters.keys()):
+        if "." not in cluster_id:  # Process top-level clusters first
+            # Only process clusters with documentation
+            if cluster_id not in module_clusters:
                 continue
-
-            module_info = get_module_info(driver, node_id)
-            if not module_info.get("code") or not module_info.get("code").strip():
-                logger.info(f"Skipping file with empty code: {file_path}")
-                continue
-
-            doc_text = module_info.get("documentation", "")
-            if doc_text.strip():
-                content_text = doc_text
-            else:
-                code_text = module_info.get("code")
-                tokens = code_text.split()
-                if len(tokens) > CODE_TOKEN_LIMIT:
-                    tokens = tokens[:CODE_TOKEN_LIMIT]
-                content_text = " ".join(tokens)
-
-            dependencies = get_module_dependencies(driver, file_path)
-            components = get_module_classes_and_functions(driver, file_path)
-            token_count = count_tokens(content_text)
-
-            modules.append({
-                "file_path": module_info.get("file_path"),
-                "content": content_text,
-                "token_count": token_count,
-                "dependencies": [dep["file_path"] for dep in dependencies],
-                "classes": components["classes"],
-                "functions": components["functions"]
-            })
-    state["modules"] = modules
-    logger.info(f"Loaded {len(modules)} modules with documentation or code fallback.")
+                
+            # First add modules that are directly in this top cluster (not in subclusters)
+            direct_modules = [m for m in module_clusters.get(cluster_id, []) 
+                             if m["subcluster_id"] is None]
+            ordered_modules.extend(direct_modules)
+            
+            # Then process all subclusters of this cluster
+            subclusters = sorted([c_id for c_id in hierarchical_clusters.keys() 
+                                if c_id.startswith(f"{cluster_id}.") and c_id in module_clusters])
+            
+            for subcluster_id in subclusters:
+                ordered_modules.extend(module_clusters.get(subcluster_id, []))
+    
+    # Add any modules that weren't in clusters at the end
+    unclustered_modules = [m for m in modules_by_path.values() 
+                          if m["cluster_id"] is None]
+    ordered_modules.extend(unclustered_modules)
+    
+    # Log statistics about what we loaded
+    total_modules = len(ordered_modules)
+    clustered_modules = sum(1 for m in ordered_modules if m["cluster_id"] is not None)
+    subclustered_modules = sum(1 for m in ordered_modules if m["subcluster_id"] is not None)
+    
+    logger.info(f"Loaded {total_modules} modules with documentation")
+    logger.info(f"  {clustered_modules} modules organized in clusters")
+    logger.info(f"  {subclustered_modules} modules organized in subclusters")
+    
+    # Log empty clusters and subclusters
+    if empty_clusters:
+        logger.info(f"Found {len(empty_clusters)} clusters with no files containing documentation")
+        for cluster_id, file_count in empty_clusters[:5]:  # Log only the first 5
+            logger.info(f"  Cluster {cluster_id}: {file_count} files, but none with documentation")
+        if len(empty_clusters) > 5:
+            logger.info(f"  ... and {len(empty_clusters) - 5} more")
+            
+    if empty_subclusters:
+        logger.info(f"Found {len(empty_subclusters)} subclusters with no files containing documentation")
+        for subcluster_id, file_count in empty_subclusters[:5]:  # Log only the first 5
+            logger.info(f"  Subcluster {subcluster_id}: {file_count} files, but none with documentation")
+        if len(empty_subclusters) > 5:
+            logger.info(f"  ... and {len(empty_subclusters) - 5} more")
+    
+    # Update state with the ordered modules
+    state["modules"] = ordered_modules
+    
+    # Also save the cluster structure for reference in later steps
+    state["cluster_structure"] = {
+        "hierarchical_clusters": hierarchical_clusters,
+        "module_clusters": module_clusters,
+        "empty_clusters": empty_clusters,
+        "empty_subclusters": empty_subclusters
+    }
+    
     return state
 
 
 def create_batches(state: DocumentationState) -> DocumentationState:
-    TOKEN_LIMIT = state.get("batch_token_limit", 100000)
-    modules = state.get("modules", [])
-    dependency_graph = {}
-    file_path_to_module = {}
-
-    for module in modules:
-        file_path_to_module[module["file_path"]] = module
-        dependency_graph[module["file_path"]] = module.get("dependencies", [])
-
+    """
+    Create batches of module documentation, grouping files by subcluster.
+    Files within the same subcluster will be kept together up to the token limit.
+    Gracefully handles cases where no files with documentation are available in a subcluster.
+    """
+    logger.info("Creating batches based on cluster structure...")
+    
+    modules = state["modules"]
+    batch_token_limit = state["batch_token_limit"]
+    
+    if not modules:
+        logger.warning("No modules with documentation available for batch creation")
+        state["batches"] = []
+        return state
+    
     batches = []
     current_batch = []
-    current_token_count = 0
-    processed_files = set()
-
-    def add_module_with_deps(file_path, max_deps=2):
-        nonlocal current_batch, current_token_count, processed_files
-        if file_path in processed_files or file_path not in file_path_to_module:
-            return
-        module = file_path_to_module[file_path]
-        module_tokens = module["token_count"]
-        if current_batch and (current_token_count + module_tokens > TOKEN_LIMIT):
-            batches.append(current_batch)
-            current_batch = []
-            current_token_count = 0
-        current_batch.append(module)
-        current_token_count += module_tokens
-        processed_files.add(file_path)
-
-        deps_added = 0
-        for dep_path in dependency_graph.get(file_path, []):
-            if dep_path not in processed_files and deps_added < max_deps:
-                if dep_path in file_path_to_module:
-                    dep_module = file_path_to_module[dep_path]
-                    dep_tokens = dep_module["token_count"]
-                    if current_token_count + dep_tokens <= TOKEN_LIMIT:
-                        current_batch.append(dep_module)
-                        current_token_count += dep_tokens
-                        processed_files.add(dep_path)
-                        deps_added += 1
-
-    # Process modules, prioritizing those that have doc content
-    docs_first = sorted(modules, key=lambda m: 0 if m.get("content", "").strip() else 1)
-    for module in docs_first:
-        add_module_with_deps(module["file_path"])
-
-    # Add any leftovers
+    current_batch_tokens = 0
+    current_subcluster = None
+    
+    # Helper function to estimate tokens in module documentation
+    def estimate_tokens(doc):
+        # Rough estimate: 1 token per 4 characters
+        return len(doc) // 4 if doc else 0
+    
+    # Group modules by subcluster first
+    modules_by_subcluster = {}
     for module in modules:
-        if module["file_path"] not in processed_files:
-            add_module_with_deps(module["file_path"])
-
+        # Skip modules without documentation
+        if not module.get("documentation"):
+            continue
+            
+        subcluster_id = module["subcluster_id"] or module["cluster_id"] or "unclustered"
+        if subcluster_id not in modules_by_subcluster:
+            modules_by_subcluster[subcluster_id] = []
+        modules_by_subcluster[subcluster_id].append(module)
+    
+    # Log empty subclusters for visibility
+    cluster_structure = state.get("cluster_structure", {})
+    all_subclusters = set()
+    for cluster_id in cluster_structure.get("hierarchical_clusters", {}):
+        if "." in cluster_id:
+            all_subclusters.add(cluster_id)
+        
+    missing_subclusters = all_subclusters - set(modules_by_subcluster.keys())
+    if missing_subclusters:
+        logger.info(f"Skipping {len(missing_subclusters)} subclusters with no documentation")
+    
+    # Process each subcluster that has modules with documentation
+    for subcluster_id, subcluster_modules in modules_by_subcluster.items():
+        # Empty subcluster check (shouldn't happen with our filtering, but just in case)
+        if not subcluster_modules:
+            logger.warning(f"Subcluster {subcluster_id} has no modules with documentation - skipping")
+            continue
+            
+        # Start a new batch for this subcluster
+        if current_batch and (current_subcluster != subcluster_id or 
+                             current_batch_tokens + estimate_tokens(subcluster_modules[0]["documentation"]) > batch_token_limit):
+            # Finalize the current batch
+            if current_batch:
+                batches.append({
+                    "modules": current_batch,
+                    "cluster_id": current_batch[0]["cluster_id"],
+                    "subcluster_id": current_subcluster
+                })
+                current_batch = []
+                current_batch_tokens = 0
+        
+        current_subcluster = subcluster_id
+        
+        # Process modules in this subcluster
+        for module in subcluster_modules:
+            doc = module["documentation"]
+            tokens = estimate_tokens(doc)
+            
+            # Skip empty documentation (should be caught earlier, but double-check)
+            if not doc:
+                continue
+                
+            # If this module would exceed the batch limit, start a new batch
+            if current_batch and current_batch_tokens + tokens > batch_token_limit:
+                batches.append({
+                    "modules": current_batch,
+                    "cluster_id": current_batch[0]["cluster_id"],
+                    "subcluster_id": current_subcluster
+                })
+                current_batch = []
+                current_batch_tokens = 0
+            
+            # Add module to current batch
+            current_batch.append(module)
+            current_batch_tokens += tokens
+    
+    # Don't forget the last batch
     if current_batch:
-        batches.append(current_batch)
-
+        batches.append({
+            "modules": current_batch,
+            "cluster_id": current_batch[0]["cluster_id"],
+            "subcluster_id": current_subcluster
+        })
+    
+    # Log batching statistics
+    logger.info(f"Created {len(batches)} batches from {len(modules)} modules")
+    if batches:
+        logger.info(f"Average modules per batch: {sum(len(b['modules']) for b in batches) / len(batches) if batches else 0:.1f}")
+    
+    # Update state with the batches
     state["batches"] = batches
-    logger.info(f"Created {len(batches)} batches from modules.")
     return state
 
 
@@ -382,84 +554,115 @@ def execute_kg_queries(state: DocumentationState) -> DocumentationState:
 
 
 def process_batches(state: DocumentationState) -> DocumentationState:
+    """
+    Process batches of module documentation, generating summaries that take into account
+    cluster/subcluster context for better semantic coherence.
+    """
     llm = state["llm"]
-    repo_description = state.get("repo_description", "")
-    repo_info = state.get("repo_info", {})
-    kg_context = state.get("kg_context", [])
+    batches = state.get("batches", [])
     batch_summaries = []
-
-    repo_context = ""
-    if repo_description:
-        repo_context = f"Repository Description: {repo_description}\n\n"
-    if repo_info:
-        repo_context += (
-            f"Repository Info: {repo_info.get('name', '')} ({repo_info.get('language', '')})\n"
-            f"File count: {repo_info.get('file_count', 0)}\n\n"
-        )
-
-    for idx, batch in enumerate(state.get("batches", []), start=1):
-        batch_kg_context = ""
-        for ctx in kg_context:
-            if ctx["batch_index"] == idx - 1:
-                batch_kg_context = "Additional Knowledge Graph Insights:\n"
-                for qr in ctx["query_results"]:
-                    batch_kg_context += f"Q: {qr['query']}\nA: {qr['result']}\n\n"
-                break
-
-        prompt_template = (
-            f"{repo_context}Based on the following module details and additional knowledge graph insights, "
-            "generate a final aggregated summary of these components. "
-            "For each project, include a 2–3 sentence summary and a list of associated files. "
-            "Then list any significant subtopics with a brief summary and files. "
-            "Describe how components fit into the overall architecture.\n\n"
-            "Format example:\n"
-            "Overall summary paragraphs...\n\n"
-            "Key Projects in the Codebase:\n"
-            "1. Topic: Project Alpha – This project does ... . Files: file1.py, file2.py.\n"
-            "  1.1 Sub-Topic: Module X – This module handles ... . Files: file3.py, file4.py.\n\n"
-            "2. Topic: Project Beta – This project does ... . Files: file5.py, file6.py.\n\n"
-            f"{batch_kg_context}\n"
-            "Batch Summaries:\n"
-        )
-
-        batch_text = ""
-        for module in batch:
-            deps_text = ""
-            if module.get("dependencies"):
-                deps_list = module["dependencies"][:5]
-                deps_text = f"\nDependencies: {', '.join(deps_list)}"
-                if len(module["dependencies"]) > 5:
-                    deps_text += f", and {len(module['dependencies']) - 5} more"
-
-            comps_text = ""
-            if module.get("classes") or module.get("functions"):
-                classes = module["classes"]
-                functions = module["functions"]
-                parts = []
-                if classes:
-                    parts.append(f"{len(classes)} classes: {', '.join(classes[:3])}" +
-                                 (f" and {len(classes) - 3} more" if len(classes) > 3 else ""))
-                if functions:
-                    parts.append(f"{len(functions)} functions: {', '.join(functions[:3])}" +
-                                 (f" and {len(functions) - 3} more" if len(functions) > 3 else ""))
-                comps_text = f"\nComponents: {'; '.join(parts)}"
-
-            batch_text += (
-                f"File: {module['file_path']}{deps_text}{comps_text}\n"
-                f"Content: {module['content']}\n\n"
-            )
-
-        prompt = f"{prompt_template}Batch {idx}:\n{batch_text}"
+    
+    if not batches:
+        logger.warning("No batches to process.")
+        state["batch_summaries"] = []
+        return state
+        
+    logger.info(f"Processing {len(batches)} batches...")
+    
+    # Create prompt template
+    base_system_prompt = """
+    You are an expert software developer tasked with creating high-quality documentation.
+    Analyze the following set of related code files and create a detailed summary.
+    
+    Guidelines:
+    - Focus on the purpose, functionality, and relationships between these files
+    - Identify key abstractions, patterns, and important classes/functions
+    - Note any interesting implementation details or architecture decisions
+    - Explain how these files work together within their component
+    - Be specific and detailed about the code's functionality
+    - Maintain technical accuracy and use proper software engineering terminology
+    """
+    
+    for idx, batch in enumerate(batches):
+        modules = batch.get("modules", [])
+        cluster_id = batch.get("cluster_id")
+        subcluster_id = batch.get("subcluster_id")
+        
+        if not modules:
+            continue
+            
+        # Enhance system prompt with cluster context if available
+        system_prompt = base_system_prompt
+        if cluster_id or subcluster_id:
+            # Add context about this being part of a specific cluster/subcluster
+            context_prompt = "\nAdditional context:"
+            if subcluster_id:
+                context_prompt += f"\n- These files belong to subcluster {subcluster_id}"
+            elif cluster_id:
+                context_prompt += f"\n- These files belong to cluster {cluster_id}"
+            context_prompt += "\n- Files in the same cluster/subcluster are semantically related and should be analyzed together"
+            system_prompt += context_prompt
+        
+        batch_text = f"BATCH {idx+1} - Processing {len(modules)} files"
+        if subcluster_id:
+            batch_text += f" from subcluster {subcluster_id}"
+        elif cluster_id:
+            batch_text += f" from cluster {cluster_id}" 
+        batch_text += ":\n\n"
+        
+        file_list = []
+        for module in modules:
+            file_path = module.get("file_path", "")
+            file_list.append(file_path)
+            doc = module.get("documentation", "")
+            
+            # Add module information to batch text
+            batch_text += f"File: {file_path}\n"
+            batch_text += f"Documentation:\n{doc}\n\n"
+            batch_text += "-" * 80 + "\n\n"
+        
+        # Add file relationship context to help LLM understand connections
+        if len(file_list) > 1:
+            file_context = "These files are semantically related and part of the same component:\n"
+            file_context += ", ".join(file_list)
+            batch_text += f"\nFile relationships: {file_context}\n\n"
+        
+        logger.info(f"Processing batch {idx+1} with {len(modules)} files...")
+        
         try:
-            response = llm.invoke(prompt)
-            summary = response.content
-            batch_summaries.append(summary)
-            logger.info(f"Processed batch {idx} with {len(batch)} files.")
+            messages = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": batch_text}
+            ]
+            
+            response = llm.invoke(messages)
+            summary = response.content.strip()
+            
+            # Add metadata to the summary for later use
+            summary_with_metadata = {
+                "summary": summary,
+                "file_count": len(modules),
+                "files": file_list,
+                "cluster_id": cluster_id,
+                "subcluster_id": subcluster_id
+            }
+            
+            batch_summaries.append(summary_with_metadata)
+            logger.info(f"Successfully processed batch {idx+1}")
         except Exception as e:
-            logger.error(f"Error processing batch {idx}: {e}")
-            batch_summaries.append(f"Error processing batch {idx}: {e}")
-
+            logger.error(f"Error processing batch {idx+1}: {str(e)}")
+            # Add a placeholder if processing failed
+            batch_summaries.append({
+                "summary": f"Error processing batch {idx+1}: {str(e)}",
+                "file_count": len(modules),
+                "files": file_list,
+                "cluster_id": cluster_id,
+                "subcluster_id": subcluster_id,
+                "error": True
+            })
+    
     state["batch_summaries"] = batch_summaries
+    logger.info(f"Completed processing of {len(batch_summaries)} batch summaries")
     return state
 
 
@@ -705,9 +908,163 @@ def analyze_topic_connections(state: DocumentationState) -> DocumentationState:
 
 
 def aggregate_batches(state: DocumentationState) -> DocumentationState:
-    global_summary = "\n\n".join(state.get("batch_summaries", []))
-    state["global_summary"] = global_summary
-    logger.info("Aggregated batch summaries into global summary.")
+    """
+    Aggregate batch summaries into a global summary, organizing content based on cluster/subcluster structure.
+    This ensures semantically related files are described together for a more cohesive documentation.
+    """
+    llm = state["llm"]
+    batch_summaries = state.get("batch_summaries", [])
+    repo_description = state.get("repo_description", "")
+    identified_topics = state.get("identified_topics", [])
+    topic_connections = state.get("topic_connections", [])
+    
+    if not batch_summaries:
+        logger.warning("No batch summaries to aggregate.")
+        state["global_summary"] = "No content available for summary generation."
+        return state
+    
+    logger.info(f"Aggregating {len(batch_summaries)} batch summaries...")
+    
+    # Group summaries by cluster structure
+    cluster_summaries = {}
+    
+    # First, group by top-level clusters
+    for summary in batch_summaries:
+        if isinstance(summary, str):
+            # Handle old-format summaries
+            continue
+            
+        cluster_id = summary.get("cluster_id")
+        if not cluster_id:
+            # Handle unclustered summaries
+            cluster_id = "unclustered"
+            
+        if cluster_id not in cluster_summaries:
+            cluster_summaries[cluster_id] = []
+            
+        cluster_summaries[cluster_id].append(summary)
+    
+    # Sort clusters
+    sorted_clusters = sorted(cluster_summaries.keys())
+    
+    # Prepare the context for aggregation
+    combined_text = ""
+    
+    # Add repo description if available
+    if repo_description:
+        combined_text += f"Repository Description: {repo_description}\n\n"
+    
+    # Add identified topics if available
+    if identified_topics:
+        combined_text += "Identified Topics:\n"
+        for topic in identified_topics:
+            topic_name = topic.get("topic", "")
+            topic_files = topic.get("files", [])
+            topic_desc = topic.get("description", "")
+            
+            combined_text += f"- {topic_name}: {topic_desc}\n"
+            if topic_files:
+                combined_text += f"  Files: {', '.join(topic_files[:5])}"
+                if len(topic_files) > 5:
+                    combined_text += f" and {len(topic_files) - 5} more"
+                combined_text += "\n"
+        combined_text += "\n"
+    
+    # Add topic connections if available
+    if topic_connections:
+        combined_text += "Topic Connections:\n"
+        for connection in topic_connections:
+            source = connection.get("source", "")
+            target = connection.get("target", "")
+            relationship = connection.get("connection", "")
+            
+            combined_text += f"- {source} {relationship} {target}\n"
+        combined_text += "\n"
+    
+    # Add summaries organized by cluster
+    combined_text += "Summaries by Cluster:\n\n"
+    
+    for cluster_id in sorted_clusters:
+        cluster_label = f"Cluster {cluster_id}"
+        if cluster_id == "unclustered":
+            cluster_label = "Unclustered Files"
+            
+        combined_text += f"## {cluster_label}\n\n"
+        
+        # Group by subcluster if available
+        subcluster_summaries = {}
+        non_subclustered = []
+        
+        for summary in cluster_summaries[cluster_id]:
+            subcluster_id = summary.get("subcluster_id")
+            if subcluster_id:
+                if subcluster_id not in subcluster_summaries:
+                    subcluster_summaries[subcluster_id] = []
+                subcluster_summaries[subcluster_id].append(summary)
+            else:
+                non_subclustered.append(summary)
+        
+        # Add non-subclustered summaries first
+        if non_subclustered:
+            for summary in non_subclustered:
+                summary_text = summary.get("summary", "")
+                file_list = summary.get("files", [])
+                
+                combined_text += f"Files: {', '.join(file_list)}\n"
+                combined_text += f"Summary: {summary_text}\n\n"
+                combined_text += "-" * 40 + "\n\n"
+        
+        # Add subclusters
+        sorted_subclusters = sorted(subcluster_summaries.keys())
+        for subcluster_id in sorted_subclusters:
+            subcluster_label = f"Subcluster {subcluster_id}"
+            combined_text += f"### {subcluster_label}\n\n"
+            
+            for summary in subcluster_summaries[subcluster_id]:
+                summary_text = summary.get("summary", "")
+                file_list = summary.get("files", [])
+                
+                combined_text += f"Files: {', '.join(file_list)}\n"
+                combined_text += f"Summary: {summary_text}\n\n"
+                combined_text += "-" * 40 + "\n\n"
+    
+    # Create prompt for generating the global summary
+    system_prompt = """
+    You are an expert technical writer tasked with creating a comprehensive and cohesive documentation for a software project.
+    Your task is to synthesize multiple summaries of code components into a unified global summary that captures the architecture, design, and key functionality.
+    
+    Guidelines:
+    - Create a well-structured, clear, and comprehensive documentation
+    - Organize information logically by related components and functionality
+    - Highlight architectural patterns and design principles
+    - Maintain technical accuracy and use proper software engineering terminology
+    - Emphasize how different components work together
+    - Address any important topics or connections explicitly mentioned
+    - Organize your response as a cohesive documentation chapter, not as a list of summaries
+    """
+    
+    user_prompt = f"""
+    Based on the following summaries organized by cluster, generate a comprehensive global summary of the codebase.
+    Create a cohesive narrative that explains the architecture and organization of the code.
+    
+    {combined_text}
+    """
+    
+    try:
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt}
+        ]
+        
+        response = llm.invoke(messages)
+        global_summary = response.content.strip()
+        
+        state["global_summary"] = global_summary
+        logger.info("Successfully generated global summary")
+    except Exception as e:
+        logger.error(f"Error generating global summary: {str(e)}")
+        state["global_summary"] = f"Error generating global summary: {str(e)}"
+    
     return state
 
 

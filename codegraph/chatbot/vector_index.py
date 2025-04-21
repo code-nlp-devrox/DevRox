@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 from neo4j import GraphDatabase
 from pinecone import Pinecone, ServerlessSpec
 from openai import OpenAI
+import tiktoken
 
 # Load environment variables early on
 load_dotenv()
@@ -27,10 +28,58 @@ logger = logging.getLogger(__name__)
 def get_embeddings_openai(texts: List[str], model: str = "text-embedding-3-small") -> List[List[float]]:
     """
     Get embeddings for a list of texts using OpenAI's new embeddings API.
+    Automatically handles chunking for texts that exceed the token limit.
     """
-    response = client.embeddings.create(input=texts, model=model)
-    embeddings = [item.embedding for item in response.data]
-    return embeddings
+    # Initialize the tokenizer
+    try:
+        encoding = tiktoken.encoding_for_model(model)
+    except KeyError:
+        # Fallback to cl100k_base for embedding models
+        encoding = tiktoken.get_encoding("cl100k_base")
+    
+    # OpenAI embedding models have an 8192 token limit for text-embedding-3-small
+    # Set a safe limit with some buffer
+    MAX_TOKENS = 8000
+    
+    # Process each text
+    all_embeddings = []
+    for text in texts:
+        # Count tokens
+        token_count = len(encoding.encode(text))
+        
+        if token_count <= MAX_TOKENS:
+            # Text is within token limit, process normally
+            response = client.embeddings.create(input=[text], model=model)
+            all_embeddings.append(response.data[0].embedding)
+        else:
+            # Text exceeds token limit, need to chunk
+            logger.info(f"Text exceeds token limit ({token_count} tokens). Chunking and averaging embeddings.")
+            
+            # Strategy: Split into roughly equal chunks that fit within the token limit
+            num_chunks = (token_count // MAX_TOKENS) + 1
+            chunk_size = len(text) // num_chunks
+            
+            # Create chunks with some overlap for better coherence
+            chunks = []
+            for i in range(num_chunks):
+                start = max(0, i * chunk_size - 100)  # 100 char overlap
+                end = min(len(text), (i + 1) * chunk_size + 100)
+                chunks.append(text[start:end])
+            
+            # Get embeddings for each chunk
+            chunk_embeddings = []
+            for chunk in chunks:
+                response = client.embeddings.create(input=[chunk], model=model)
+                chunk_embeddings.append(response.data[0].embedding)
+            
+            # Average the embeddings
+            if chunk_embeddings:
+                avg_embedding = [sum(values) / len(values) for values in zip(*chunk_embeddings)]
+                all_embeddings.append(avg_embedding)
+            else:
+                raise ValueError("Failed to generate embeddings for chunked text")
+    
+    return all_embeddings
 
 
 def create_or_get_pinecone_index(index_name: str, dimension: int = 1536,
@@ -72,6 +121,58 @@ def create_or_get_pinecone_index(index_name: str, dimension: int = 1536,
     return pc.Index(index_name)
 
 
+def truncate_text_for_embedding(text: str, max_tokens: int = 7500) -> str:
+    """
+    Truncates a long text to fit within the embedding model's token limit.
+    Preserves the beginning and end of the text which typically contain important information.
+    
+    Args:
+        text: The text to truncate
+        max_tokens: Maximum number of tokens to allow
+        
+    Returns:
+        Truncated text that fits within token limits
+    """
+    import tiktoken
+    
+    # Initialize the tokenizer using cl100k_base (used by text-embedding-3-small)
+    try:
+        encoding = tiktoken.get_encoding("cl100k_base")
+    except Exception:
+        # If tiktoken fails, use a simpler approximation (assuming ~4 chars per token)
+        if len(text) <= max_tokens * 4:
+            return text
+        
+        # Keep first 60% and last 40% of the allowed text
+        chars_to_keep = max_tokens * 4
+        first_part = int(chars_to_keep * 0.6)
+        last_part = chars_to_keep - first_part
+        
+        truncated = text[:first_part] + "\n...[content truncated due to length]...\n" + text[-last_part:]
+        return truncated
+    
+    # Use the tokenizer to get precise token counts
+    tokens = encoding.encode(text)
+    
+    # If already within limits, return unchanged
+    if len(tokens) <= max_tokens:
+        return text
+    
+    # Calculate how many tokens to keep from beginning and end
+    # We keep more from the beginning than the end (60/40 split)
+    beginning_tokens = int(max_tokens * 0.6)
+    ending_tokens = max_tokens - beginning_tokens - 10  # 10 tokens for the separator
+    
+    # Get the respective parts
+    beginning = encoding.decode(tokens[:beginning_tokens])
+    ending = encoding.decode(tokens[-ending_tokens:])
+    
+    # Combine with a separator
+    truncated = beginning + "\n...[content truncated due to length]...\n" + ending
+    
+    return truncated
+
+
 def fetch_modules_from_neo4j() -> List[Dict]:
     """
     Fetch all modules from Neo4j and return as a list of dicts:
@@ -99,10 +200,23 @@ def fetch_modules_from_neo4j() -> List[Dict]:
             """
             results = session.run(query)
             for record in results:
+                code = record["code"] or ""
+                documentation = record["documentation"] or ""
+                
+                # Truncate very large code files preemptively
+                if len(code) > 30000:  # Approximately 7500 tokens
+                    logger.info(f"Truncating large code file: {record['file_path']} ({len(code)} chars)")
+                    code = truncate_text_for_embedding(code)
+                
+                # Truncate very large documentation
+                if len(documentation) > 30000:
+                    logger.info(f"Truncating large documentation: {record['file_path']} ({len(documentation)} chars)")
+                    documentation = truncate_text_for_embedding(documentation)
+                
                 modules.append({
                     "file_path": record["file_path"],
-                    "code": record["code"] or "",
-                    "documentation": record["documentation"] or ""
+                    "code": code,
+                    "documentation": documentation
                 })
             logger.info(f"Successfully fetched {len(modules)} modules.")
     except Exception as e:
@@ -136,7 +250,10 @@ def index_module_code(index_name: str = "codegraph-code") -> None:
         modules_with_code = [m for m in modules if m["code"].strip()]
         logger.info(f"Found {len(modules_with_code)} modules that have code.")
 
-        BATCH_SIZE = 100
+        # Sort modules by code size to process smaller ones first
+        modules_with_code.sort(key=lambda m: len(m["code"]))
+        
+        BATCH_SIZE = 50  # Smaller batch size to avoid token limits
         total_batches = (len(modules_with_code) + BATCH_SIZE - 1) // BATCH_SIZE
 
         for batch_num, i in enumerate(range(0, len(modules_with_code), BATCH_SIZE), start=1):
@@ -149,27 +266,38 @@ def index_module_code(index_name: str = "codegraph-code") -> None:
                 for m in batch
             ]
 
-            embeddings = get_embeddings_openai(texts)
+            # Log some metrics about the batch
+            max_text_length = max(len(text) for text in texts) if texts else 0
+            avg_text_length = sum(len(text) for text in texts) / len(texts) if texts else 0
+            logger.info(f"Batch metrics - Max text length: {max_text_length}, Avg text length: {avg_text_length:.1f}")
 
-            # Create vectors for upsert
-            vectors = []
-            for m, embedding in zip(batch, embeddings):
-                vectors.append((
-                    f"{m['file_path']}::code",  # Unique ID for code
-                    embedding,
-                    {
-                        "type": "code",
-                        "file_path": m["file_path"],
-                        # Store actual code in 'document' so chatbot can retrieve
-                        "document": m["code"],
-                        "has_code": True,
-                        "has_documentation": bool(m["documentation"].strip())
-                    }
-                ))
+            try:
+                embeddings = get_embeddings_openai(texts)
+                
+                # Create vectors for upsert
+                vectors = []
+                for m, embedding in zip(batch, embeddings):
+                    vectors.append((
+                        f"{m['file_path']}::code",  # Unique ID for code
+                        embedding,
+                        {
+                            "type": "code",
+                            "file_path": m["file_path"],
+                            # Store actual code in 'document' so chatbot can retrieve
+                            "document": m["code"],
+                            "has_code": True,
+                            "has_documentation": bool(m["documentation"].strip())
+                        }
+                    ))
 
-            logger.info(f"Upserting batch {batch_num}/{total_batches} to Pinecone (code index)...")
-            index.upsert(vectors=vectors)
-            logger.info(f"Completed batch {batch_num}/{total_batches} for code.")
+                logger.info(f"Upserting batch {batch_num}/{total_batches} to Pinecone (code index)...")
+                index.upsert(vectors=vectors)
+                logger.info(f"Completed batch {batch_num}/{total_batches} for code.")
+            
+            except Exception as e:
+                logger.error(f"Error processing batch {batch_num}: {str(e)}")
+                logger.error(f"Skipping batch {batch_num} and continuing...")
+                continue
 
         elapsed_time = time.time() - start_time
         logger.info(f"Code vector indexing complete! Total time: {elapsed_time:.2f} seconds")
@@ -199,8 +327,11 @@ def index_module_documentation(index_name: str = "codegraph-code") -> None:
         # Filter out modules that have no documentation
         modules_with_docs = [m for m in modules if m["documentation"].strip()]
         logger.info(f"Found {len(modules_with_docs)} modules that have documentation.")
+        
+        # Sort modules by documentation size to process smaller ones first
+        modules_with_docs.sort(key=lambda m: len(m["documentation"]))
 
-        BATCH_SIZE = 100
+        BATCH_SIZE = 50  # Smaller batch size to avoid token limits
         total_batches = (len(modules_with_docs) + BATCH_SIZE - 1) // BATCH_SIZE
 
         for batch_num, i in enumerate(range(0, len(modules_with_docs), BATCH_SIZE), start=1):
@@ -214,28 +345,39 @@ def index_module_documentation(index_name: str = "codegraph-code") -> None:
                 f"File: {m['file_path']}\n\nDocumentation:\n{m['documentation']}"
                 for m in batch
             ]
+            
+            # Log some metrics about the batch
+            max_text_length = max(len(text) for text in texts) if texts else 0
+            avg_text_length = sum(len(text) for text in texts) / len(texts) if texts else 0
+            logger.info(f"Batch metrics - Max text length: {max_text_length}, Avg text length: {avg_text_length:.1f}")
 
-            embeddings = get_embeddings_openai(texts)
+            try:
+                embeddings = get_embeddings_openai(texts)
 
-            # Create vectors for upsert
-            vectors = []
-            for m, embedding in zip(batch, embeddings):
-                vectors.append((
-                    f"{m['file_path']}::docs",  # Unique ID for docs
-                    embedding,
-                    {
-                        "type": "documentation",
-                        "file_path": m["file_path"],
-                        # Store actual docs in 'document' so chatbot can retrieve
-                        "document": m["documentation"],
-                        "has_code": bool(m["code"].strip()),
-                        "has_documentation": True
-                    }
-                ))
+                # Create vectors for upsert
+                vectors = []
+                for m, embedding in zip(batch, embeddings):
+                    vectors.append((
+                        f"{m['file_path']}::docs",  # Unique ID for docs
+                        embedding,
+                        {
+                            "type": "documentation",
+                            "file_path": m["file_path"],
+                            # Store actual docs in 'document' so chatbot can retrieve
+                            "document": m["documentation"],
+                            "has_code": bool(m["code"].strip()),
+                            "has_documentation": True
+                        }
+                    ))
 
-            logger.info(f"Upserting batch {batch_num}/{total_batches} to Pinecone (docs index)...")
-            index.upsert(vectors=vectors)
-            logger.info(f"Completed batch {batch_num}/{total_batches} for documentation.")
+                logger.info(f"Upserting batch {batch_num}/{total_batches} to Pinecone (docs index)...")
+                index.upsert(vectors=vectors)
+                logger.info(f"Completed batch {batch_num}/{total_batches} for documentation.")
+                
+            except Exception as e:
+                logger.error(f"Error processing batch {batch_num}: {str(e)}")
+                logger.error(f"Skipping batch {batch_num} and continuing...")
+                continue
 
         elapsed_time = time.time() - start_time
         logger.info(f"Documentation vector indexing complete! Total time: {elapsed_time:.2f} seconds")
