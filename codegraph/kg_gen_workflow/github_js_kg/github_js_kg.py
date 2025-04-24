@@ -556,41 +556,30 @@ class JsCodebaseIndexer:
                     file_name = os.path.basename(file_path)
                     dir_map[dir_name].append(file_name)
         
-        # Step 1: Normalize the base path using a platform-independent approach
-        # For raw resolution, combine source directory with the import path
-        if import_path.startswith('./'):
-            # Remove leading './' for normalization
-            rel_path = import_path[2:]
-        else:
-            rel_path = import_path
-            
         # Use posixpath for consistent forward-slash handling across platforms
-        import posixpath
+        source_dir = source_dir.replace('\\', '/')
         
-        # Handle ".." segments properly by splitting and rebuilding the path
-        source_parts = source_dir.replace('\\', '/').split('/')
-        rel_parts = rel_path.split('/')
+        # Directly use posixpath.normpath for correct path resolution with ".." segments
+        # This is the key fix for handling multiple parent directory references
+        if import_path.startswith('./'):
+            joined_path = posixpath.join(source_dir, import_path[2:])
+        else:
+            joined_path = posixpath.join(source_dir, import_path)
         
-        # Process the relative path segments
-        result_parts = source_parts.copy()
-        for part in rel_parts:
-            if part == '..':
-                if result_parts:  # Avoid going beyond the root
-                    result_parts.pop()
-            elif part != '.':  # Skip '.' segments which reference current directory
-                result_parts.append(part)
-                
-        # Rebuild the normalized path
-        normalized_path = '/'.join(result_parts)
-        logger.debug(f"Normalized base path: '{normalized_path}'")
+        normalized_path = posixpath.normpath(joined_path)
+        logger.debug(f"Normalized path: '{normalized_path}'")
+        
+        # Extract base file name (without extension) for later pattern matching
+        base_file_name = posixpath.basename(normalized_path)
+        root_name, ext = os.path.splitext(base_file_name)
         
         # Step 2: Define resolution strategies in priority order
         resolution_strategies = [
             # Strategy 1: Direct match (exact path)
             lambda p: p if p in file_map else None,
             
-            # Strategy 2: Add extensions if no extension present
-            lambda p: self._try_with_extensions(p, file_map) if not os.path.splitext(p)[1] else None,
+            # Strategy 2: Add extensions if no extension present or replace existing extension
+            lambda p: self._try_with_extensions(p, file_map),
             
             # Strategy 3: Check for index files if the path is a directory
             lambda p: self._try_index_files(p, file_map, dir_map)
@@ -603,28 +592,105 @@ class JsCodebaseIndexer:
                 logger.debug(f"Successfully resolved to: '{resolved}'")
                 return resolved
         
-        # Step 4: If we reach here, we couldn't resolve the path through standard means
-        # As a fallback attempt for partial path matches (useful for complex project structures)
-        base_name = os.path.basename(normalized_path)
-        if not os.path.splitext(base_name)[1]:  # If no extension, try potential matches
-            similar_files = self._find_similar_files(base_name, file_map.keys())
-            if similar_files:
-                best_match = similar_files[0]
-                logger.debug(f"Found best partial match: '{best_match}'")
+        # Step 4: Try more aggressive resolution for deeply nested paths
+        if '..' in import_path:
+            # Count how many levels up we need to go
+            up_levels = import_path.split('/').count('..')
+            logger.debug(f"Import requires going {up_levels} levels up")
+            
+            # For any deep traversal, try to find files with matching base name anywhere
+            base_name = root_name  # Use the name without extension
+            logger.debug(f"Looking for files named '{base_name}' in any directory")
+            
+            # First try exact basename matches
+            exact_matches = []
+            for file_path in file_map.keys():
+                file_base, file_ext = os.path.splitext(posixpath.basename(file_path))
+                if file_base.lower() == base_name.lower():
+                    exact_matches.append(file_path)
+            
+            if exact_matches:
+                # Sort by path similarity to prefer closer directories
+                best_match = sorted(exact_matches, 
+                                    key=lambda x: self._path_similarity(source_dir, x))[0]
+                logger.debug(f"Found exact basename match: '{best_match}'")
                 return best_match
+            
+            # If deep traversal and looking for a library path, try common patterns
+            if up_levels >= 2 and ('lib/' in import_path or 'utils/' in import_path):
+                # Extract the part after the last slash (library component name)
+                parts = import_path.split('/')
+                lib_part = next((p for p in parts if p in ['lib', 'utils']), None)
+                lib_file = parts[-1]
+                
+                if lib_part and lib_file:
+                    # Try to find files in lib/ or utils/ directories
+                    lib_matches = []
+                    for file_path in file_map.keys():
+                        if f"/{lib_part}/" in file_path and posixpath.basename(file_path).startswith(lib_file):
+                            lib_matches.append(file_path)
+                    
+                    if lib_matches:
+                        best_match = sorted(lib_matches, 
+                                           key=lambda x: self._path_similarity(source_dir, x))[0]
+                        logger.debug(f"Found library path match: '{best_match}'")
+                        return best_match
+        
+        # Step 5: If all else fails, try fuzzy matching as last resort
+        similar_files = self._find_similar_files(root_name, file_map.keys())
+        if similar_files:
+            best_match = similar_files[0]
+            logger.debug(f"Found best partial match: '{best_match}'")
+            return best_match
         
         # If all resolution strategies have failed, return a synthetic path
         logger.warning(f"Could not resolve import: '{import_path}' from '{source_file_path}'")
         synthetic_path = f"__UNRESOLVED__{source_file_path}__{import_path}"
         return synthetic_path
             
+    def _path_similarity(self, path1, path2):
+        """Calculate similarity score between two paths to find closest match."""
+        # Normalize paths
+        path1 = path1.replace('\\', '/').lower()
+        path2 = path2.replace('\\', '/').lower()
+        
+        # Get common prefix length
+        common_prefix = posixpath.commonprefix([path1, path2])
+        common_len = len(common_prefix)
+        
+        # Calculate distance as inverse of similarity (lower is better)
+        total_len = len(path1) + len(path2)
+        if total_len == 0:
+            return 0
+        
+        # Return a similarity score - higher means more similar
+        return (2 * common_len) / total_len
+
     def _try_with_extensions(self, path, file_map):
         """Try resolving the path with different file extensions."""
+        # Check if path already has an extension
+        root, ext = os.path.splitext(path)
+        if ext in ['.js', '.jsx', '.ts', '.tsx']:
+            # If it has an extension, strip it and try all possible extensions
+            path = root
+        
+        # Try all possible extensions
         for ext in ['.ts', '.tsx', '.js', '.jsx']:
             test_path = f"{path}{ext}"
             if test_path in file_map:
                 logger.debug(f"Found match with extension: '{test_path}'")
                 return test_path
+        
+        # Additional handling for .js imports that might be .ts files
+        if root + '.js' not in file_map and root + '.ts' in file_map:
+            logger.debug(f"Found TypeScript file for .js import: '{root}.ts'")
+            return root + '.ts'
+        
+        # Additional handling for .jsx imports that might be .tsx files
+        if root + '.jsx' not in file_map and root + '.tsx' in file_map:
+            logger.debug(f"Found TypeScript file for .jsx import: '{root}.tsx'")
+            return root + '.tsx'
+        
         return None
     
     def _try_index_files(self, path, file_map, dir_map):
@@ -655,8 +721,8 @@ class JsCodebaseIndexer:
         # First look for exact basename matches (could have different extensions)
         exact_matches = []
         for file_path in file_paths:
-            file_base = os.path.basename(file_path).split('.')[0].lower()
-            if file_base == base_name_lower:
+            file_base, file_ext = os.path.splitext(os.path.basename(file_path))
+            if file_base.lower() == base_name_lower:
                 exact_matches.append(file_path)
         
         if exact_matches:
@@ -666,9 +732,9 @@ class JsCodebaseIndexer:
         similar_files = []
         import difflib
         for file_path in file_paths:
-            file_base = os.path.basename(file_path).split('.')[0].lower()
+            file_base, file_ext = os.path.splitext(os.path.basename(file_path))
             # Use sequence matcher to find similarity ratio
-            similarity = difflib.SequenceMatcher(None, base_name_lower, file_base).ratio()
+            similarity = difflib.SequenceMatcher(None, base_name_lower, file_base.lower()).ratio()
             if similarity > 0.8:  # High similarity threshold
                 similar_files.append((file_path, similarity))
         
@@ -1516,10 +1582,15 @@ class GitHubJsRepoProcessor:
             
             for content in contents:
                 if content.type == "dir":
-                    # Skip node_modules directory and other common exclusions
-                    if content.name in ['node_modules', 'dist', 'build', '.git', '.next', 'coverage']:
+                    # Skip node_modules directory and other common exclusions unless explicitly told not to
+                    excluded_dirs = ['node_modules', 'dist', 'build', '.git', '.next', 'coverage']
+                    if not self.skip_common_exclusions and content.name in excluded_dirs:
                         logger.info(f"Skipping directory: {content.path}")
                         continue
+                    
+                    # Don't skip lib and utils directories if deep imports are an issue
+                    if content.name in ['lib', 'utils']:
+                        logger.info(f"Processing library directory: {content.path}")
                         
                     # Process subdirectory
                     self._collect_files_recursive(repo, content.path, result_list)

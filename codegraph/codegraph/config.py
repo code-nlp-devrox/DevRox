@@ -246,3 +246,100 @@ Tracks re-exported symbols from other files in the codebase.
 Properties: None
 Indicates that one module depends on another module through imports.
 """
+
+# JavaScript/TypeScript knowledge graph schema
+JS_TS_SCHEMA_INFO = """
+This schema covers a JavaScript/TypeScript codebase, storing entire code on each relevant node and capturing imports/exports and cross-file references to provide a complete picture of the codebase structure.
+
+Node Labels:
+
+1. REPOSITORY
+Properties:
+- id: UUID (unique)
+- name: String (GitHub repository name)
+- full_name: String (Owner/repo format)
+- description: String (Repository description)
+- url: String (GitHub URL)
+- branch: String (branch name)
+- indexed_at: String (ISO formatted datetime)
+- stars: Integer (GitHub stars count)
+- forks: Integer (GitHub forks count)
+- language: String (Primary repository language)
+- created_at: String (Creation timestamp)
+- updated_at: String (Last update timestamp)
+- stats: Object (Contains fileCount, classCount, functionCount, methodCount, totalSymbols)
+
+2. FILE
+Properties:
+- id: UUID (unique)
+- name: String (file path in dot notation)
+- file_path: String (full path within repo)
+- code: String (source code)
+
+3. CLASS
+Properties:
+- id: UUID (unique)
+- name: String
+- file_path: String
+- code: String (source code)
+- is_component: Boolean (whether it's a UI component)
+- super_class: String (name of parent class if any)
+
+4. METHOD
+Properties:
+- id: UUID (unique)
+- name: String
+- file_path: String
+- code: String (source code)
+- signature: String (parameter signature)
+- class_id: String (reference to parent class)
+- is_static: Boolean
+- is_constructor: Boolean
+
+5. FUNCTION
+Properties:
+- id: UUID (unique)
+- name: String
+- file_path: String
+- code: String (source code)
+- signature: String (parameter signature)
+- is_arrow_function: Boolean
+- is_component: Boolean (whether it's a UI component)
+
+6. MISSING_MODULE
+Properties:
+- name: String (import path that couldn't be resolved)
+- referenced_from: String (file path of the referencing file)
+
+Relationships:
+
+1. (REPOSITORY)-[:CONTAINS]->(FILE)
+Properties: None
+Links the repository to all files in the codebase.
+
+2. (FILE)-[:CONTAINS]->(CLASS|FUNCTION)
+Properties: None
+Represents the classes and functions directly contained in the file.
+
+3. (CLASS)-[:HAS_METHOD]->(METHOD)
+Properties: None
+Links methods to their parent class.
+
+4. (FILE)-[:EXPORTS]->(CLASS|FUNCTION)
+Properties:
+- export_type: String ('default', 'named', 'all')
+Tracks exports of symbols from files.
+
+5. (FILE)-[:IMPORTS_FROM]->(FILE)
+Properties:
+- symbols: List[String] (imported symbol names)
+- original_path: String (original import path as written in code)
+- resolved_path: String (resolved absolute path)
+Represents import relationships between files.
+
+6. (FILE)-[:IMPORTS_MISSING]->(MISSING_MODULE)
+Properties:
+- original_path: String (original import path as written in code)
+- symbols: List[String] (imported symbol names)
+Tracks imports that couldn't be resolved to actual files.
+"""
