@@ -2,6 +2,7 @@ import os
 from dotenv import load_dotenv
 from langchain_anthropic import ChatAnthropic
 from langchain_openai import ChatOpenAI
+from langchain_google_genai import ChatGoogleGenerativeAI
 import logging
 from neo4j import GraphDatabase
 from functools import lru_cache
@@ -16,6 +17,7 @@ CODE_SNIPPET_STORAGE_PATH = os.getenv("CODE_SNIPPET_STORAGE_PATH", "./snippet_st
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 LANGCHAIN_API_KEY = os.getenv("LANGCHAIN_API_KEY")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
 LANGCHAIN_TRACING_V2 = os.getenv("LANGCHAIN_TRACING_V2")
 TOKENIZERS_PARALLELISM=True
 retrieval_error_str = "Having trouble retrieving relevant context from Knowledge Graph for this question. Please ask a different question to broaden your understanding of the file."
@@ -37,6 +39,13 @@ DEFAULT_OPENAI_TEMPERATURE = 0
 DEFAULT_OPENAI_MAX_TOKENS = None
 DEFAULT_OPENAI_TIMEOUT = None
 DEFAULT_OPENAI_MAX_RETRIES = 2
+
+# Default LLM configuration for Google Gemini
+DEFAULT_GEMINI_MODEL = "gemini-2.0-flash-001"
+DEFAULT_GEMINI_TEMPERATURE = 0
+DEFAULT_GEMINI_MAX_TOKENS = None
+DEFAULT_GEMINI_TIMEOUT = None
+DEFAULT_GEMINI_MAX_RETRIES = 2
 
 # Cache for schema info to avoid repeated detection
 _SCHEMA_INFO_CACHE = None
@@ -169,11 +178,11 @@ def get_llm(model_name=None, temperature=None, max_tokens=None, provider=None, *
         model_name (str): The name of the model to use
         temperature (float): The temperature parameter for generation (0-1)
         max_tokens (int): The maximum number of tokens to generate
-        provider (str): 'anthropic' or 'openai' to specify which provider to use
+        provider (str): 'anthropic', 'openai', or 'google' to specify which provider to use
         **kwargs: Additional keyword arguments to pass to the specific provider's function
         
     Returns:
-        An LLM instance (either ChatAnthropic or ChatOpenAI)
+        An LLM instance (either ChatAnthropic, ChatOpenAI, or ChatGoogleGenerativeAI)
     """
     # Determine which provider to use
     provider = provider or DEFAULT_LLM_PROVIDER
@@ -192,8 +201,15 @@ def get_llm(model_name=None, temperature=None, max_tokens=None, provider=None, *
             max_tokens=max_tokens,  # allow None as valid value
             **kwargs
         )
+    elif provider == "google":
+        return get_gemini_llm(
+            model_name=model_name or DEFAULT_GEMINI_MODEL,
+            temperature=temperature if temperature is not None else DEFAULT_GEMINI_TEMPERATURE,
+            max_tokens=max_tokens,  # allow None as valid value
+            **kwargs
+        )
     else:
-        raise ValueError(f"Unsupported LLM provider: {provider}. Use 'anthropic' or 'openai'.")
+        raise ValueError(f"Unsupported LLM provider: {provider}. Use 'anthropic', 'openai', or 'google'.")
 
 def get_claude_llm(model_name=DEFAULT_CLAUDE_MODEL, temperature=DEFAULT_CLAUDE_TEMPERATURE, max_tokens=DEFAULT_CLAUDE_MAX_TOKENS):
     """
@@ -256,6 +272,45 @@ def get_openai_llm(
         kwargs["organization"] = organization
         
     return ChatOpenAI(**kwargs)
+
+def get_gemini_llm(
+    model_name=DEFAULT_GEMINI_MODEL, 
+    temperature=DEFAULT_GEMINI_TEMPERATURE, 
+    max_tokens=DEFAULT_GEMINI_MAX_TOKENS,
+    timeout=DEFAULT_GEMINI_TIMEOUT,
+    max_retries=DEFAULT_GEMINI_MAX_RETRIES,
+    api_key=None
+):
+    """
+    Creates and returns a configured ChatGoogleGenerativeAI instance with the specified parameters.
+    
+    Args:
+        model_name (str): The name of the Gemini model to use
+        temperature (float): The temperature parameter for generation (0-1)
+        max_tokens (int): The maximum number of tokens to generate
+        timeout (int): Timeout in seconds for the API call
+        max_retries (int): Maximum number of retries for failed API calls
+        api_key (str): Google API key (defaults to environment variable if None)
+        
+    Returns:
+        ChatGoogleGenerativeAI: A configured ChatGoogleGenerativeAI instance
+    """
+    kwargs = {
+        "model": model_name,
+        "temperature": temperature,
+        "max_output_tokens": max_tokens,  # Different parameter name for Gemini
+        "max_retries": max_retries
+    }
+    
+    # Add timeout if specified
+    if timeout is not None:
+        kwargs["request_timeout"] = timeout
+    
+    # Add API key if provided
+    if api_key:
+        kwargs["google_api_key"] = api_key
+    
+    return ChatGoogleGenerativeAI(**kwargs)
 
 # A detailed schema of the KG
 SCHEMA_INFO = """
