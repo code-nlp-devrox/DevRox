@@ -325,7 +325,6 @@ try {
 }
 '''
 
-
 @dataclass
 class ImportInfo:
     source: str
@@ -337,7 +336,7 @@ class ImportInfo:
 @dataclass
 class Symbol:
     name: str
-    kind: str  # FILE, CLASS, FUNCTION, METHOD
+    kind: str  # MODULE, CLASS, FUNCTION, METHOD
     file_path: str
     node_id: str
     scope: Optional[str] = None  # For methods, this would be the class name
@@ -547,7 +546,7 @@ class JsCodebaseIndexer:
         dir_map = defaultdict(list)  # Map directories to their files for index resolution
         with self.symbol_table_lock:
             for symbol in self.symbol_table.values():
-                if symbol.kind == "FILE":
+                if symbol.kind == "MODULE":
                     file_path = symbol.file_path
                     file_map[file_path] = symbol.node_id
                     
@@ -754,7 +753,7 @@ class JsCodebaseIndexer:
             
             # Create file node (equivalent to MODULE in Python schema)
             file_name = self.get_module_name(github_path)
-            file_id = self._create_node('FILE', {
+            file_id = self._create_node('MODULE', {
                 'name': file_name,
                 'file_path': github_path,
                 'code': content
@@ -764,7 +763,7 @@ class JsCodebaseIndexer:
             with self.symbol_table_lock:
                 self.symbol_table[file_name] = Symbol(
                     name=file_name,
-                    kind="FILE",
+                    kind="MODULE",
                     file_path=github_path,
                     node_id=file_id
                 )
@@ -802,7 +801,7 @@ class JsCodebaseIndexer:
                         'is_component': class_info.get('isComponent', False),
                         'super_class': class_info.get('superClass')
                     },
-                    f"MATCH (m:FILE {{id: '{file_id}'}})",
+                    f"MATCH (m:MODULE {{id: '{file_id}'}})",
                     "(m)-[:CONTAINS]->(n)"
                 )
                 
@@ -862,7 +861,7 @@ class JsCodebaseIndexer:
                         'is_arrow_function': function_info.get('isArrowFunction', False),
                         'is_component': function_info.get('isComponent', False)
                     },
-                    f"MATCH (m:FILE {{id: '{file_id}'}})",
+                    f"MATCH (m:MODULE {{id: '{file_id}'}})",
                     "(m)-[:CONTAINS]->(n)"
                 )
                 
@@ -978,7 +977,7 @@ class JsCodebaseIndexer:
                 try:
                     # Try to find the symbol to export
                     export_query = """
-                    MATCH (f:FILE { id: $file_id })
+                    MATCH (f:MODULE { id: $file_id })
                     MATCH (s)
                     WHERE s.name = $symbol_name 
                           AND (s:CLASS OR s:FUNCTION)
@@ -1001,51 +1000,19 @@ class JsCodebaseIndexer:
                     
                     # Check if it's an unresolved path
                     if resolved_path.startswith('__UNRESOLVED__'):
-                        # Extract the original info
+                        # Extract the original info for logging
                         parts = resolved_path.split('__')
                         if len(parts) >= 4:
                             original_source = parts[2]
                             original_import = parts[3]
-                            
-                            # Create a missing module node
-                            missing_module_query = """
-                            MERGE (m:MISSING_MODULE {
-                                name: $import_path,
-                                referenced_from: $source_path
-                            })
-                            RETURN id(m) as node_id
-                            """
-                            
-                            result = session_manager.run(missing_module_query, {
-                                'import_path': original_import,
-                                'source_path': original_source
-                            })
-                            
-                            missing_id = result.single()["node_id"]
-                            
-                            # Create relationship to the missing module
-                            import_missing_query = """
-                            MATCH (source:FILE {id: $source_id})
-                            MATCH (missing:MISSING_MODULE) WHERE id(missing) = $missing_id
-                            MERGE (source)-[:IMPORTS_MISSING {
-                                original_path: $original_path,
-                                symbols: $symbols
-                            }]->(missing)
-                            """
-                            
-                            session_manager.run(import_missing_query, {
-                                'source_id': import_data['source_id'],
-                                'missing_id': missing_id,
-                                'original_path': original_path,
-                                'symbols': import_data['symbols']
-                            })
-                            
-                            logger.debug(f"Created MISSING_MODULE node for unresolved import: {original_import}")
+                            logger.warning(f"Unresolved import: {original_import} in file {original_source}")
+                        else:
+                            logger.warning(f"Unresolved import: {original_path} (source ID: {import_data['source_id']})")
                         continue
                     
                     # Normal flow for resolved paths
                     target_query = """
-                    MATCH (target:FILE)
+                    MATCH (target:MODULE)
                     WHERE target.file_path = $resolved_path
                     RETURN target.id as target_id
                     """
@@ -1061,8 +1028,8 @@ class JsCodebaseIndexer:
                         
                         # Create the import relationship
                         import_query = """
-                        MATCH (source:FILE {id: $source_id})
-                        MATCH (target:FILE {id: $target_id})
+                        MATCH (source:MODULE {id: $source_id})
+                        MATCH (target:MODULE {id: $target_id})
                         MERGE (source)-[:IMPORTS_FROM {
                             symbols: $symbols,
                             original_path: $original_path,
@@ -1081,72 +1048,22 @@ class JsCodebaseIndexer:
                     else:
                         # Resolved path not found in the database, which is unexpected
                         logger.warning(f"Resolved path not found in database: {resolved_path} (original: {original_path})")
-                        
-                        # Create a missing module node as fallback
-                        missing_module_query = """
-                        MERGE (m:MISSING_MODULE {
-                            name: $import_path,
-                            referenced_from: 'resolved_but_not_found',
-                            resolved_path: $resolved_path
-                        })
-                        RETURN id(m) as node_id
-                        """
-                        
-                        result = session_manager.run(missing_module_query, {
-                            'import_path': original_path,
-                            'resolved_path': resolved_path
-                        })
-                        
-                        missing_id = result.single()["node_id"]
-                        
-                        # Create relationship to the missing module
-                        import_missing_query = """
-                        MATCH (source:FILE {id: $source_id})
-                        MATCH (missing:MISSING_MODULE) WHERE id(missing) = $missing_id
-                        MERGE (source)-[:IMPORTS_MISSING {
-                            original_path: $original_path,
-                            resolved_path: $resolved_path,
-                            symbols: $symbols
-                        }]->(missing)
-                        """
-                        
-                        session_manager.run(import_missing_query, {
-                            'source_id': import_data['source_id'],
-                            'missing_id': missing_id,
-                            'original_path': original_path,
-                            'symbols': import_data['symbols']
-                        })
                     
                 except Exception as e:
                     logger.warning(f"Error processing import {import_data.get('original_path', 'unknown')}: {str(e)}")
 
     def _create_placeholder_import_node(self, original_path, resolved_path):
         """Create a placeholder node for imports that couldn't be resolved."""
-        node_id = str(uuid.uuid4())
-        
-        with Neo4jSessionManager(self.driver) as session_manager:
-            query = """
-            MERGE (n:MISSING_IMPORT { resolved_path: $resolved_path })
-            ON CREATE SET n.id = $id, n.original_path = $original_path
-            RETURN n.id
-            """
-            
-            result = session_manager.run(query, {
-                'id': node_id,
-                'original_path': original_path,
-                'resolved_path': resolved_path
-            })
-            
-            record = result.single()
-            return record[0] if record else node_id
+        # This functionality has been removed as we no longer create placeholder nodes
+        logger.warning(f"Unresolved import: {original_path} -> {resolved_path}")
+        return None
 
     def validate_graph(self):
         """Validate the knowledge graph to identify inconsistencies."""
         validation_results = {
             "orphaned_nodes": 0,
             "invalid_imports": 0,
-            "circular_dependencies": [],
-            "import_issues": None
+            "circular_dependencies": []
         }
         
         with Neo4jSessionManager(self.driver) as session_manager:
@@ -1161,7 +1078,7 @@ class JsCodebaseIndexer:
             
             # Check for invalid imports (imports that don't resolve)
             query = """
-            MATCH (f:FILE)-[r:IMPORTS_FROM]->(target)
+            MATCH (f:MODULE)-[r:IMPORTS_FROM]->(target)
             WHERE target IS NULL
             RETURN count(r) as invalid_imports
             """
@@ -1170,15 +1087,12 @@ class JsCodebaseIndexer:
             
             # Check for circular dependencies
             query = """
-            MATCH p = (f:FILE)-[:IMPORTS_FROM*]->(f)
+            MATCH p = (f:MODULE)-[:IMPORTS_FROM*]->(f)
             RETURN [node in nodes(p) | node.file_path] as cycle
             """
             result = session_manager.run(query)
             for record in result:
                 validation_results["circular_dependencies"].append(record["cycle"])
-        
-        # Run import issues analysis
-        validation_results["import_issues"] = self.analyze_import_issues()
         
         return validation_results
 
@@ -1189,224 +1103,6 @@ class JsCodebaseIndexer:
                 self.driver.close()
         except Exception as e:
             logger.error(f"Error closing Neo4j connection: {str(e)}")
-
-    def analyze_import_issues(self):
-        """
-        Analyze import resolution issues and provide recommendations.
-        This method examines MISSING_MODULE nodes and unresolved imports
-        to provide insights about common patterns and potential fixes.
-        
-        Returns:
-            Dict with analysis results and recommendations
-        """
-        logger.info("Analyzing import resolution issues...")
-        
-        results = {
-            "total_missing_imports": 0,
-            "common_patterns": [],
-            "recommendations": [],
-            "missing_files": {},
-            "by_import_type": {"relative": 0, "absolute": 0, "other": 0},
-            "common_expected_paths": [],
-            "extension_patterns": {},
-            "directory_structure_issues": []
-        }
-        
-        with Neo4jSessionManager(self.driver) as session_manager:
-            # Get total count of missing imports
-            query = """
-            MATCH (m:MISSING_MODULE)
-            RETURN count(m) as total
-            """
-            count_result = session_manager.run(query)
-            record = count_result.single()
-            if record:
-                results["total_missing_imports"] = record["total"]
-            
-            # Get missing imports by type
-            query = """
-            MATCH (m:MISSING_MODULE)
-            RETURN m.import_type as type, count(m) as count
-            ORDER BY count DESC
-            """
-            type_results = session_manager.run(query)
-            for record in type_results:
-                import_type = record["type"] if record["type"] else "other"
-                results["by_import_type"][import_type] = record["count"]
-            
-            # Get most common missing file patterns
-            query = """
-            MATCH (m:MISSING_MODULE)
-            RETURN m.name as name, count(*) as count
-            ORDER BY count DESC
-            LIMIT 15
-            """
-            pattern_results = session_manager.run(query)
-            for record in pattern_results:
-                results["common_patterns"].append({
-                    "pattern": record["name"],
-                    "count": record["count"]
-                })
-            
-            # Get most common expected paths
-            query = """
-            MATCH (m:MISSING_MODULE)
-            WHERE m.expected_path IS NOT NULL
-            RETURN m.expected_path as path, count(*) as count
-            ORDER BY count DESC
-            LIMIT 15
-            """
-            path_results = session_manager.run(query)
-            for record in path_results:
-                results["common_expected_paths"].append({
-                    "path": record["path"],
-                    "count": record["count"]
-                })
-            
-            # Get source files with most missing imports
-            query = """
-            MATCH (f:FILE)-[r:IMPORTS_MISSING]->(m:MISSING_MODULE)
-            RETURN f.file_path as file, count(r) as count
-            ORDER BY count DESC
-            LIMIT 15
-            """
-            file_results = session_manager.run(query)
-            for record in file_results:
-                results["missing_files"][record["file"]] = record["count"]
-        
-        # Analyze file extension patterns in missing imports
-        extension_counts = {"none": 0, ".js": 0, ".jsx": 0, ".ts": 0, ".tsx": 0, "other": 0}
-        for pattern in results.get("common_patterns", []):
-            name = pattern["pattern"]
-            ext = os.path.splitext(name)[1].lower()
-            if not ext:
-                extension_counts["none"] += pattern["count"]
-            elif ext in [".js", ".jsx", ".ts", ".tsx"]:
-                extension_counts[ext] += pattern["count"]
-            else:
-                extension_counts["other"] += pattern["count"]
-        results["extension_patterns"] = extension_counts
-        
-        # Analyze directory structure patterns
-        results["directory_structure_issues"] = self._analyze_directory_structure(results)
-        
-        # Generate detailed recommendations
-        self._generate_detailed_recommendations(results)
-        
-        logger.info(f"Analysis complete. Found {results['total_missing_imports']} missing imports.")
-        return results
-    
-    def _analyze_directory_structure(self, results):
-        """Analyze directory structure issues in the import paths."""
-        directory_issues = []
-        
-        # Analyze common patterns for directory traversal depth
-        for pattern in results.get("common_patterns", []):
-            path = pattern["pattern"]
-            if path.startswith('../'):
-                # Count the level of directory traversal
-                parts = path.split('/')
-                up_count = 0
-                for part in parts:
-                    if part == '..':
-                        up_count += 1
-                    else:
-                        break
-                
-                if up_count >= 3:  # Deep traversal
-                    directory_issues.append({
-                        "type": "deep_traversal",
-                        "path": path,
-                        "traversal_depth": up_count,
-                        "count": pattern["count"]
-                    })
-            
-            # Check for common library patterns
-            if 'lib/' in path or '/lib/' in path or 'utils/' in path or '/utils/' in path:
-                directory_issues.append({
-                    "type": "library_reference",
-                    "path": path,
-                    "library_type": "lib" if "lib" in path else "utils",
-                    "count": pattern["count"]
-                })
-                
-            # Check for potential directory imports without index
-            if not os.path.splitext(path)[1] and not path.endswith('/index'):
-                directory_issues.append({
-                    "type": "potential_directory_import",
-                    "path": path,
-                    "count": pattern["count"]
-                })
-        
-        return directory_issues
-    
-    def _generate_detailed_recommendations(self, results):
-        """Generate detailed recommendations based on analysis results."""
-        recommendations = []
-        
-        # Core issues analysis
-        if results["total_missing_imports"] > 0:
-            # Extension recommendations
-            exts = results.get("extension_patterns", {})
-            missing_exts = exts.get("none", 0)
-            js_exts = exts.get(".js", 0)
-            ts_exts = exts.get(".ts", 0)
-            
-            if missing_exts > (js_exts + ts_exts):
-                recommendations.append(
-                    "Many imports are missing file extensions. Consider explicitly adding extensions "
-                    "(.js, .ts) to imports, or ensure your module resolution is configured correctly."
-                )
-            
-            if js_exts > 0 and ts_exts > 0:
-                recommendations.append(
-                    "Mixed JS and TS import extensions detected. In TypeScript projects, make sure "
-                    "your module resolution settings handle both .js and .ts files appropriately."
-                )
-            
-            # Library path issues
-            lib_issues = [i for i in results.get("directory_structure_issues", []) 
-                         if i["type"] == "library_reference"]
-            if lib_issues:
-                lib_paths = set([i["path"] for i in lib_issues])
-                recommendations.append(
-                    f"Found {len(lib_paths)} missing imports referencing library paths (lib/, utils/). "
-                    f"Check that these directories are included in processing and not being skipped."
-                )
-            
-            # Deep traversal issues
-            deep_issues = [i for i in results.get("directory_structure_issues", []) 
-                          if i["type"] == "deep_traversal"]
-            if deep_issues:
-                deepest = max(deep_issues, key=lambda x: x["traversal_depth"])
-                recommendations.append(
-                    f"Deep directory traversal detected (up to {deepest['traversal_depth']} levels with '../'). "
-                    f"Consider restructuring imports to use absolute paths or path aliases for deep dependencies."
-                )
-            
-            # Directory imports without index
-            dir_issues = [i for i in results.get("directory_structure_issues", []) 
-                          if i["type"] == "potential_directory_import"]
-            if dir_issues:
-                recommendations.append(
-                    "Potential directory imports without explicit index file references. "
-                    "Make sure these directories contain index.js/ts files and module resolution is configured "
-                    "to find them automatically."
-                )
-            
-            # Generic recommendations
-            recommendations.append(
-                "For comprehensive import resolution debugging, run with --debug-imports flag to see "
-                "detailed logs of path resolution steps."
-            )
-            
-            # Specific tool recommendations
-            recommendations.append(
-                "Consider using the --skip-exclusions flag if your imports reference directories "
-                "that might be excluded by default (like node_modules or lib)."
-            )
-        
-        results["recommendations"] = recommendations
 
 
 class GitHubJsRepoProcessor:
@@ -1656,7 +1352,7 @@ class GitHubJsRepoProcessor:
                 # Connect all files to the repository
                 query = """
                 MATCH (repo:REPOSITORY {name: $repo_name})
-                MATCH (f:FILE)
+                MATCH (f:MODULE)
                 MERGE (repo)-[:CONTAINS]->(f)
                 """
                 session_manager.run(query, {'repo_name': self.github_repo})
@@ -1666,11 +1362,11 @@ class GitHubJsRepoProcessor:
                 # Add some additional analytics information
                 stats_query = """
                 MATCH (r:REPOSITORY {id: $repo_id})
-                MATCH (r)-[:CONTAINS]->(f:FILE)
+                MATCH (r)-[:CONTAINS]->(f:MODULE)
                 WITH r, count(f) as fileCount
-                MATCH (f:FILE)-[:CONTAINS]->(c:CLASS)
+                MATCH (f:MODULE)-[:CONTAINS]->(c:CLASS)
                 WITH r, fileCount, count(c) as classCount
-                MATCH (f:FILE)-[:CONTAINS]->(fn:FUNCTION)
+                MATCH (f:MODULE)-[:CONTAINS]->(fn:FUNCTION)
                 WITH r, fileCount, classCount, count(fn) as functionCount
                 MATCH (c:CLASS)-[:HAS_METHOD]->(mt:METHOD)
                 WITH r, fileCount, classCount, functionCount, count(mt) as methodCount
@@ -1686,67 +1382,6 @@ class GitHubJsRepoProcessor:
 
         except Exception as e:
             logger.error(f"Error adding repository metadata: {e}")
-
-    def _print_import_debug_info(self, import_issues):
-        """Print detailed debug information about import issues."""
-        if not import_issues:
-            return
-            
-        print("\n" + "="*80)
-        print("IMPORT RESOLUTION DEBUG INFORMATION")
-        print("="*80)
-        
-        print(f"\nTotal Missing Imports: {import_issues['total_missing_imports']}")
-        
-        print("\nMost common missing import patterns:")
-        for pattern in import_issues.get('common_patterns', []):
-            print(f"  - {pattern['pattern']} ({pattern['count']} occurrences)")
-        
-        print("\nFiles with most missing imports:")
-        for file_path, count in import_issues.get('missing_files', {}).items():
-            print(f"  - {file_path} ({count} missing imports)")
-        
-        print("\nMost common expected paths:")
-        for path in import_issues.get('common_expected_paths', []):
-            print(f"  - {path['path']} ({path['count']} occurrences)")
-            
-        print("\nBy file extension:")
-        for ext, count in import_issues.get('extension_patterns', {}).items():
-            if count > 0:
-                print(f"  - {ext}: {count}")
-        
-        print("\nAnalysis of directory structure issues:")
-        dir_issues = import_issues.get('directory_structure_issues', [])
-        
-        deep_traversals = [i for i in dir_issues if i['type'] == 'deep_traversal']
-        if deep_traversals:
-            print("  Deep relative path traversals:")
-            for i in sorted(deep_traversals, key=lambda x: x['traversal_depth'], reverse=True)[:5]:
-                print(f"    - {i['path']} (traverses {i['traversal_depth']} levels up)")
-        
-        lib_refs = [i for i in dir_issues if i['type'] == 'library_reference']
-        if lib_refs:
-            print("  Library/utility directory references:")
-            for i in sorted(lib_refs, key=lambda x: x['count'], reverse=True)[:5]:
-                print(f"    - {i['path']} ({i['count']} occurrences)")
-        
-        dir_imports = [i for i in dir_issues if i['type'] == 'potential_directory_import']
-        if dir_imports:
-            print("  Potential directory imports (missing index):")
-            for i in sorted(dir_imports, key=lambda x: x['count'], reverse=True)[:5]:
-                print(f"    - {i['path']} ({i['count']} occurrences)")
-            
-        print("\nRecommendations for fixing import issues:")
-        for i, rec in enumerate(import_issues.get('recommendations', []), 1):
-            print(f"  {i}. {rec}")
-        
-        print("\nTo improve import resolution:")
-        print("  1. Ensure the 'resolve_import_path' method handles all your project's import patterns")
-        print("  2. Try running with '--skip-exclusions' to process all directories")
-        print("  3. For TypeScript projects, consider creating a virtual module resolver that")
-        print("     understands path aliases from tsconfig.json")
-        print("  4. Add explicit file extensions to imports for better resolution across JS/TS files")
-        print("  5. For complex module structures, consider moving to absolute imports rather than relative\n")
 
 
 def main():

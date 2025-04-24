@@ -32,6 +32,80 @@ class FileRelevanceScorer:
             driver: Neo4j driver instance
         """
         self.driver = driver
+        self._graph_type = None  # 'python' or 'javascript'
+
+    def _detect_graph_type(self, session):
+        """
+        Detect whether we're dealing with a Python or JavaScript/TypeScript knowledge graph.
+        Uses the 'language' property in the REPOSITORY node with relationship check as fallback.
+        
+        Args:
+            session: Neo4j session
+            
+        Returns:
+            str: 'python' or 'javascript'
+        """
+        if self._graph_type is not None:
+            return self._graph_type
+            
+        try:
+            # First approach: Check repository language property
+            lang_query = """
+            MATCH (repo:REPOSITORY)
+            RETURN repo.language as language
+            LIMIT 1
+            """
+            lang_result = session.run(lang_query)
+            record = lang_result.single() if lang_result.peek() else None
+            
+            if record and record["language"]:
+                language = record["language"].lower()
+                
+                # Map language to graph type
+                js_languages = ["javascript", "typescript", "jsx", "tsx"]
+                if language in js_languages:
+                    self._graph_type = 'javascript'
+                    logger.info(f"Detected JavaScript/TypeScript knowledge graph (Repository language: {language})")
+                    return self._graph_type
+                elif language == "python":
+                    self._graph_type = 'python'
+                    logger.info(f"Detected Python knowledge graph (Repository language: {language})")
+                    return self._graph_type
+            
+            # Fallback: Check relationships if language property isn't conclusive
+            logger.info("Repository language not set or not conclusive, checking relationships...")
+            
+            # Check for JavaScript relationships
+            js_query = """
+            MATCH ()-[r:IMPORTS_FROM]->()
+            RETURN count(r) as count
+            LIMIT 1
+            """
+            js_result = session.run(js_query)
+            js_count = js_result.single()["count"] if js_result.peek() else 0
+            
+            # Check for Python relationships
+            py_query = """
+            MATCH ()-[r:DEPENDS_ON]->()
+            RETURN count(r) as count
+            LIMIT 1
+            """
+            py_result = session.run(py_query)
+            py_count = py_result.single()["count"] if py_result.peek() else 0
+            
+            # Determine graph type
+            if js_count > 0 and py_count == 0:
+                self._graph_type = 'javascript'
+                logger.info("Detected JavaScript/TypeScript knowledge graph (based on relationships)")
+            else:
+                self._graph_type = 'python'
+                logger.info("Detected Python knowledge graph (based on relationships)")
+                
+            return self._graph_type
+        except Exception as e:
+            logger.warning(f"Error detecting graph type: {str(e)}. Defaulting to Python.")
+            self._graph_type = 'python'
+            return self._graph_type
 
     def compute_file_scores(self) -> Dict[str, float]:
         """
@@ -104,17 +178,30 @@ class FileRelevanceScorer:
         """
         logger.info("Computing file significance using weighted formula with normalization...")
         
+        # Detect whether we're dealing with a Python or JavaScript/TypeScript knowledge graph
+        graph_type = self._detect_graph_type(session)
+        
+        # Use the appropriate relationship types based on the graph type
+        if graph_type == 'javascript':
+            # JavaScript/TypeScript relationship types
+            in_rel = "IMPORTS_FROM"
+            out_rel = "IMPORTS_FROM"
+        else:
+            # Python relationship types
+            in_rel = "DEPENDS_ON"
+            out_rel = "DEPENDS_ON"
+        
         # Comprehensive query to get all metrics needed for the formula
-        query = """
+        query = f"""
         MATCH (m:MODULE)
         WHERE m.file_path IS NOT NULL
         
         // InDegree - modules depending on this one
-        OPTIONAL MATCH (other:MODULE)-[:DEPENDS_ON]->(m)
+        OPTIONAL MATCH (other:MODULE)-[:{in_rel}]->(m)
         WITH m, count(DISTINCT other) AS inDegree
         
         // OutDegree - modules this one depends on
-        OPTIONAL MATCH (m)-[:DEPENDS_ON]->(dep:MODULE)
+        OPTIONAL MATCH (m)-[:{out_rel}]->(dep:MODULE)
         WITH m, inDegree, count(DISTINCT dep) AS outDegree
         
         // Classes in the module
@@ -269,6 +356,7 @@ class CodeEmbeddingClusterer:
         self.random_state = random_state
         self.file_scorer = FileRelevanceScorer(neo4j_driver)
         self.auto_tune_parameters = auto_tune_parameters
+        self._graph_type = None  # 'python' or 'javascript'
         
         # Store PCA model for potential reuse
         self.pca = None
@@ -282,6 +370,98 @@ class CodeEmbeddingClusterer:
         # Parameters for multi-layered clustering
         self.max_cluster_layers = 3  # Maximum depth of hierarchy
         self.max_top_level_clusters = 15  # Maximum number of top-level clusters
+        
+    def _detect_graph_type(self, session=None):
+        """
+        Detect whether we're dealing with a Python or JavaScript/TypeScript knowledge graph.
+        Reuses the detection logic from FileRelevanceScorer.
+        
+        Args:
+            session: Neo4j session (optional, will create one if not provided)
+            
+        Returns:
+            str: 'python' or 'javascript'
+        """
+        # Reuse the result from FileRelevanceScorer if available
+        if hasattr(self.file_scorer, '_graph_type') and self.file_scorer._graph_type is not None:
+            self._graph_type = self.file_scorer._graph_type
+            return self._graph_type
+        
+        # Otherwise detect it ourselves
+        if self._graph_type is None:
+            if session is None:
+                with self.driver.session() as session:
+                    self._graph_type = self._do_detect_graph_type(session)
+            else:
+                self._graph_type = self._do_detect_graph_type(session)
+        
+        return self._graph_type
+    
+    def _do_detect_graph_type(self, session):
+        """
+        Perform actual graph type detection.
+        Uses the 'language' property in the REPOSITORY node with relationship check as fallback.
+        
+        Args:
+            session: Neo4j session
+            
+        Returns:
+            str: 'python' or 'javascript'
+        """
+        try:
+            # First approach: Check repository language property
+            lang_query = """
+            MATCH (repo:REPOSITORY)
+            RETURN repo.language as language
+            LIMIT 1
+            """
+            lang_result = session.run(lang_query)
+            record = lang_result.single() if lang_result.peek() else None
+            
+            if record and record["language"]:
+                language = record["language"].lower()
+                
+                # Map language to graph type
+                js_languages = ["javascript", "typescript", "jsx", "tsx"]
+                if language in js_languages:
+                    logger.info(f"Detected JavaScript/TypeScript knowledge graph (Repository language: {language})")
+                    return 'javascript'
+                elif language == "python":
+                    logger.info(f"Detected Python knowledge graph (Repository language: {language})")
+                    return 'python'
+            
+            # Fallback: Check relationships if language property isn't conclusive
+            logger.info("Repository language not set or not conclusive, checking relationships...")
+            
+            # Check for JavaScript relationships
+            js_query = """
+            MATCH ()-[r:IMPORTS_FROM]->()
+            RETURN count(r) as count
+            LIMIT 1
+            """
+            js_result = session.run(js_query)
+            js_count = js_result.single()["count"] if js_result.peek() else 0
+            
+            # Check for Python relationships
+            py_query = """
+            MATCH ()-[r:DEPENDS_ON]->()
+            RETURN count(r) as count
+            LIMIT 1
+            """
+            py_result = session.run(py_query)
+            py_count = py_result.single()["count"] if py_result.peek() else 0
+            
+            # Determine graph type
+            if js_count > 0 and py_count == 0:
+                logger.info("Detected JavaScript/TypeScript knowledge graph (based on relationships)")
+                return 'javascript'
+            else:
+                logger.info("Detected Python knowledge graph (based on relationships)")
+                return 'python'
+                
+        except Exception as e:
+            logger.warning(f"Error detecting graph type: {str(e)}. Defaulting to Python.")
+            return 'python'
 
     def _compute_adaptive_parameters(self, num_files):
         """
@@ -1530,6 +1710,82 @@ def sort_cluster_id(cluster_id):
         return cluster_id
 
 
+def analyze_clusters(clusterer):
+    """
+    Analyzes clusters and key files for comprehensive understanding.
+    
+    Args:
+        clusterer: Initialized CodeEmbeddingClusterer instance
+        
+    Returns:
+        Dictionary with cluster analysis information
+    """
+    # Get graph type to use appropriate relationship names
+    with clusterer.driver.session() as session:
+        graph_type = clusterer._detect_graph_type(session)
+        
+        # Get repository language
+        repo_language_query = """
+        MATCH (repo:REPOSITORY)
+        RETURN repo.language as language
+        LIMIT 1
+        """
+        repo_lang_result = session.run(repo_language_query)
+        record = repo_lang_result.single() if repo_lang_result.peek() else None
+        repo_language = record["language"] if record and record["language"] else "unknown"
+    
+    # Get cluster analysis using enhanced method
+    clusters = clusterer.smart_hierarchical_clustering()
+    
+    # Get key files using dynamic selection
+    key_files = clusterer.get_key_files_per_cluster()
+    
+    # Convert to result format
+    result = {
+        "parameters": {
+            "dimensions": clusterer.reduced_dimensions,
+            "eps": clusterer.base_eps,
+            "min_samples": clusterer.base_min_samples,
+            "metric": clusterer.metric,
+            "graph_type": graph_type,
+            "repo_language": repo_language
+        },
+        "cluster_count": len([cid for cid in clusters if "." not in cid]),
+        "subcluster_count": len([cid for cid in clusters if "." in cid]),
+        "noise_count": len(clusters.get("-1", [])),
+        "clusters": {}
+    }
+    
+    # Add cluster information
+    file_scores = clusterer.file_scorer.compute_file_scores()
+    
+    for cluster_id, file_paths in clusters.items():
+        if cluster_id == "-1":  # Skip noise cluster
+            continue
+            
+        # Calculate statistics
+        scores = [file_scores.get(fp, 0) for fp in file_paths]
+        avg_score = sum(scores) / len(scores) if scores else 0
+        
+        # Get key files for this cluster
+        cluster_key_files = []
+        if cluster_id in key_files:
+            for file_path, score in key_files[cluster_id]:
+                cluster_key_files.append({
+                    "file_path": file_path,
+                    "score": score
+                })
+        
+        # Store in result
+        result["clusters"][cluster_id] = {
+            "size": len(file_paths),
+            "avg_score": avg_score,
+            "key_files": cluster_key_files
+        }
+    
+    return result
+
+
 def get_key_files_by_cluster(neo4j_uri, neo4j_user, neo4j_password, 
                             pinecone_index_name="codegraph-code",
                             eps=0.5, min_samples=3, 
@@ -1538,6 +1794,7 @@ def get_key_files_by_cluster(neo4j_uri, neo4j_user, neo4j_password,
                             visualize=False, output_file="code_clusters.png") -> Dict[str, Any]:
     """
     Get key files grouped by clusters using Neo4j and Pinecone with dimensionality reduction.
+    Works with both Python and JavaScript/TypeScript knowledge graphs.
     
     Args:
         neo4j_uri: Neo4j database URI
@@ -1595,8 +1852,30 @@ def get_key_files_by_cluster(neo4j_uri, neo4j_user, neo4j_password,
             metric=metric
         )
         
+        # Detect graph type for logging
+        with driver.session() as session:
+            file_scorer = FileRelevanceScorer(driver)
+            graph_type = file_scorer._detect_graph_type(session)
+            
+            # Get repository language if available
+            repo_language_query = """
+            MATCH (repo:REPOSITORY)
+            RETURN repo.language as language
+            LIMIT 1
+            """
+            repo_lang_result = session.run(repo_language_query)
+            record = repo_lang_result.single() if repo_lang_result.peek() else None
+            repo_language = record["language"] if record and record["language"] else "unknown"
+            
+        print("\n" + "="*80)
+        print(f"TOPOLOGICAL ANALYSIS OF {graph_type.upper()} KNOWLEDGE GRAPH")
+        print("="*80)
+        print(f"\nAnalyzing codebase using {graph_type.capitalize()} knowledge graph schema")
+        print(f"Repository primary language: {repo_language}")
+        print(f"Using relationship type: {'IMPORTS_FROM' if graph_type == 'javascript' else 'DEPENDS_ON'}")
+        
         # Get cluster analysis
-        result = clusterer.analyze_clusters()
+        result = analyze_clusters(clusterer)
         
         # Create visualization if requested
         if visualize:
@@ -1687,12 +1966,33 @@ if __name__ == "__main__":
             auth=(neo4j_user, neo4j_password)
         )
         
+        # Detect graph type for appropriate handling
+        with driver.session() as session:
+            file_scorer = FileRelevanceScorer(driver)
+            graph_type = file_scorer._detect_graph_type(session)
+            
+            # Get repository language if available
+            repo_language_query = """
+            MATCH (repo:REPOSITORY)
+            RETURN repo.language as language
+            LIMIT 1
+            """
+            repo_lang_result = session.run(repo_language_query)
+            record = repo_lang_result.single() if repo_lang_result.peek() else None
+            repo_language = record["language"] if record and record["language"] else "unknown"
+            
+        print("\n" + "="*80)
+        print(f"TOPOLOGICAL ANALYSIS OF {graph_type.upper()} KNOWLEDGE GRAPH")
+        print("="*80)
+        print(f"\nAnalyzing codebase using {graph_type.capitalize()} knowledge graph schema")
+        print(f"Repository primary language: {repo_language}")
+        print(f"Using relationship type: {'IMPORTS_FROM' if graph_type == 'javascript' else 'DEPENDS_ON'}")
+        
         # Step 1: Calculate file relevance scores
         print("\n" + "="*80)
         print("STEP 1: CALCULATING FILE RELEVANCE SCORES")
         print("="*80)
         
-        file_scorer = FileRelevanceScorer(driver)
         file_scores = file_scorer.compute_file_scores()
         
         # Sort files by score (highest to lowest)

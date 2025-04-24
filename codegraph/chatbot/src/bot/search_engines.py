@@ -8,7 +8,7 @@ import time
 
 from langchain_anthropic import ChatAnthropic
 
-from codegraph.codegraph.config import SCHEMA_INFO, NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD
+from codegraph.codegraph.config import SCHEMA_INFO, JS_TS_SCHEMA_INFO, NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD, get_schema_info
 from codegraph.codegraph.text_to_cypher import text_to_cypher
 
 from pinecone import Pinecone, ServerlessSpec
@@ -84,6 +84,9 @@ class CypherSearchEngine:
 
     def generate_cypher_queries(self, query: str, relevant_files: List[str] = None) -> List[str]:
         try:
+            # Get the appropriate schema using the centralized function
+            schema_info = get_schema_info()
+            
             # If we have relevant files, include them in the prompt
             files_context = ""
             if relevant_files and len(relevant_files) > 0:
@@ -103,7 +106,7 @@ You are an expert Neo4j developer. Given the following query about a codebase:
 Generate exactly 4 concise Cypher queries, one per line with no additional commentary.
 
 You are generating queries for a knowledge graph with the following schema:
-{SCHEMA_INFO}
+{schema_info}
 
 If specific files were provided, make sure at least 2 queries directly reference or filter by these file paths.
 

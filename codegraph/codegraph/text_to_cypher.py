@@ -8,7 +8,7 @@ from neo4j import GraphDatabase
 from neo4j.exceptions import Neo4jError
 from langchain_core.messages import AIMessage, SystemMessage, HumanMessage
 from langchain_anthropic import ChatAnthropic
-from .config import SCHEMA_INFO, get_openai_llm
+from .config import SCHEMA_INFO, JS_TS_SCHEMA_INFO, get_openai_llm, get_schema_info
 from langchain_core.tools import tool
 
 logging.basicConfig(level=logging.INFO)
@@ -59,10 +59,13 @@ class CypherQueryGenerator:
     @lru_cache(maxsize=100)
     def generate_cypher(self, query: str) -> str:
         """Generate Cypher query from natural language"""
+        # Get the appropriate schema using the centralized function
+        schema_info = get_schema_info()
+        
         system_prompt = f"""You are a Cypher query generator for code analysis.
 
 Schema Information:
-{SCHEMA_INFO}
+{schema_info}
 
 Generate a Cypher query that:
 1. Finds relevant code snippets and files

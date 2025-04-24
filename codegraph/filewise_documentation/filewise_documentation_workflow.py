@@ -16,6 +16,45 @@ from neo4j import GraphDatabase
 from codegraph.chatbot.vector_index import index_module_documentation
 
 
+def load_language_info():
+    """
+    Load language information from S3 that was stored by the language detector.
+    
+    Returns:
+        dict: Language information including primary_language and language_category
+    """
+    try:
+        # Get S3 bucket from environment variables
+        s3_bucket = os.getenv("S3_BUCKET_NAME")
+        repo_name = os.getenv("REPO_NAME")
+        repo_owner = os.getenv("REPO_OWNER")
+        
+        if not all([s3_bucket, repo_name, repo_owner]):
+            logger.warning("Missing environment variables. Using environment language variables directly.")
+            return {
+                "primary_language": os.getenv("PRIMARY_LANGUAGE", "unknown"),
+                "language_category": os.getenv("LANGUAGE_CATEGORY", "python")
+            }
+        
+        s3_key = f"{repo_name}/{repo_owner}/language_info.json"
+        
+        s3_client = boto3.client("s3")
+        response = s3_client.get_object(Bucket=s3_bucket, Key=s3_key)
+        content = response["Body"].read().decode("utf-8")
+        language_info = json.loads(content)
+        
+        logger.info(f"Loaded language information: {language_info['primary_language']} "
+                   f"(category: {language_info['language_category']})")
+        
+        return language_info
+    except Exception as e:
+        logger.warning(f"Error loading language info from S3: {e}. Using environment variables directly.")
+        return {
+            "primary_language": os.getenv("PRIMARY_LANGUAGE", "unknown"),
+            "language_category": os.getenv("LANGUAGE_CATEGORY", "python")
+        }
+
+
 def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50, n_base=3, scaling_factor=0.15):
     """
     Get modules organized by clusters based on their code embeddings.
@@ -40,7 +79,15 @@ def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50,
     try:
         logger.info("Clustering code files based on semantic similarity...")
         
-        # Initialize the clusterer
+        # Load language information to configure the clusterer appropriately
+        language_info = load_language_info()
+        language_category = language_info.get("language_category", "python")
+        primary_language = language_info.get("primary_language", "Python")
+        
+        logger.info(f"Processing codebase with primary language: {primary_language}")
+        logger.info(f"Using knowledge graph schema for: {language_category}")
+        
+        # Initialize the clusterer with language information
         clusterer = CodeEmbeddingClusterer(
             neo4j_driver=driver,
             eps=eps,
@@ -74,6 +121,7 @@ def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50,
             
             # For noise files, use FileRelevanceScorer to get the most important ones
             file_scorer = FileRelevanceScorer(driver)
+            
             relevance_scores = file_scorer.compute_file_scores()
             
             # Score and sort noise files
@@ -112,7 +160,7 @@ def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50,
         # If there are no clusters with key files, fall back to a simple relevance-based approach
         if not layers:
             logger.warning("No clusters with key files found. Falling back to relevance-based approach.")
-            return fallback_relevance_based_modules(driver)
+            return fallback_relevance_based_modules(driver, language_category)
             
         logger.info(f"Created {len(layers)} layers with a total of {sum(len(layer) for layer in layers)} files")
         return layers
@@ -120,16 +168,17 @@ def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50,
     except Exception as e:
         logger.error(f"Error in clustering: {e}", exc_info=True)
         logger.warning("Falling back to relevance-based approach...")
-        return fallback_relevance_based_modules(driver)
+        return fallback_relevance_based_modules(driver, language_category)
 
 
-def fallback_relevance_based_modules(driver):
+def fallback_relevance_based_modules(driver, language_category="python"):
     """
     Fallback method that selects important modules based solely on FileRelevanceScorer.
     Used when clustering fails or returns no results.
     
     Args:
         driver: Neo4j driver connection
+        language_category: The language category (python or javascript)
         
     Returns:
         List containing a single layer with the most relevant files
@@ -147,6 +196,7 @@ def fallback_relevance_based_modules(driver):
         
         # Get relevance scores
         file_scorer = FileRelevanceScorer(driver)
+        
         relevance_scores = file_scorer.compute_file_scores()
         
         # Sort files by relevance score
@@ -185,6 +235,13 @@ def main():
     else:
         codebase_path = default_repo_path
         logger.info(f"No codebase path argument provided; using default: {codebase_path}")
+
+    # Load language information
+    language_info = load_language_info()
+    primary_language = language_info.get("primary_language", "unknown")
+    language_category = language_info.get("language_category", "python")
+    
+    logger.info(f"Working with {primary_language} codebase (category: {language_category})")
 
     # Neo4j connection
     neo4j_uri = os.getenv("NEO4J_URI")
@@ -237,7 +294,8 @@ def main():
                         s3_client,
                         s3_bucket,
                         s3_prefix,
-                        codebase_path
+                        codebase_path,
+                        language_category
                     )
                 )
 
@@ -278,19 +336,19 @@ def main():
     driver.close()
 
 
-def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codebase_path):
+def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codebase_path, language_category="python"):
     """
     Generates docs for a single file (in a worker thread), then saves them
     in Neo4j and uploads to S3.
     """
     logger.info(f"Starting documentation generation for {file_path}")
 
-    # Desciption of the codebase
+    # Description of the codebase
     topic = os.getenv("REPO_DESCRIPTION")
 
     try:
-        # Run STORM workflow
-        workflow = STORMWorkflow(topic, file_path)
+        # Run STORM workflow with language category information
+        workflow = STORMWorkflow(topic, file_path, language_category=language_category)
         outline = workflow.run()
 
         logger.info(f"Storm workflow finished for {file_path}")

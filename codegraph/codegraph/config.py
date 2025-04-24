@@ -2,6 +2,9 @@ import os
 from dotenv import load_dotenv
 from langchain_anthropic import ChatAnthropic
 from langchain_openai import ChatOpenAI
+import logging
+from neo4j import GraphDatabase
+from functools import lru_cache
 
 load_dotenv()
 
@@ -17,6 +20,9 @@ LANGCHAIN_TRACING_V2 = os.getenv("LANGCHAIN_TRACING_V2")
 TOKENIZERS_PARALLELISM=True
 retrieval_error_str = "Having trouble retrieving relevant context from Knowledge Graph for this question. Please ask a different question to broaden your understanding of the file."
 
+# Setup logger
+logger = logging.getLogger(__name__)
+
 # Default LLM provider to use - can be set as environment variable
 DEFAULT_LLM_PROVIDER = os.getenv("DEFAULT_LLM_PROVIDER", "anthropic").lower()
 
@@ -31,6 +37,85 @@ DEFAULT_OPENAI_TEMPERATURE = 0
 DEFAULT_OPENAI_MAX_TOKENS = None
 DEFAULT_OPENAI_TIMEOUT = None
 DEFAULT_OPENAI_MAX_RETRIES = 2
+
+# Cache for schema info to avoid repeated detection
+_SCHEMA_INFO_CACHE = None
+
+@lru_cache(maxsize=1)
+def get_schema_info():
+    """
+    Detect and return the appropriate schema based on the codebase language.
+    This is a centralized function to avoid duplication across components.
+    
+    The function will:
+    1. First check the repository language property in the REPOSITORY node
+    2. Fall back to checking for language-specific relationships (IMPORTS_FROM vs DEPENDS_ON)
+    3. Cache the result to avoid repeated detection
+    
+    Returns:
+        str: The schema information string (either SCHEMA_INFO or JS_TS_SCHEMA_INFO)
+    """
+    global _SCHEMA_INFO_CACHE
+    if _SCHEMA_INFO_CACHE is not None:
+        return _SCHEMA_INFO_CACHE
+        
+    try:
+        with GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD)) as driver:
+            with driver.session() as session:
+                # First: check repository language property
+                lang_query = """
+                MATCH (repo:REPOSITORY)
+                RETURN repo.language as language
+                LIMIT 1
+                """
+                lang_result = session.run(lang_query)
+                record = lang_result.single() if lang_result.peek() else None
+                
+                if record and record["language"]:
+                    language = record["language"].lower()
+                    
+                    # Map language to schema
+                    js_languages = ["javascript", "typescript", "jsx", "tsx"]
+                    if language in js_languages:
+                        logger.info(f"Using JavaScript/TypeScript schema (Repository language: {language})")
+                        _SCHEMA_INFO_CACHE = JS_TS_SCHEMA_INFO
+                        return _SCHEMA_INFO_CACHE
+                    elif language == "python":
+                        logger.info(f"Using Python schema (Repository language: {language})")
+                        _SCHEMA_INFO_CACHE = SCHEMA_INFO
+                        return _SCHEMA_INFO_CACHE
+                
+                # Fallback: Check relationships
+                js_query = """
+                MATCH ()-[r:IMPORTS_FROM]->()
+                RETURN count(r) as count
+                LIMIT 1
+                """
+                js_result = session.run(js_query)
+                js_count = js_result.single()["count"] if js_result.peek() else 0
+                
+                py_query = """
+                MATCH ()-[r:DEPENDS_ON]->()
+                RETURN count(r) as count
+                LIMIT 1
+                """
+                py_result = session.run(py_query)
+                py_count = py_result.single()["count"] if py_result.peek() else 0
+                
+                # Determine schema type
+                if js_count > 0 and py_count == 0:
+                    logger.info("Using JavaScript/TypeScript schema (based on relationships)")
+                    _SCHEMA_INFO_CACHE = JS_TS_SCHEMA_INFO
+                else:
+                    logger.info("Using Python schema (based on relationships)")
+                    _SCHEMA_INFO_CACHE = SCHEMA_INFO
+                    
+                return _SCHEMA_INFO_CACHE
+                
+    except Exception as e:
+        logger.warning(f"Error detecting schema type: {str(e)}. Defaulting to Python schema.")
+        _SCHEMA_INFO_CACHE = SCHEMA_INFO
+        return _SCHEMA_INFO_CACHE
 
 def get_llm_attribute(llm, attr_name, default="Not available"):
     """
@@ -269,7 +354,7 @@ Properties:
 - updated_at: String (Last update timestamp)
 - stats: Object (Contains fileCount, classCount, functionCount, methodCount, totalSymbols)
 
-2. FILE
+2. MODULE
 Properties:
 - id: UUID (unique)
 - name: String (file path in dot notation)
@@ -306,18 +391,13 @@ Properties:
 - is_arrow_function: Boolean
 - is_component: Boolean (whether it's a UI component)
 
-6. MISSING_MODULE
-Properties:
-- name: String (import path that couldn't be resolved)
-- referenced_from: String (file path of the referencing file)
-
 Relationships:
 
-1. (REPOSITORY)-[:CONTAINS]->(FILE)
+1. (REPOSITORY)-[:CONTAINS]->(MODULE)
 Properties: None
 Links the repository to all files in the codebase.
 
-2. (FILE)-[:CONTAINS]->(CLASS|FUNCTION)
+2. (MODULE)-[:CONTAINS]->(CLASS|FUNCTION)
 Properties: None
 Represents the classes and functions directly contained in the file.
 
@@ -325,21 +405,15 @@ Represents the classes and functions directly contained in the file.
 Properties: None
 Links methods to their parent class.
 
-4. (FILE)-[:EXPORTS]->(CLASS|FUNCTION)
+4. (MODULE)-[:EXPORTS]->(CLASS|FUNCTION)
 Properties:
 - export_type: String ('default', 'named', 'all')
 Tracks exports of symbols from files.
 
-5. (FILE)-[:IMPORTS_FROM]->(FILE)
+5. (MODULE)-[:IMPORTS_FROM]->(MODULE)
 Properties:
 - symbols: List[String] (imported symbol names)
 - original_path: String (original import path as written in code)
 - resolved_path: String (resolved absolute path)
 Represents import relationships between files.
-
-6. (FILE)-[:IMPORTS_MISSING]->(MISSING_MODULE)
-Properties:
-- original_path: String (original import path as written in code)
-- symbols: List[String] (imported symbol names)
-Tracks imports that couldn't be resolved to actual files.
 """

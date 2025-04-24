@@ -11,7 +11,7 @@ from langchain_core.messages import BaseMessage, HumanMessage, AIMessage
 from langgraph.graph import START, END, StateGraph
 
 # Import your KG schema and cypher conversion function
-from codegraph.codegraph.config import SCHEMA_INFO, NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD, get_openai_llm
+from codegraph.codegraph.config import SCHEMA_INFO, JS_TS_SCHEMA_INFO, NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD, get_openai_llm, get_schema_info
 from codegraph.codegraph.text_to_cypher import text_to_cypher
 
 from pinecone import Pinecone, ServerlessSpec
@@ -93,7 +93,6 @@ class ReflectionBot:
         self.result_fusion = ResultFusion(small_llm=self.small_llm)  # Initialize ResultFusion with small_llm
         self.graph = self._build_graph()
 
-    # Add a new method for BM25 search
     def _bm25_search(self, state: AgentState) -> AgentState:
         try:
             initial_query = state["original_query"]
@@ -500,10 +499,13 @@ Please acknowledge that you weren't able to search the specific codebase and are
         previous_answer = state["messages"][1].content if len(state["messages"]) > 1 else None
 
         try:
+            # Get appropriate schema using the centralized function
+            schema_info = get_schema_info()
+            
             if previous_answer:
                 prompt = f"""
 You are a senior software engineer with deep knowledge of the codebase stored in a knowledge graph with the following schema:
-{SCHEMA_INFO}
+{schema_info}
 
 Given the query:
 {query}
@@ -516,7 +518,7 @@ Please analyze the query and list, in bullet points, the specific aspects or det
             else:
                 prompt = f"""
 You are a senior software engineer with deep knowledge of the codebase stored in a knowledge graph with the following schema:
-{SCHEMA_INFO}
+{schema_info}
 
 Analyze the following query:
 {query}
