@@ -7,8 +7,7 @@ from pydantic import BaseModel, Field
 from neo4j import GraphDatabase
 from neo4j.exceptions import Neo4jError
 from langchain_core.messages import AIMessage, SystemMessage, HumanMessage
-from langchain_anthropic import ChatAnthropic
-from .config import SCHEMA_INFO, JS_TS_SCHEMA_INFO, get_openai_llm, get_schema_info
+from .config import get_openai_llm, get_schema_info
 from langchain_core.tools import tool
 
 logging.basicConfig(level=logging.INFO)

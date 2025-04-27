@@ -22,20 +22,36 @@ def load_language_info():
     
     Returns:
         dict: Language information including primary_language and language_category
+        
+    Raises:
+        ValueError: If required environment variables are missing
+        Exception: If there's an error loading language info from S3
     """
+    # Get S3 bucket from environment variables
+    s3_bucket = os.getenv("S3_BUCKET_NAME")
+    repo_name = os.getenv("REPO_NAME")
+    repo_owner = os.getenv("REPO_OWNER")
+    
+    if not all([s3_bucket, repo_name, repo_owner]):
+        # Try to use direct environment variables
+        primary_language = os.getenv("PRIMARY_LANGUAGE")
+        language_category = os.getenv("LANGUAGE_CATEGORY")
+        
+        if not primary_language or not language_category:
+            missing_vars = []
+            if not primary_language:
+                missing_vars.append("PRIMARY_LANGUAGE")
+            if not language_category:
+                missing_vars.append("LANGUAGE_CATEGORY")
+            raise ValueError(f"Missing required environment variables: {', '.join(missing_vars)}")
+        
+        logger.info(f"Using language information from environment: {primary_language} (category: {language_category})")
+        return {
+            "primary_language": primary_language,
+            "language_category": language_category
+        }
+    
     try:
-        # Get S3 bucket from environment variables
-        s3_bucket = os.getenv("S3_BUCKET_NAME")
-        repo_name = os.getenv("REPO_NAME")
-        repo_owner = os.getenv("REPO_OWNER")
-        
-        if not all([s3_bucket, repo_name, repo_owner]):
-            logger.warning("Missing environment variables. Using environment language variables directly.")
-            return {
-                "primary_language": os.getenv("PRIMARY_LANGUAGE", "unknown"),
-                "language_category": os.getenv("LANGUAGE_CATEGORY", "python")
-            }
-        
         s3_key = f"{repo_name}/{repo_owner}/language_info.json"
         
         s3_client = boto3.client("s3")
@@ -43,16 +59,22 @@ def load_language_info():
         content = response["Body"].read().decode("utf-8")
         language_info = json.loads(content)
         
+        # Validate that required fields exist in the loaded data
+        if "primary_language" not in language_info or "language_category" not in language_info:
+            missing_fields = []
+            if "primary_language" not in language_info:
+                missing_fields.append("primary_language")
+            if "language_category" not in language_info:
+                missing_fields.append("language_category")
+            raise ValueError(f"Language info from S3 missing required fields: {', '.join(missing_fields)}")
+        
         logger.info(f"Loaded language information: {language_info['primary_language']} "
                    f"(category: {language_info['language_category']})")
         
         return language_info
     except Exception as e:
-        logger.warning(f"Error loading language info from S3: {e}. Using environment variables directly.")
-        return {
-            "primary_language": os.getenv("PRIMARY_LANGUAGE", "unknown"),
-            "language_category": os.getenv("LANGUAGE_CATEGORY", "python")
-        }
+        logger.error(f"Error loading language info from S3: {e}")
+        raise
 
 
 def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50, n_base=3, scaling_factor=0.15):
@@ -75,14 +97,25 @@ def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50,
     Returns:
         List of layers, where each layer represents a cluster of semantically similar files
         and contains a list of (file_path, node_id) tuples
+        
+    Raises:
+        ValueError: If no language information is available
     """
     try:
         logger.info("Clustering code files based on semantic similarity...")
         
         # Load language information to configure the clusterer appropriately
         language_info = load_language_info()
-        language_category = language_info.get("language_category", "python")
-        primary_language = language_info.get("primary_language", "Python")
+        language_category = language_info.get("language_category")
+        primary_language = language_info.get("primary_language")
+        
+        if not language_category or not primary_language:
+            missing = []
+            if not primary_language:
+                missing.append("primary_language")
+            if not language_category:
+                missing.append("language_category")
+            raise ValueError(f"Required language information missing for clustering: {', '.join(missing)}")
         
         logger.info(f"Processing codebase with primary language: {primary_language}")
         logger.info(f"Using knowledge graph schema for: {language_category}")
@@ -167,18 +200,29 @@ def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50,
         
     except Exception as e:
         logger.error(f"Error in clustering: {e}", exc_info=True)
-        logger.warning("Falling back to relevance-based approach...")
-        return fallback_relevance_based_modules(driver, language_category)
+        
+        # Get language category again to ensure we have it for the fallback
+        try:
+            language_info = load_language_info()
+            language_category = language_info.get("language_category")
+            if not language_category:
+                raise ValueError("Required language_category is missing")
+                
+            logger.warning("Falling back to relevance-based approach...")
+            return fallback_relevance_based_modules(driver, language_category)
+        except Exception as nested_e:
+            logger.error(f"Fatal error getting language information for fallback: {nested_e}", exc_info=True)
+            raise
 
 
-def fallback_relevance_based_modules(driver, language_category="python"):
+def fallback_relevance_based_modules(driver, language_category):
     """
     Fallback method that selects important modules based solely on FileRelevanceScorer.
     Used when clustering fails or returns no results.
     
     Args:
         driver: Neo4j driver connection
-        language_category: The language category (python or javascript)
+        language_category: The language category (required)
         
     Returns:
         List containing a single layer with the most relevant files
@@ -238,8 +282,17 @@ def main():
 
     # Load language information
     language_info = load_language_info()
-    primary_language = language_info.get("primary_language", "unknown")
-    language_category = language_info.get("language_category", "python")
+    primary_language = language_info.get("primary_language")
+    language_category = language_info.get("language_category")
+    
+    # Additional validation to ensure we have required language info
+    if not primary_language or not language_category:
+        missing = []
+        if not primary_language:
+            missing.append("primary_language")
+        if not language_category:
+            missing.append("language_category")
+        raise ValueError(f"Required language information missing: {', '.join(missing)}")
     
     logger.info(f"Working with {primary_language} codebase (category: {language_category})")
 
@@ -336,10 +389,20 @@ def main():
     driver.close()
 
 
-def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codebase_path, language_category="python"):
+def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codebase_path, language_category):
     """
     Generates docs for a single file (in a worker thread), then saves them
     in Neo4j and uploads to S3.
+    
+    Args:
+        file_path: Path to the file to process
+        node_id: Neo4j node ID for the file
+        driver: Neo4j driver connection
+        s3_client: boto3 S3 client
+        bucket: S3 bucket name
+        s3_prefix: S3 prefix for storage
+        codebase_path: Path to the codebase root
+        language_category: The language category (required)
     """
     logger.info(f"Starting documentation generation for {file_path}")
 
