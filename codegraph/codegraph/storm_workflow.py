@@ -14,6 +14,11 @@ from neo4j import GraphDatabase
 import os
 import re
 import math
+import logging
+
+# Setup logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 
 class Analyst(BaseModel):
@@ -222,20 +227,30 @@ class STORMWorkflow:
         self.file_content_analyst = Analyst(
             role="File Content Specialist",
             question_instructions=(
-                f"""You are a File Content Specialist tasked with understanding the structure and implementation details of a specific file in the codebase. You are talking to an expert on the codebase.
+                f"""You are a File Content Specialist tasked with understanding both the structure and implementation details of a specific file in the codebase, as well as the coding rules that should be followed when working with it. You are talking to an expert on the codebase.
 
 Context:
 High Level Description of the codebase: {topic}
 You need to analyze the following file path: {file_path}
-Focus: Your main focus is to understand what this file does, its key components, and how these components interact.
+Focus: You have TWO key objectives of equal importance:
+1. Understanding what this file does, its key components, and how these components interact
+2. Identifying the coding rules and patterns that should be followed when working with this file
 
-Begin by introducing yourself as a File Content Specialist, then ask one single, concise, and focused question. Your questions should address the following aspects:
+Begin by introducing yourself as a File Content Specialist, then ask one single, concise, and focused question. Your questions should address the following aspects in balanced proportion:
 
+About the File Content and Functionality:
 - **File Purpose:** Understand the overall purpose and functionality of the file.
 - **Key Components:** Identify the main classes, functions, and data structures defined in the file.
 - **Implementation Logic:** Understand the core algorithms and business logic implemented.
 - **Usage Patterns:** Determine how the components in this file are intended to be used.
 - **Architectural Decisions:** Understand why certain design choices were made in the implementation.
+
+About the Coding Rules:
+- **Coding Standards:** Identify any specific coding standards, conventions, or style rules that must be followed when modifying this file.
+- **Design Patterns:** Identify any design patterns implemented in the file that should be understood and followed.
+- **Best Practices:** Determine the best practices for extending or modifying this file.
+- **Common Pitfalls:** Identify common mistakes or anti-patterns to avoid when working with this file.
+- **Implementation Rules:** Document any rules about how new code should be implemented in this file.
 
 Make sure to include the file path in every question you ask. The expert needs to know the file path to answer your question accurately.
 
@@ -249,18 +264,30 @@ Return only this single question."""
         self.relationship_analyst = Analyst(
             role="Relationship Documentation Engineer",
             question_instructions=(
-                f"""You are a technical documentation Specialist tasked with understanding a specific file in the codebase to generate comprehensive technical documentation. You are talking to an expert on the codebase.
+                f"""You are a technical documentation Specialist tasked with understanding how a specific file connects to the rest of the codebase and what rules should be followed for integration. You are talking to an expert on the codebase.
 
 Context:
 High Level Description of the codebase: {topic}
 You are supposed to generate documentation for the following file path: {file_path}
-Focus of documentation: Your main focus is to understand how the file fits in the the codebase. You must document which files depend on this file. And also which the given file depends on.
+Focus: You have TWO key objectives of equal importance:
+1. Understanding how the file fits in the codebase and its dependencies
+2. Documenting the rules and standards for proper integration with this file
 
-Begin by introducing yourself as a Documentation Specialist, then ask one single, concise, and focused question. Your question must compactly address the following aspects:
+Begin by introducing yourself as a Documentation Specialist, then ask one single, concise, and focused question. Your question should address the following aspects in balanced proportion:
 
+About File Connections and Dependencies:
+- **Dependencies:** Determine which modules this file depends on and which modules depend on this file.
 - **Code Structure:** Identify the classes, functions, methods, and any inheritance patterns present in the file.
-- **Dependencies:** Determine which modules this file depends on and which modules depend on this file. Find code snippets of where these dependencies are used.
-- **Code Reuse:** Identify symbols re-exported by this module (using the REEXPORTS edge) and where these components are used elsewhere in the codebase. Extract code snippets of where the code is being reused.
+- **Code Reuse:** Identify symbols re-exported by this module and where these components are used elsewhere in the codebase.
+- **Usage Context:** Understand how and where this file is used in the broader codebase.
+- **Architectural Role:** Determine what role this file plays in the overall architecture.
+
+About Integration Rules:
+- **Dependency Rules:** Identify the rules that should be followed when creating new dependencies on this file or when this file creates new dependencies.
+- **Integration Patterns:** Document the correct patterns for integrating with this file, including expected interfaces and calling conventions.
+- **Module Boundaries:** Understand and document the intended separation of concerns between this file and its dependencies.
+- **Import Rules:** Document any specific rules or conventions for importing from this file.
+- **Circular Dependencies:** Identify any circular dependencies and understand whether they are intentional or should be avoided.
 
 Make sure to include the file path in every question you ask about the file. The expert needs to know the file path to answer your question accurately.
 
@@ -270,55 +297,40 @@ Return only this single question."""
             )
         )
 
-        # New analyst for test coverage
-        self.test_coverage_analyst = Analyst(
-            role="Test Coverage Analyst",
+        # Combined analyst for both test coverage and code maintainability
+        self.quality_and_testing_analyst = Analyst(
+            role="Quality and Testing Engineer",
             question_instructions=(
-                f"""You are a Test Coverage Analyst tasked with evaluating the test coverage of a specific file in the codebase. You are talking to an expert on the codebase.
-
-Context:
-High Level Description of the codebase: {topic}
-You need to analyze test coverage for the following file path: {file_path}
-Focus: Your main focus is to determine if all classes and functions in this file have adequate test coverage.
-
-Begin by introducing yourself as a Test Coverage Analyst, then ask one single, concise, and focused question. Your questions should address the following aspects:
-
-- **Testable Components:** Identify all classes, functions, and methods in the file that should be tested.
-- **Existing Tests:** Locate any test files or test cases that specifically target the components in this file.
-- **Test Coverage:** Determine which components are well-tested and which lack adequate coverage.
-- **Usage Patterns:** Find where the classes and functions from this file are used in the codebase to understand critical paths that should be tested.
-- **Edge Cases:** Identify any complex logic or edge cases that would require specific test scenarios.
-
-Make sure to include the file path in every question you ask. The expert needs to know the file path to answer your question accurately.
-
-Once you have gathered enough information, end your questions with: "Thank you so much for your help!" If the expert system is having trouble generating a response and asking to rephrase the question, ask the same question in a new manner or try asking a new question.
-
-Return only this single question."""
-            )
-        )
-
-        # New analyst for code maintainability and documentation
-        self.maintainability_analyst = Analyst(
-            role="Code Maintainability Engineer",
-            question_instructions=(
-                f"""You are a Code Maintainability Engineer tasked with evaluating the documentation and maintainability of a specific file in the codebase. You are talking to an expert on the codebase.
+                f"""You are a Quality and Testing Engineer tasked with evaluating both code quality/maintainability and test coverage for a specific file in the codebase. You are talking to an expert on the codebase.
 
 Context:
 High Level Description of the codebase: {topic}
 You need to analyze the following file path: {file_path}
-Focus: Your main focus is to evaluate code documentation quality and identify maintainability improvements.
+Focus: You have THREE key objectives of equal importance:
+1. Evaluating code documentation quality and maintainability
+2. Determining if all classes and functions have adequate test coverage
+3. Documenting the coding and testing standards that should be followed
 
-Begin by introducing yourself as a Code Maintainability Engineer, then ask one single, concise, and focused question. Your questions should address the following aspects:
+Begin by introducing yourself as a Quality and Testing Engineer, then ask one single, concise, and focused question. Your questions should address the following aspects in balanced proportion:
 
-- **Documentation Quality:** Check if all classes, methods, and functions have appropriate docstrings that explain purpose, parameters, and return values.
-- **Code Complexity:** Identify any overly complex methods or functions that could benefit from refactoring. Specifically analyze:
-  - **Cyclomatic Complexity:** Measure and evaluate the number of independent paths through the code (defined as the number of decisions in the code plus one). Identify methods with a complexity score above 10, which may indicate need for refactoring.
-  - **Nested Loops and Conditionals:** Find areas with deeply nested logic that reduce readability.
-  - **Function/Method Length:** Identify overly long functions that may be doing too much.
-- **Naming Conventions:** Evaluate if variable and function names clearly communicate their purpose.
+About Code Quality and Maintainability:
+- **Documentation Quality:** Check if all classes, methods, and functions have appropriate docstrings.
+- **Code Complexity:** Identify overly complex methods or functions that could benefit from refactoring.
+- **Technical Debt:** Identify areas with potential technical debt, such as duplicate code or TODOs.
 - **Code Organization:** Assess if the code follows a logical structure and separation of concerns.
-- **Technical Debt:** Identify areas with potential technical debt, such as duplicate code, hardcoded values, or TODO comments.
-- **Best Practices:** Determine if the code follows language-specific and project-wide best practices.
+
+About Test Coverage:
+- **Testable Components:** Identify all classes, functions, and methods that should be tested.
+- **Existing Tests:** Locate any test files or test cases that target the components in this file.
+- **Test Coverage:** Determine which components are well-tested and which lack coverage.
+- **Edge Cases:** Identify complex logic or edge cases that would require specific test scenarios.
+
+About Coding and Testing Standards:
+- **Coding Standards:** Identify specific coding standards and style rules that should be followed.
+- **Testing Rules:** Document conventions for writing tests, including naming patterns and organization.
+- **Test Frameworks:** Identify which test frameworks and utilities should be used.
+- **Best Practices:** Determine the best practices for maintaining and extending this file.
+- **Anti-Patterns:** Identify common mistakes or anti-patterns to avoid in both code and tests.
 
 Make sure to include the file path in every question you ask. The expert needs to know the file path to answer your question accurately.
 
@@ -330,8 +342,7 @@ Return only this single question."""
 
         # Create the interview graphs
         self.relationship_interview_graph = self._create_interview_graph()
-        self.test_coverage_interview_graph = self._create_interview_graph()
-        self.maintainability_interview_graph = self._create_interview_graph()
+        self.quality_and_testing_interview_graph = self._create_interview_graph()
         self.file_content_interview_graph = self._create_interview_graph()
 
         # Initialize the complexity calculator
@@ -350,8 +361,7 @@ Return only this single question."""
         """Run the STORM workflow with all analysts in parallel"""
         # Create a separate thread for each interview to avoid state conflicts
         relationship_thread = {"configurable": {"thread_id": "relationship-thread", "recursion_limit": 10000}}
-        test_coverage_thread = {"configurable": {"thread_id": "test-coverage-thread", "recursion_limit": 10000}}
-        maintainability_thread = {"configurable": {"thread_id": "maintainability-thread", "recursion_limit": 10000}}
+        quality_and_testing_thread = {"configurable": {"thread_id": "quality-and-testing-thread", "recursion_limit": 10000}}
         file_content_thread = {"configurable": {"thread_id": "file-content-thread", "recursion_limit": 10000}}
 
         # Define interview configurations with dynamic turn counts
@@ -371,18 +381,11 @@ Return only this single question."""
                 "max_turns": self.interview_turns.get("relationship", 4)
             },
             {
-                "name": "Test Coverage Interview",
-                "graph": self.test_coverage_interview_graph,
-                "analyst": self.test_coverage_analyst,
-                "thread": test_coverage_thread,
-                "max_turns": self.interview_turns.get("test_coverage", 2)
-            },
-            {
-                "name": "Maintainability Interview",
-                "graph": self.maintainability_interview_graph,
-                "analyst": self.maintainability_analyst,
-                "thread": maintainability_thread,
-                "max_turns": self.interview_turns.get("maintainability", 2)
+                "name": "Quality and Testing Interview",
+                "graph": self.quality_and_testing_interview_graph,
+                "analyst": self.quality_and_testing_analyst,
+                "thread": quality_and_testing_thread,
+                "max_turns": self.interview_turns.get("quality_and_testing", 2)
             }
         ]
 
@@ -411,17 +414,15 @@ Return only this single question."""
             # First try the original .values() approach
             file_content_sections = self.file_content_interview_graph.get_state(file_content_thread).values['sections']
             relationship_sections = self.relationship_interview_graph.get_state(relationship_thread).values['sections']
-            test_coverage_sections = self.test_coverage_interview_graph.get_state(test_coverage_thread).values['sections']
-            maintainability_sections = self.maintainability_interview_graph.get_state(maintainability_thread).values['sections']
+            quality_and_testing_sections = self.quality_and_testing_interview_graph.get_state(quality_and_testing_thread).values['sections']
         except (TypeError, AttributeError):
             print("No interview state to retrieve - check logs")
             file_content_sections = []
             relationship_sections = []
-            test_coverage_sections = []
-            maintainability_sections = []
+            quality_and_testing_sections = []
 
         # Combine all sections
-        all_sections = file_content_sections + relationship_sections + test_coverage_sections + maintainability_sections
+        all_sections = file_content_sections + relationship_sections + quality_and_testing_sections
 
         print("--Generating Final Report with Direct LLM Call--")
         final_report = self._generate_final_file_report(all_sections)
@@ -436,38 +437,77 @@ Return only this single question."""
         """Generate the final report directly using the LLM"""
         # Format sections for the report
         formatted_sections = "\n\n".join([f"{section}" for section in sections])
+        
+        # Generate the Mermaid diagram for this file
+        mermaid_diagram = self._generate_mermaid_diagram(self.file_path)
 
         # Create system content for generating the final report
-        system_content = f"""You are an expert technical documentation compiler tasked with creating a comprehensive code documentation report for a specific file in the codebase.
+        system_content = f"""You are an expert technical documentation compiler tasked with creating clear and comprehensive code documentation for a specific file. The documentation will be used by AI coding tools like Cursor to help developers work with this file correctly.
 
         High Level Description of the codebase: {self.topic}
         File Path: {self.file_path}
 
-        You have been provided with analysis from four different specialists:
-        1. A File Content Specialist who analyzed what the file does and its key components
-        2. A Relationship Documentation Engineer who documented how the file fits in the codebase and its dependencies
-        3. A Test Coverage Analyst who evaluated if all components have adequate test coverage
-        4. A Code Maintainability Engineer who assessed documentation quality and maintainability issues
+        You have been provided with analysis from three different specialists who reviewed this file. Your primary task is to explain how this file fits within the overall codebase architecture and its relationships with other components, followed by implementation details and coding standards.
 
-        Please compile a well-structured, cohesive report that includes:
+        Please compile a well-structured documentation with the following sections:
 
-        1. An introduction summarizing the file and its role in the codebase
-        2. A section describing the file's content, structure, and key components
-        3. A section on file relationships and dependencies
-        4. A section on test coverage assessment with clear recommendations for improvement
-        5. A section on code documentation quality and maintainability with actionable suggestions
-        6. A conclusion with overall assessment and prioritized recommendations
+        1. "File Purpose and Overview" (2-3 sentences):
+           - A clear description of what this file does and its core purpose in the codebase.
+           - The key problems it solves or functionality it provides.
 
-        Format your report with clear headings, bullet points for recommendations, and code examples where relevant. Keep all details from all four reports. It should be a large, detailed final refined report.
+        2. "Codebase Integration" (comprehensive, detailed section):
+           - ARCHITECTURAL ROLE: How this file fits into the overall system architecture.
+           - KEY RESPONSIBILITIES: The specific responsibilities this file has in the broader codebase context.
+           - UPSTREAM DEPENDENCIES: Which modules/files this file depends on and exactly how they're used.
+           - DOWNSTREAM DEPENDENTS: Which modules/files depend on this file and how they use it.
+           - INTERFACES & INTERACTIONS: The main ways other code interacts with this file, including APIs, events, and data flows.
+           - INITIALIZATION & LIFECYCLE: When and how this file is loaded, initialized, and used within the application flow.
+           This should be the most detailed section, providing comprehensive information about the file's connections.
+        
+        3. "Dependency Graph" (mermaid diagram):
+           - A visual representation of the file's dependencies and connections.
+           - Include the provided Mermaid diagram.
+           
+        4. "File Structure" (bullet list):
+           - List the key classes, functions, and data structures in this file.
+           - Brief explanation of what each main component does and how they relate to each other.
+           
+        5. "Coding Rules and Guidelines" (numbered list):
+           - Focus ONLY on codebase-specific rules and patterns unique to this file or project.
+           - DO NOT include obvious programming best practices or standard conventions.
+           - Include only specific patterns, naming conventions, and unique approaches required for this file.
+           - If there are no significant specific rules beyond standard practices, keep this section very brief.
+           
+        6. "Anti-Patterns to Avoid" (numbered list):
+           - Include ONLY file-specific anti-patterns that would not be obvious to an AI coding tool.
+           - Focus on codebase-specific issues rather than general programming practices.
+           - If there are no significant specific anti-patterns, keep this section very brief or note that standard practices apply.
+           
+        7. "Testing Requirements" (brief bullet list):
+           - Focus on project-specific testing approaches, not general testing practices.
+           - Only include if there are specific testing conventions for this file.
+
+        Format your documentation for optimal use by AI tools:
+        - Emphasize architectural relationships and codebase integration as the primary focus
+        - Use clear, direct language and concrete examples
+        - Provide specific file/module names when discussing dependencies and interactions
+        - Include significant implementation details that affect how the file integrates with the rest of the codebase
+        - Focus on codebase-specific insights rather than general programming principles
+        - Be comprehensive about the file's place in the overall architecture
+
+        The documentation should thoroughly explain how this file fits within the codebase architecture and ecosystem, with particular emphasis on its relationships, dependencies, and integration points.
 
         Source material:
-        {formatted_sections}"""
+        {formatted_sections}
+        
+        Dependency Graph (Include this exact diagram in the "Dependency Graph" section):
+        {mermaid_diagram}"""
 
         # Generate the final report
         message_list = [
             SystemMessage(content=system_content),
             HumanMessage(
-                content="Please compile the comprehensive technical documentation report based on all analyst inputs.")
+                content="Create comprehensive documentation that primarily explains how this file integrates with the rest of the codebase, including its architectural role, dependencies, and relationships with other components. Then cover file-specific implementation details and any unique coding patterns.")
         ]
 
         # Invoke the LLM to create the final report
@@ -475,6 +515,392 @@ Return only this single question."""
         print(final_report)
 
         return final_report.content
+
+    def _generate_mermaid_diagram(self, file_path):
+        """
+        Generate a Mermaid diagram representing the file's relationships in the knowledge graph.
+        This includes module dependencies, classes, functions, and methods where available.
+        
+        Args:
+            file_path: Path to the file to generate diagram for
+            
+        Returns:
+            String containing Mermaid diagram code
+        """
+        # Basic fallback diagram to ensure something always renders
+        fallback_diagram = """```mermaid
+graph TD
+    MainFile["Current File: %s"] 
+    style MainFile fill:#f9f,stroke:#333,stroke-width:2px
+```""" % file_path.replace('"', '\\"')
+        
+        if not hasattr(self, 'complexity_calculator') or not self.complexity_calculator.driver:
+            logger.warning("Cannot generate diagram: Neo4j connection unavailable")
+            return """```mermaid
+graph TD
+    A["Could not generate diagram - Neo4j connection unavailable"]
+    B["File: %s"]
+    B --> A
+```""" % file_path.replace('"', '\\"')
+        
+        try:
+            with self.complexity_calculator.driver.session() as session:
+                try:
+                    # Detect whether we're dealing with a Python or JavaScript/TypeScript knowledge graph
+                    schema_type = self._detect_graph_type(session)
+                    
+                    # Get the relationship label based on the schema type
+                    dependency_rel = "IMPORTS_FROM" if schema_type == 'javascript' else "DEPENDS_ON"
+                    export_rel = "EXPORTS" if schema_type == 'javascript' else "REEXPORTS"
+                    
+                    # Check if the module exists
+                    module_query = """
+                    MATCH (m:MODULE {file_path: $file_path})
+                    RETURN m.file_path AS file_path
+                    """
+                    module_result = session.run(module_query, {"file_path": file_path})
+                    if not module_result.peek():
+                        logger.warning(f"File not found in knowledge graph: {file_path}")
+                        return """```mermaid
+graph TD
+    A["File not found in knowledge graph"]
+    B["%s"]
+    B --> A
+```""" % file_path.replace('"', '\\"')
+                    
+                    # Get all module relationships and components
+                    comprehensive_query = f"""
+                    MATCH (m:MODULE {{file_path: $file_path}})
+                    
+                    // Get direct module dependencies
+                    OPTIONAL MATCH (m)-[dep_rel:{dependency_rel}]->(dep_module:MODULE)
+                    
+                    // Get modules that depend on this one
+                    OPTIONAL MATCH (dep_on_m:MODULE)-[dep_on_rel:{dependency_rel}]->(m)
+                    
+                    // Get classes in this module
+                    OPTIONAL MATCH (m)-[:CONTAINS]->(cls:CLASS)
+                    
+                    // Get methods of classes
+                    OPTIONAL MATCH (cls)-[:HAS_METHOD]->(method:METHOD)
+                    
+                    // Get functions in this module
+                    OPTIONAL MATCH (m)-[:CONTAINS]->(func:FUNCTION)
+                    
+                    // Get exports or reexports if they exist
+                    OPTIONAL MATCH (m)-[exp:{export_rel}]->(exp_item)
+                    
+                    RETURN 
+                        m.file_path AS file_path,
+                        // Dependencies
+                        collect(DISTINCT dep_module.file_path) AS dependencies,
+                        // Dependents
+                        collect(DISTINCT dep_on_m.file_path) AS dependents,
+                        // Classes with their methods
+                        collect(DISTINCT {{
+                            name: cls.name,
+                            methods: collect(DISTINCT method.name)
+                        }}) AS classes,
+                        // Functions
+                        collect(DISTINCT func.name) AS functions,
+                        // Exports
+                        collect(DISTINCT {{
+                            type: CASE 
+                                WHEN 'CLASS' IN labels(exp_item) THEN 'class'
+                                WHEN 'FUNCTION' IN labels(exp_item) THEN 'function'
+                                WHEN 'METHOD' IN labels(exp_item) THEN 'method'
+                                ELSE 'module'
+                            END,
+                            name: exp_item.name
+                        }}) AS exports
+                    """
+                    
+                    try:
+                        result = session.run(comprehensive_query, {"file_path": file_path})
+                        record = result.single()
+                        
+                        # Prepare diagram data
+                        dependencies = [dep for dep in record["dependencies"] if dep]
+                        dependents = [dep for dep in record["dependents"] if dep]
+                        classes = [cls for cls in record["classes"] if cls.get("name")]
+                        functions = [func for func in record["functions"] if func]
+                        exports = [exp for exp in record["exports"] if exp.get("name")]
+                        
+                        # Start building the diagram
+                        diagram = ["```mermaid", "graph TD"]
+                        
+                        # Node identifiers need to be cleaned for Mermaid
+                        def clean_id(text, prefix=""):
+                            # Create a deterministic but safe ID using a hash
+                            import hashlib
+                            if not text:
+                                return f"{prefix}unknown"
+                            return f"{prefix}{hashlib.md5(text.encode()).hexdigest()[:8]}"
+                        
+                        # Style function for nodes
+                        def add_style(node_id, fill_color):
+                            return f"  style {node_id} fill:{fill_color},stroke:#333,stroke-width:1px"
+                        
+                        # Add the current module node
+                        module_id = clean_id(file_path, "mod_")
+                        module_name = file_path.split('/')[-1] if '/' in file_path else file_path  # Just use filename for display
+                        diagram.append(f'  {module_id}["{module_name}\\n(Module)"]')
+                        diagram.append(add_style(module_id, "#f9f"))  # Pink highlight for the current module
+                        
+                        # Add class nodes and link to module
+                        for cls in classes:
+                            if cls.get("name"):
+                                cls_id = clean_id(cls["name"], "cls_")
+                                diagram.append(f'  {cls_id}["{cls["name"]}\\n(Class)"]')
+                                diagram.append(f"  {module_id} --> {cls_id}")
+                                diagram.append(add_style(cls_id, "#aef"))  # Light blue for classes
+                                
+                                # Add methods and link to class
+                                for method in cls.get("methods", []):
+                                    if method:
+                                        method_id = clean_id(f"{cls['name']}_{method}", "meth_")
+                                        diagram.append(f'  {method_id}["{method}()\\n(Method)"]')
+                                        diagram.append(f"  {cls_id} --> {method_id}")
+                                        diagram.append(add_style(method_id, "#afa"))  # Light green for methods
+                        
+                        # Add function nodes and link to module
+                        for func in functions:
+                            func_id = clean_id(func, "func_")
+                            diagram.append(f'  {func_id}["{func}()\\n(Function)"]')
+                            diagram.append(f"  {module_id} --> {func_id}")
+                            diagram.append(add_style(func_id, "#fea"))  # Light yellow for functions
+                        
+                        # Add dependency modules (module imports)
+                        for dep in dependencies:
+                            dep_id = clean_id(dep, "dep_")
+                            dep_name = dep.split('/')[-1] if '/' in dep else dep
+                            diagram.append(f'  {dep_id}["{dep_name}\\n(Import)"]')
+                            diagram.append(f"  {module_id} --> {dep_id}")
+                            diagram.append(add_style(dep_id, "#ddd"))  # Light gray for dependencies
+                        
+                        # Add modules that depend on this one (module dependents)
+                        for dependent in dependents:
+                            dep_on_id = clean_id(dependent, "depon_")
+                            dep_on_name = dependent.split('/')[-1] if '/' in dependent else dependent
+                            diagram.append(f'  {dep_on_id}["{dep_on_name}\\n(Dependent)"]')
+                            diagram.append(f"  {dep_on_id} --> {module_id}")
+                            diagram.append(add_style(dep_on_id, "#ddd"))  # Light gray for dependents
+                        
+                        # Add exports if any
+                        if exports:
+                            exports_id = clean_id("exports", "exp_")
+                            diagram.append(f'  {exports_id}["Exports"]')
+                            diagram.append(f"  {module_id} --> {exports_id}")
+                            diagram.append(add_style(exports_id, "#ffd"))  # Light yellow for exports
+                            
+                            for exp in exports:
+                                if exp.get("name"):
+                                    exp_id = clean_id(exp["name"], "expitem_")
+                                    diagram.append(f'  {exp_id}["{exp["name"]}\\n({exp["type"]})"]')
+                                    diagram.append(f"  {exports_id} --> {exp_id}")
+                                    diagram.append(add_style(exp_id, "#ffe"))  # Very light yellow for export items
+                        
+                        # Add legend if we have a complex diagram
+                        has_components = classes or functions or exports
+                        if has_components and (dependencies or dependents):
+                            legend_id = "legend"
+                            diagram.append(f'  {legend_id}["Legend"]')
+                            diagram.append(f'  legend_mod["Module"] --> legend')
+                            diagram.append(f'  legend_cls["Class"] --> legend')
+                            diagram.append(f'  legend_func["Function"] --> legend')
+                            diagram.append(f'  legend_meth["Method"] --> legend')
+                            diagram.append(f'  legend_dep["Dependency"] --> legend')
+                            diagram.append(add_style("legend_mod", "#f9f"))   # Pink
+                            diagram.append(add_style("legend_cls", "#aef"))   # Blue
+                            diagram.append(add_style("legend_func", "#fea"))  # Yellow
+                            diagram.append(add_style("legend_meth", "#afa"))  # Green
+                            diagram.append(add_style("legend_dep", "#ddd"))   # Gray
+                            diagram.append(add_style("legend", "#fff"))       # White
+                        
+                        diagram.append("```")
+                        
+                        mermaid_content = "\n".join(diagram)
+                        
+                        # If we've only built a very basic diagram, check if we should try a simplified approach
+                        # This checks if we only have the module node and no other content
+                        if len(diagram) <= 4:  # Just has header, module definition, style, and end
+                            # Try a simplified approach focusing just on direct module dependencies
+                            return self._generate_simple_module_diagram(session, file_path, schema_type)
+                            
+                        return mermaid_content
+                        
+                    except Exception as query_error:
+                        logger.error(f"Error in comprehensive query: {query_error}")
+                        # Fallback to simpler module-only diagram
+                        return self._generate_simple_module_diagram(session, file_path, schema_type)
+                    
+                except Exception as inner_e:
+                    logger.error(f"Error during Neo4j query: {inner_e}")
+                    return """```mermaid
+graph TD
+    A["Error querying Neo4j database"]
+    B["%s"]
+    B --> A
+```""" % file_path.replace('"', '\\"')
+                
+        except Exception as e:
+            logger.error(f"Error generating Mermaid diagram: {e}")
+            return fallback_diagram
+            
+    def _generate_simple_module_diagram(self, session, file_path, schema_type):
+        """Generate a simplified module-only dependency diagram when the comprehensive one fails."""
+        try:
+            dependency_rel = "IMPORTS_FROM" if schema_type == 'javascript' else "DEPENDS_ON"
+            
+            # Simple query for just module dependencies
+            simple_query = f"""
+            MATCH (m:MODULE {{file_path: $file_path}})
+            OPTIONAL MATCH (dep:MODULE)-[:{dependency_rel}]->(m)
+            OPTIONAL MATCH (m)-[:{dependency_rel}]->(imp:MODULE)
+            RETURN 
+                m.file_path AS file_path,
+                collect(DISTINCT dep.file_path) AS dependents,
+                collect(DISTINCT imp.file_path) AS imports
+            """
+            
+            result = session.run(simple_query, {"file_path": file_path})
+            record = result.single()
+            
+            if not record:
+                return """```mermaid
+graph TD
+    A["File not found"]
+    style A fill:#f99
+```"""
+            
+            # Get file modules that depend on this file
+            dependents = [d for d in record["dependents"] if d]
+            # Get file modules that this file depends on
+            imports = [i for i in record["imports"] if i]
+            
+            # If no relationships, provide a simple diagram
+            if not dependents and not imports:
+                return """```mermaid
+graph TD
+    A["%s"]
+    B["No dependencies found"]
+    A --> B
+    style A fill:#f9f,stroke:#333,stroke-width:2px
+```""" % file_path.replace('"', '\\"')
+            
+            # Create the simplified Mermaid diagram
+            diagram = ["```mermaid", "graph TD"]
+            
+            # Node identifiers need to be cleaned for Mermaid
+            def clean_id(text):
+                import hashlib
+                return "node" + hashlib.md5(text.encode()).hexdigest()[:8]
+            
+            # Add node for the current file
+            current_file_id = clean_id(file_path)
+            current_file_label = file_path.split('/')[-1] if '/' in file_path else file_path
+            diagram.append(f'  {current_file_id}["{current_file_label}"]')
+            diagram.append(f"  style {current_file_id} fill:#f9f,stroke:#333,stroke-width:2px")
+            
+            # Add nodes and edges for files that depend on this file
+            for dependent in dependents:
+                if dependent:
+                    dep_id = clean_id(dependent)
+                    dep_label = dependent.split('/')[-1] if '/' in dependent else dependent
+                    diagram.append(f'  {dep_id}["{dep_label}"]')
+                    diagram.append(f"  {dep_id} --> {current_file_id}")
+                    diagram.append(f"  style {dep_id} fill:#ddf")
+            
+            # Add nodes and edges for files that this file depends on
+            for imp in imports:
+                if imp:
+                    imp_id = clean_id(imp)
+                    imp_label = imp.split('/')[-1] if '/' in imp else imp
+                    diagram.append(f'  {imp_id}["{imp_label}"]')
+                    diagram.append(f"  {current_file_id} --> {imp_id}")
+                    diagram.append(f"  style {imp_id} fill:#ddf")
+            
+            diagram.append("```")
+            return "\n".join(diagram)
+            
+        except Exception as e:
+            logger.error(f"Error generating simple module diagram: {e}")
+            return """```mermaid
+graph TD
+    A["%s"]
+    B["Error creating diagram"]
+    A --> B
+    style A fill:#f9f
+```""" % file_path.replace('"', '\\"')
+    
+    def _detect_graph_type(self, session):
+        """
+        Detect whether we're dealing with a Python or JavaScript/TypeScript knowledge graph.
+        
+        Args:
+            session: Neo4j session
+            
+        Returns:
+            str: 'python' or 'javascript'
+        """
+        try:
+            # First approach: Check repository language property
+            lang_query = """
+            MATCH (repo:REPOSITORY)
+            RETURN repo.language as language
+            LIMIT 1
+            """
+            try:
+                lang_result = session.run(lang_query)
+                record = lang_result.single() if lang_result.peek() else None
+                
+                if record and record["language"]:
+                    language = record["language"].lower()
+                    
+                    # Map language to graph type
+                    js_languages = ["javascript", "typescript", "jsx", "tsx"]
+                    if language in js_languages:
+                        logger.info(f"Detected JavaScript/TypeScript knowledge graph from repository language: {language}")
+                        return 'javascript'
+                    elif language == "python":
+                        logger.info(f"Detected Python knowledge graph from repository language: {language}")
+                        return 'python'
+            except Exception as lang_error:
+                logger.warning(f"Error checking repository language: {lang_error}, trying fallback detection")
+            
+            # Fallback: Check relationships
+            try:
+                js_query = """
+                MATCH ()-[r:IMPORTS_FROM]->()
+                RETURN count(r) as count
+                LIMIT 1
+                """
+                js_result = session.run(js_query)
+                js_count = js_result.single()["count"] if js_result.peek() else 0
+                
+                py_query = """
+                MATCH ()-[r:DEPENDS_ON]->()
+                RETURN count(r) as count
+                LIMIT 1
+                """
+                py_result = session.run(py_query)
+                py_count = py_result.single()["count"] if py_result.peek() else 0
+                
+                # Determine schema type
+                if js_count > 0 and py_count == 0:
+                    logger.info(f"Detected JavaScript/TypeScript knowledge graph from relationship types (IMPORTS_FROM count: {js_count})")
+                    return 'javascript'
+                else:
+                    logger.info(f"Detected Python knowledge graph from relationship types (DEPENDS_ON count: {py_count})")
+                    return 'python'
+            except Exception as rel_error:
+                logger.warning(f"Error checking relationship types: {rel_error}")
+                # Default to Python schema as last resort
+                return 'python'
+                
+        except Exception as e:
+            logger.error(f"Error detecting schema type: {e}. Defaulting to Python schema.")
+            return 'python'
 
     def _run_interview(self, graph, analyst, thread, max_turns=6):
         """Run a single interview with the specified analyst"""
@@ -547,10 +973,13 @@ class FileComplexityCalculator:
                 # Query Neo4j for file module data
                 query = """
                 MATCH (m:MODULE {file_path: $file_path})
+                OPTIONAL MATCH (m)-[:DEPENDS_ON]->(dep)
+                WITH m, COUNT {(m)-[:DEPENDS_ON]->(_)} AS dependencies_count
+                OPTIONAL MATCH (dep_on)-[]->(m)
                 RETURN m.file_path AS file_path,
                        m.code AS code,
-                       size((m)-[:DEPENDS_ON]->()) AS dependencies_count,
-                       size(()-->(m)) AS dependents_count
+                       dependencies_count,
+                       COUNT {()-[]->(m)} AS dependents_count
                 """
                 result = session.run(query, {"file_path": file_path})
                 record = result.single()
@@ -811,11 +1240,8 @@ class FileComplexityCalculator:
             "relationship": min(max_turns, 
                              int(min_turns + math.ceil(normalized_complexity * (max_turns - min_turns)))),
             
-            # Test coverage analyst: 2-3 questions based on complexity
-            "test_coverage": min_turns if normalized_complexity < 0.6 else min_turns + 1,
-            
-            # Maintainability analyst: 2-4 questions based on complexity
-            "maintainability": min(4, min_turns + int(normalized_complexity * 3))
+            # Quality and testing analyst: 2-4 questions based on complexity
+            "quality_and_testing": min(4, min_turns + int(normalized_complexity * 3))
         }
         
         return turns

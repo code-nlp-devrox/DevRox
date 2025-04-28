@@ -1,9 +1,34 @@
+#!/usr/bin/env python3
+"""
+GitHub Python Knowledge Graph Generator
+
+This script processes a GitHub repository, extracts Python code structure,
+and builds a knowledge graph in Neo4j.
+
+Usage:
+    python github_knowledge_graph.py --github-repo owner/repo --github-token YOUR_TOKEN --neo4j-uri bolt://localhost:7687 --neo4j-user neo4j --neo4j-password password
+
+Alternative: Use environment variables instead of command-line arguments:
+    export GITHUB_REPO=owner/repo
+    export GITHUB_TOKEN=YOUR_TOKEN
+    export NEO4J_URI=bolt://localhost:7687
+    export NEO4J_USER=neo4j
+    export NEO4J_PASSWORD=password
+    python github_knowledge_graph.py
+
+Options:
+    --branch            Specify the branch to process (default: main)
+    --clear-existing    Clear existing repository data before processing
+    --log-level         Set logging level (DEBUG, INFO, WARNING, ERROR)
+"""
+
 import os
 import ast
 import json
 import logging
 import tempfile
 import uuid
+import argparse
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, Set, Optional, List
@@ -615,3 +640,79 @@ class GitHubRepoProcessor:
 
         except Exception as e:
             logger.error(f"Error adding repository metadata: {e}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Generate Python knowledge graph from GitHub repository")
+    parser.add_argument("--github-repo", help="GitHub repository in 'owner/repo' format")
+    parser.add_argument("--github-token", help="GitHub API token")
+    parser.add_argument("--branch", default="main", help="GitHub branch to process (default: main)")
+    parser.add_argument("--neo4j-uri", help="Neo4j URI (e.g., bolt://localhost:7687)")
+    parser.add_argument("--neo4j-user", help="Neo4j username")
+    parser.add_argument("--neo4j-password", help="Neo4j password")
+    parser.add_argument("--clear-existing", action="store_true", help="Clear existing repository data before processing")
+    parser.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"], 
+                        help="Logging level")
+    
+    args = parser.parse_args()
+    
+    # Get parameters from environment variables if not provided via command line
+    github_repo = args.github_repo or os.environ.get("GITHUB_REPO")
+    github_token = args.github_token or os.environ.get("GITHUB_TOKEN")
+    neo4j_uri = "neo4j+ssc://c6bb245b.databases.neo4j.io"
+    neo4j_user = "neo4j"
+    neo4j_password = "TWK7M-PZ0OglsrTZk_gLjTkYNoWfq29sF9nYvbt4fqo"
+    branch = os.environ.get("GITHUB_BRANCH", "main")
+    
+    # Validate required parameters
+    missing_params = []
+    if not github_repo:
+        missing_params.append("github-repo (or GITHUB_REPO env var)")
+    if not github_token:
+        missing_params.append("github-token (or GITHUB_TOKEN env var)")
+    if not neo4j_uri:
+        missing_params.append("neo4j-uri (or NEO4J_URI env var)")
+    if not neo4j_user:
+        missing_params.append("neo4j-user (or NEO4J_USER env var)")
+    if not neo4j_password:
+        missing_params.append("neo4j-password (or NEO4J_PASSWORD env var)")
+    
+    if missing_params:
+        for param in missing_params:
+            logger.error(f"Missing required parameter: {param}")
+        exit(1)
+    
+    # Configure logging
+    logging_level = getattr(logging, args.log_level)
+    logging.basicConfig(
+        level=logging_level,
+        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    )
+    
+    logger.info(f"Processing repository: {github_repo}, branch: {branch}")
+    
+    # Process the repository
+    processor = GitHubRepoProcessor(
+        github_repo=github_repo,
+        github_token=github_token,
+        neo4j_uri=neo4j_uri,
+        neo4j_user=neo4j_user,
+        neo4j_password=neo4j_password,
+        branch=branch,
+        clear_existing=args.clear_existing
+    )
+    
+    try:
+        result = processor.process()
+        
+        if result["success"]:
+            logger.info(f"Successfully processed repository: {github_repo}")
+            logger.info(f"Indexed {result['symbols_indexed']} symbols in {result['execution_time_seconds']:.2f} seconds")
+            exit(0)
+        else:
+            logger.error(f"Failed to process repository: {github_repo}")
+            logger.error(f"Error: {result['error']}")
+            exit(1)
+    except Exception as e:
+        logger.error(f"Unhandled exception during processing: {str(e)}", exc_info=True)
+        exit(1)
