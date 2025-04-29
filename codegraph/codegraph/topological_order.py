@@ -703,19 +703,44 @@ class CodeEmbeddingClusterer:
             # Initialize Pinecone client
             api_key = os.environ.get("PINECONE_API_KEY")
             if not api_key:
+                logger.error("PINECONE_API_KEY environment variable not found")
                 raise ValueError("PINECONE_API_KEY environment variable not found")
                 
-            pc = Pinecone(api_key=api_key)
-            index = pc.Index(self.pinecone_index_name)
+            # Add more details to help debug Pinecone connection
+            index_name = self.pinecone_index_name
+            logger.info(f"Connecting to Pinecone with index name '{index_name}'")
+            
+            try:
+                pc = Pinecone(api_key=api_key)
+                # Check if index exists first
+                try:
+                    indexes = pc.list_indexes()
+                    logger.info(f"Available Pinecone indexes: {indexes}")
+                    
+                    if index_name not in [idx.name for idx in indexes]:
+                        logger.error(f"Pinecone index '{index_name}' not found. Available indexes: {[idx.name for idx in indexes]}")
+                        return {}
+                except Exception as e:
+                    logger.error(f"Failed to list Pinecone indexes: {str(e)}")
+                    
+                index = pc.Index(index_name)
+            except Exception as e:
+                logger.error(f"Failed to connect to Pinecone: {str(e)}")
+                return {}
             
             # Query all vectors (limit to code type only)
-            query_response = index.query(
-                vector=[0] * 1536,  # Dummy vector to fetch all
-                filter={"type": "code"},
-                top_k=10000,  # Adjust based on your codebase size
-                include_metadata=True,
-                include_values=True
-            )
+            try:
+                logger.info("Querying Pinecone for code embeddings...")
+                query_response = index.query(
+                    vector=[0] * 1536,  # Dummy vector to fetch all
+                    filter={"type": "code"},
+                    top_k=10000,  # Adjust based on your codebase size
+                    include_metadata=True,
+                    include_values=True
+                )
+            except Exception as e:
+                logger.error(f"Failed to query Pinecone: {str(e)}")
+                return {}
             
             # Process original embeddings
             self.original_embeddings = {}
@@ -744,16 +769,23 @@ class CodeEmbeddingClusterer:
                 embedding_matrix = np.nan_to_num(embedding_matrix)
             
             # Apply PCA for dimensionality reduction
-            self.pca = PCA(n_components=self.reduced_dimensions, random_state=self.random_state)
-            reduced_embeddings_matrix = self.pca.fit_transform(embedding_matrix)
-            
-            # Log variance explained to evaluate reduction quality
-            explained_variance = sum(self.pca.explained_variance_ratio_)*100
-            logger.info(f"Dimensionality reduction complete. Explained variance: {explained_variance:.2f}%")
-            
-            if explained_variance < 60:
-                logger.warning(f"Low explained variance ({explained_variance:.2f}%). "
-                              f"Consider using more dimensions than {self.reduced_dimensions}.")
+            try:
+                self.pca = PCA(n_components=self.reduced_dimensions, random_state=self.random_state)
+                reduced_embeddings_matrix = self.pca.fit_transform(embedding_matrix)
+                
+                # Log variance explained to evaluate reduction quality
+                explained_variance = sum(self.pca.explained_variance_ratio_)*100
+                logger.info(f"Dimensionality reduction complete. Explained variance: {explained_variance:.2f}%")
+                
+                if explained_variance < 60:
+                    logger.warning(f"Low explained variance ({explained_variance:.2f}%). "
+                                  f"Consider using more dimensions than {self.reduced_dimensions}.")
+            except Exception as e:
+                logger.error(f"Failed during PCA dimensionality reduction: {str(e)}")
+                # Return original embeddings if PCA fails
+                logger.info("Returning original embeddings without dimensionality reduction")
+                self.reduced_embeddings = self.original_embeddings
+                return self.reduced_embeddings
             
             # Convert back to dictionary
             self.reduced_embeddings = {}
@@ -764,7 +796,10 @@ class CodeEmbeddingClusterer:
             
         except Exception as e:
             logger.error(f"Error retrieving embeddings from Pinecone: {str(e)}")
-            raise
+            import traceback
+            logger.error(f"Full stack trace: {traceback.format_exc()}")
+            # Return empty dict instead of raising to allow fallbacks
+            return {}
     
     def _assign_noise_to_nearest_clusters(self, clusters: Dict[int, List[str]], X: np.ndarray) -> Dict[int, List[str]]:
         """
