@@ -436,9 +436,18 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
         workflow = STORMWorkflow(topic, file_path)
         reports = workflow.run()
         
-        # Extract both types of reports
-        comprehensive_report = reports.get("comprehensive_report", "")
-        concise_report = reports.get("concise_report", "")
+        # Extract both types of reports depending on run() output format
+        if isinstance(reports, dict):
+            comprehensive_report_raw = reports.get("comprehensive_report", "")
+            concise_report_raw = reports.get("concise_report", "")
+        else:
+            # Fallback: assume the whole output is a comprehensive report string
+            comprehensive_report_raw = reports
+            concise_report_raw = ""
+
+        # Always coerce to string in case langchain objects slip through
+        comprehensive_report = str(comprehensive_report_raw) if comprehensive_report_raw is not None else ""
+        concise_report = str(concise_report_raw) if concise_report_raw is not None else ""
 
         logger.info(f"Storm workflow finished for {file_path}")
         logger.debug(f"Generated comprehensive report length: {len(comprehensive_report) if comprehensive_report else 0}")
@@ -453,10 +462,15 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
             object_key = os.path.join(s3_prefix, file_without_ext + ".md")
 
             try:
+                # Ensure report is a string before encoding
+                if isinstance(comprehensive_report, bytes):
+                    body_bytes = comprehensive_report
+                else:
+                    body_bytes = str(comprehensive_report).encode("utf-8")
                 s3_client.put_object(
                     Bucket=bucket,
                     Key=object_key,
-                    Body=comprehensive_report.encode("utf-8")
+                    Body=body_bytes
                 )
                 logger.info(f"Uploaded comprehensive documentation to S3: {object_key}")
             except Exception as e:
