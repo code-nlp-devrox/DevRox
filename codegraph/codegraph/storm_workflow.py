@@ -9,7 +9,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, AnyM
 from langgraph.graph import MessagesState
 from langchain_core.messages import merge_message_runs
 from codegraph.chatbot.src.bot.reflection_bot import get_bot
-from codegraph.codegraph.config import get_openai_llm
+from codegraph.codegraph.config import get_openai_llm, get_language_type
 from neo4j import GraphDatabase
 import os
 import re
@@ -217,10 +217,16 @@ Use markdown formatting with headings, lists, and code blocks where appropriate.
 
 
 class STORMWorkflow:
-    def __init__(self, topic, file_path, language_category=None):
+    def __init__(self, topic, file_path):
+        """
+        Initialize the STORM workflow.
+        
+        Args:
+            topic: The topic to focus on
+            file_path: Path to the file to analyze
+        """
         self.topic = topic
         self.file_path = file_path
-        self.language_category = language_category
         self.thread = {"configurable": {"thread_id": "my-thread", "recursion_limit": 10000}}
         self.llm = get_openai_llm()
 
@@ -885,64 +891,7 @@ graph TD
         Returns:
             str: 'python' or 'javascript'
         """
-        try:
-            # First approach: Check repository language property
-            lang_query = """
-            MATCH (repo:REPOSITORY)
-            RETURN repo.language as language
-            LIMIT 1
-            """
-            try:
-                lang_result = session.run(lang_query)
-                record = lang_result.single() if lang_result.peek() else None
-                
-                if record and record["language"]:
-                    language = record["language"].lower()
-                    
-                    # Map language to graph type
-                    js_languages = ["javascript", "typescript", "jsx", "tsx"]
-                    if language in js_languages:
-                        logger.info(f"Detected JavaScript/TypeScript knowledge graph from repository language: {language}")
-                        return 'javascript'
-                    elif language == "python":
-                        logger.info(f"Detected Python knowledge graph from repository language: {language}")
-                        return 'python'
-            except Exception as lang_error:
-                logger.warning(f"Error checking repository language: {lang_error}, trying fallback detection")
-            
-            # Fallback: Check relationships
-            try:
-                js_query = """
-                MATCH ()-[r:IMPORTS_FROM]->()
-                RETURN count(r) as count
-                LIMIT 1
-                """
-                js_result = session.run(js_query)
-                js_count = js_result.single()["count"] if js_result.peek() else 0
-                
-                py_query = """
-                MATCH ()-[r:DEPENDS_ON]->()
-                RETURN count(r) as count
-                LIMIT 1
-                """
-                py_result = session.run(py_query)
-                py_count = py_result.single()["count"] if py_result.peek() else 0
-                
-                # Determine schema type
-                if js_count > 0 and py_count == 0:
-                    logger.info(f"Detected JavaScript/TypeScript knowledge graph from relationship types (IMPORTS_FROM count: {js_count})")
-                    return 'javascript'
-                else:
-                    logger.info(f"Detected Python knowledge graph from relationship types (DEPENDS_ON count: {py_count})")
-                    return 'python'
-            except Exception as rel_error:
-                logger.warning(f"Error checking relationship types: {rel_error}")
-                # Default to Python schema as last resort
-                return 'python'
-                
-        except Exception as e:
-            logger.error(f"Error detecting schema type: {e}. Defaulting to Python schema.")
-            return 'python'
+        return get_language_type()
 
     def _run_interview(self, graph, analyst, thread, max_turns=6):
         """Run a single interview with the specified analyst"""

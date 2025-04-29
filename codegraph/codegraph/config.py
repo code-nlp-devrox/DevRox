@@ -126,6 +126,25 @@ def get_schema_info():
         _SCHEMA_INFO_CACHE = SCHEMA_INFO
         return _SCHEMA_INFO_CACHE
 
+@lru_cache(maxsize=1)
+def get_language_type():
+    """
+    Get the detected language type of the codebase.
+    Returns 'python' or 'javascript' based on repository analysis.
+    This is a lightweight version of get_schema_info() when only
+    the language type is needed.
+    
+    Returns:
+        str: 'python' or 'javascript'
+    """
+    # Reuse the detection logic but just return the language type
+    schema_info = get_schema_info()
+    
+    if schema_info == JS_TS_SCHEMA_INFO:
+        return 'javascript'
+    else:
+        return 'python'
+
 def get_llm_attribute(llm, attr_name, default="Not available"):
     """
     Safely get an attribute from an LLM object, with fallback to default value.

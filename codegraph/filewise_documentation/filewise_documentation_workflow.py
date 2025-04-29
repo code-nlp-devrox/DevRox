@@ -12,6 +12,7 @@ from typing import List, Dict, Tuple, Any
 from codegraph.codegraph.topological_order import FileRelevanceScorer, CodeEmbeddingClusterer
 from codegraph.codegraph.utils.logger import logger
 from codegraph.codegraph.storm_workflow import STORMWorkflow
+from codegraph.codegraph.config import get_language_type
 from neo4j import GraphDatabase
 from codegraph.chatbot.vector_index import index_module_documentation
 
@@ -21,74 +22,33 @@ PYTHON_EXTENSIONS = {'.py', '.pyx', '.pyi', '.ipynb'}
 JAVASCRIPT_EXTENSIONS = {'.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs'}
 
 
-def load_language_info():
+def determine_language_category(file_path):
     """
-    Load language information from S3 that was stored by the language detector.
-    
-    Returns:
-        dict: Language information including primary_language and language_category
-        
-    Raises:
-        ValueError: If required environment variables are missing
-        Exception: If there's an error loading language info from S3
-    """
-    # Get S3 bucket from environment variables
-    s3_bucket = os.getenv("S3_BUCKET_NAME")
-    repo_name = os.getenv("REPO_NAME")
-    repo_owner = os.getenv("REPO_OWNER")
-    
-    if not all([s3_bucket, repo_name, repo_owner]):
-        # Try to use direct environment variables
-        primary_language = os.getenv("PRIMARY_LANGUAGE")
-        language_category = os.getenv("LANGUAGE_CATEGORY")
-        
-        if not primary_language or not language_category:
-            missing_vars = []
-            if not primary_language:
-                missing_vars.append("PRIMARY_LANGUAGE")
-            if not language_category:
-                missing_vars.append("LANGUAGE_CATEGORY")
-            raise ValueError(f"Missing required environment variables: {', '.join(missing_vars)}")
-        
-        logger.info(f"Using language information from environment: {primary_language} (category: {language_category})")
-        return {
-            "primary_language": primary_language,
-            "language_category": language_category
-        }
-    
-    try:
-        s3_key = f"{repo_name}/{repo_owner}/language_info.json"
-        
-        s3_client = boto3.client("s3")
-        response = s3_client.get_object(Bucket=s3_bucket, Key=s3_key)
-        content = response["Body"].read().decode("utf-8")
-        language_info = json.loads(content)
-        
-        # Validate that required fields exist in the loaded data
-        if "primary_language" not in language_info or "language_category" not in language_info:
-            missing_fields = []
-            if "primary_language" not in language_info:
-                missing_fields.append("primary_language")
-            if "language_category" not in language_info:
-                missing_fields.append("language_category")
-            raise ValueError(f"Language info from S3 missing required fields: {', '.join(missing_fields)}")
-        
-        logger.info(f"Loaded language information: {language_info['primary_language']} "
-                   f"(category: {language_info['language_category']})")
-        
-        return language_info
-    except Exception as e:
-        logger.error(f"Error loading language info from S3: {e}")
-        raise
-
-
-def is_relevant_file(file_path, language_category):
-    """
-    Check if a file is relevant for the given language category.
+    Determine the language category of a file based on its extension.
     
     Args:
         file_path: Path to the file
-        language_category: Language category (python, javascript, etc.)
+        
+    Returns:
+        str: 'python', 'javascript', or 'unknown'
+    """
+    _, ext = os.path.splitext(file_path.lower())
+    
+    if ext in PYTHON_EXTENSIONS:
+        return 'python'
+    elif ext in JAVASCRIPT_EXTENSIONS:
+        return 'javascript'
+    else:
+        # For other file types, use the detected language type from the codebase
+        return get_language_type()
+
+
+def is_relevant_file(file_path):
+    """
+    Check if a file is relevant for documentation processing.
+    
+    Args:
+        file_path: Path to the file
         
     Returns:
         bool: True if the file is relevant, False otherwise
@@ -104,13 +64,7 @@ def is_relevant_file(file_path, language_category):
     if any(part in {'node_modules', 'venv', '.git', '.github', '.vscode', 'dist', 'build'} for part in parts):
         return False
     
-    # Check language-specific relevance
-    if language_category == 'python':
-        return ext in PYTHON_EXTENSIONS
-    elif language_category == 'javascript':
-        return ext in JAVASCRIPT_EXTENSIONS
-    
-    # For unknown languages, be inclusive
+    # Include all code files
     return True
 
 
@@ -134,38 +88,11 @@ def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50,
     Returns:
         List of layers, where each layer represents a cluster of semantically similar files
         and contains a list of (file_path, node_id) tuples
-        
-    Raises:
-        ValueError: If no language information is available
     """
     try:
         logger.info("Clustering code files based on semantic similarity...")
         
-        # Load language information to configure the clusterer appropriately
-        language_info = load_language_info()
-        language_category = language_info.get("language_category")
-        primary_language = language_info.get("primary_language")
-        
-        if not language_category or not primary_language:
-            missing = []
-            if not primary_language:
-                missing.append("primary_language")
-            if not language_category:
-                missing.append("language_category")
-            raise ValueError(f"Required language information missing for clustering: {', '.join(missing)}")
-        
-        logger.info(f"Processing codebase with primary language: {primary_language}")
-        logger.info(f"Using knowledge graph schema for: {language_category}")
-        
-        # Configure language-specific parameters
-        if language_category == 'javascript':
-            logger.info("Using JavaScript-specific clustering parameters")
-            # Adjust clustering parameters for JavaScript/TypeScript codebases if needed
-            # JavaScript projects often have more files, so we might need different parameters
-            if min_samples == 3:
-                min_samples = 2  # Adjust for JS project structure which often has many smaller files
-        
-        # Initialize the clusterer with language information
+        # Initialize the clusterer
         clusterer = CodeEmbeddingClusterer(
             neo4j_driver=driver,
             eps=eps,
@@ -223,14 +150,14 @@ def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50,
             logger.info(f"Processing {len(files_with_scores)} key files from {layer_description}")
             
             # Convert to (file_path, node_id) format, filtering out files without node IDs
-            # Also filter by language relevance
+            # Also filter by relevance
             layer = []
             for file_path, score in files_with_scores:
-                if file_path in file_to_node_id and is_relevant_file(file_path, language_category):
+                if file_path in file_to_node_id and is_relevant_file(file_path):
                     layer.append((file_path, file_to_node_id[file_path]))
                     logger.debug(f"Adding {file_path} (score: {score:.4f}) to layer")
                 else:
-                    logger.warning(f"File {file_path} from cluster {cluster_id} not found in Neo4j or not relevant for {language_category}")
+                    logger.warning(f"File {file_path} from cluster {cluster_id} not found in Neo4j or not relevant for documentation")
             
             if layer:
                 layers.append(layer)
@@ -239,7 +166,7 @@ def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50,
         # If there are no clusters with key files, fall back to a simple relevance-based approach
         if not layers:
             logger.warning("No clusters with key files found. Falling back to relevance-based approach.")
-            return fallback_relevance_based_modules(driver, language_category)
+            return fallback_relevance_based_modules(driver)
             
         logger.info(f"Created {len(layers)} layers with a total of {sum(len(layer) for layer in layers)} files")
         return layers
@@ -247,28 +174,17 @@ def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50,
     except Exception as e:
         logger.error(f"Error in clustering: {e}", exc_info=True)
         
-        # Get language category again to ensure we have it for the fallback
-        try:
-            language_info = load_language_info()
-            language_category = language_info.get("language_category")
-            if not language_category:
-                raise ValueError("Required language_category is missing")
-                
-            logger.warning("Falling back to relevance-based approach...")
-            return fallback_relevance_based_modules(driver, language_category)
-        except Exception as nested_e:
-            logger.error(f"Fatal error getting language information for fallback: {nested_e}", exc_info=True)
-            raise
+        logger.warning("Falling back to relevance-based approach...")
+        return fallback_relevance_based_modules(driver)
 
 
-def fallback_relevance_based_modules(driver, language_category):
+def fallback_relevance_based_modules(driver):
     """
     Fallback method that selects important modules based solely on FileRelevanceScorer.
     Used when clustering fails or returns no results.
     
     Args:
         driver: Neo4j driver connection
-        language_category: The language category (required)
         
     Returns:
         List containing a single layer with the most relevant files
@@ -289,10 +205,10 @@ def fallback_relevance_based_modules(driver, language_category):
         
         relevance_scores = file_scorer.compute_file_scores()
         
-        # Sort files by relevance score, filtering for language relevance
+        # Sort files by relevance score, filtering for relevance
         scored_files = [(file_path, relevance_scores.get(file_path, 0)) 
                        for file_path in file_to_node_id.keys()
-                       if is_relevant_file(file_path, language_category)]
+                       if is_relevant_file(file_path)]
         scored_files.sort(key=lambda x: x[1], reverse=True)
         
         # Take the top 20% most relevant files, or at least 10 files
@@ -303,7 +219,7 @@ def fallback_relevance_based_modules(driver, language_category):
         layer = [(file_path, file_to_node_id[file_path]) for file_path in top_files 
                 if file_path in file_to_node_id]
         
-        logger.info(f"Fallback relevance approach selected {len(layer)} files for {language_category}")
+        logger.info(f"Fallback relevance approach selected {len(layer)} files")
         return [layer]  # Return as a single layer
         
     except Exception as e:
@@ -327,36 +243,12 @@ def main():
         codebase_path = default_repo_path
         logger.info(f"No codebase path argument provided; using default: {codebase_path}")
 
-    # Load language information
-    language_info = load_language_info()
-    primary_language = language_info.get("primary_language")
-    language_category = language_info.get("language_category")
-    
-    # Additional validation to ensure we have required language info
-    if not primary_language or not language_category:
-        missing = []
-        if not primary_language:
-            missing.append("primary_language")
-        if not language_category:
-            missing.append("language_category")
-        raise ValueError(f"Required language information missing: {', '.join(missing)}")
-    
-    logger.info(f"Working with {primary_language} codebase (category: {language_category})")
-
     # Neo4j connection
     neo4j_uri = os.getenv("NEO4J_URI")
     neo4j_user = os.getenv("NEO4J_USER")
     neo4j_pass = os.getenv("NEO4J_PASSWORD")
 
     driver = GraphDatabase.driver(neo4j_uri, auth=(neo4j_user, neo4j_pass), max_connection_lifetime=200)
-
-    # S3 config
-    s3_bucket = os.getenv("S3_BUCKET_NAME")
-    REPO_NAME = os.getenv(f"REPO_NAME")
-    REPO_OWNER = os.getenv(f"REPO_OWNER")
-    s3_prefix = f"{REPO_NAME}/{REPO_OWNER}/module"
-
-    s3_client = boto3.client("s3", region_name="us-east-1")
 
     logger.info("Beginning parallel documentation generation with file clustering...")
 
@@ -394,8 +286,7 @@ def main():
                         s3_client,
                         s3_bucket,
                         s3_prefix,
-                        codebase_path,
-                        language_category
+                        codebase_path
                     )
                 )
 
@@ -453,7 +344,7 @@ def main():
     driver.close()
 
 
-def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codebase_path, language_category):
+def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codebase_path):
     """
     Generates docs for a single file (in a worker thread), then saves them
     in Neo4j and uploads to S3.
@@ -466,7 +357,6 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
         bucket: S3 bucket name
         s3_prefix: S3 prefix for storage
         codebase_path: Path to the codebase root
-        language_category: The language category (required)
     """
     logger.info(f"Starting documentation generation for {file_path}")
     
@@ -477,10 +367,14 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
 
     # Description of the codebase
     topic = os.getenv("REPO_DESCRIPTION")
+    
+    # Determine the language category of the file
+    language_category = determine_language_category(file_path)
+    logger.info(f"Detected language category for {file_path}: {language_category}")
 
     try:
         # Run STORM workflow with language category information
-        workflow = STORMWorkflow(topic, file_path, language_category=language_category)
+        workflow = STORMWorkflow(topic, file_path)
         reports = workflow.run()
         
         # Extract both types of reports

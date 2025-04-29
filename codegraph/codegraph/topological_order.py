@@ -9,6 +9,7 @@ from sklearn.decomposition import PCA
 from dotenv import load_dotenv
 from neo4j import GraphDatabase
 from pinecone import Pinecone
+from codegraph.codegraph.config import get_language_type
 
 # Set up logging
 logging.basicConfig(
@@ -32,78 +33,23 @@ class FileRelevanceScorer:
         self.driver = driver
         self._graph_type = None  # 'python' or 'javascript'
 
-    def _detect_graph_type(self, session):
+    def _detect_graph_type(self, session=None):
         """
         Detect whether we're dealing with a Python or JavaScript/TypeScript knowledge graph.
         Uses the 'language' property in the REPOSITORY node with relationship check as fallback.
         
         Args:
-            session: Neo4j session
+            session: Neo4j session (optional, used for backward compatibility)
             
         Returns:
             str: 'python' or 'javascript'
         """
-        if self._graph_type is not None:
-            return self._graph_type
+        if self._graph_type is None:
+            # Use the centralized language detection function
+            self._graph_type = get_language_type()
+            logger.info(f"Using detected language type: {self._graph_type}")
             
-        try:
-            # First approach: Check repository language property
-            lang_query = """
-            MATCH (repo:REPOSITORY)
-            RETURN repo.language as language
-            LIMIT 1
-            """
-            lang_result = session.run(lang_query)
-            record = lang_result.single() if lang_result.peek() else None
-            
-            if record and record["language"]:
-                language = record["language"].lower()
-                
-                # Map language to graph type
-                js_languages = ["javascript", "typescript", "jsx", "tsx"]
-                if language in js_languages:
-                    self._graph_type = 'javascript'
-                    logger.info(f"Detected JavaScript/TypeScript knowledge graph (Repository language: {language})")
-                    return self._graph_type
-                elif language == "python":
-                    self._graph_type = 'python'
-                    logger.info(f"Detected Python knowledge graph (Repository language: {language})")
-                    return self._graph_type
-            
-            # Fallback: Check relationships if language property isn't conclusive
-            logger.info("Repository language not set or not conclusive, checking relationships...")
-            
-            # Check for JavaScript relationships
-            js_query = """
-            MATCH ()-[r:IMPORTS_FROM]->()
-            RETURN count(r) as count
-            LIMIT 1
-            """
-            js_result = session.run(js_query)
-            js_count = js_result.single()["count"] if js_result.peek() else 0
-            
-            # Check for Python relationships
-            py_query = """
-            MATCH ()-[r:DEPENDS_ON]->()
-            RETURN count(r) as count
-            LIMIT 1
-            """
-            py_result = session.run(py_query)
-            py_count = py_result.single()["count"] if py_result.peek() else 0
-            
-            # Determine graph type
-            if js_count > 0 and py_count == 0:
-                self._graph_type = 'javascript'
-                logger.info("Detected JavaScript/TypeScript knowledge graph (based on relationships)")
-            else:
-                self._graph_type = 'python'
-                logger.info("Detected Python knowledge graph (based on relationships)")
-                
-            return self._graph_type
-        except Exception as e:
-            logger.warning(f"Error detecting graph type: {str(e)}. Defaulting to Python.")
-            self._graph_type = 'python'
-            return self._graph_type
+        return self._graph_type
 
     def compute_file_scores(self) -> Dict[str, float]:
         """
@@ -375,7 +321,7 @@ class CodeEmbeddingClusterer:
         Reuses the detection logic from FileRelevanceScorer.
         
         Args:
-            session: Neo4j session (optional, will create one if not provided)
+            session: Neo4j session (optional, used for backward compatibility)
             
         Returns:
             str: 'python' or 'javascript'
@@ -387,80 +333,11 @@ class CodeEmbeddingClusterer:
         
         # Otherwise detect it ourselves
         if self._graph_type is None:
-            if session is None:
-                with self.driver.session() as session:
-                    self._graph_type = self._do_detect_graph_type(session)
-            else:
-                self._graph_type = self._do_detect_graph_type(session)
+            self._graph_type = get_language_type()
+            logger.info(f"Using detected language type: {self._graph_type}")
         
         return self._graph_type
     
-    def _do_detect_graph_type(self, session):
-        """
-        Perform actual graph type detection.
-        Uses the 'language' property in the REPOSITORY node with relationship check as fallback.
-        
-        Args:
-            session: Neo4j session
-            
-        Returns:
-            str: 'python' or 'javascript'
-        """
-        try:
-            # First approach: Check repository language property
-            lang_query = """
-            MATCH (repo:REPOSITORY)
-            RETURN repo.language as language
-            LIMIT 1
-            """
-            lang_result = session.run(lang_query)
-            record = lang_result.single() if lang_result.peek() else None
-            
-            if record and record["language"]:
-                language = record["language"].lower()
-                
-                # Map language to graph type
-                js_languages = ["javascript", "typescript", "jsx", "tsx"]
-                if language in js_languages:
-                    logger.info(f"Detected JavaScript/TypeScript knowledge graph (Repository language: {language})")
-                    return 'javascript'
-                elif language == "python":
-                    logger.info(f"Detected Python knowledge graph (Repository language: {language})")
-                    return 'python'
-            
-            # Fallback: Check relationships if language property isn't conclusive
-            logger.info("Repository language not set or not conclusive, checking relationships...")
-            
-            # Check for JavaScript relationships
-            js_query = """
-            MATCH ()-[r:IMPORTS_FROM]->()
-            RETURN count(r) as count
-            LIMIT 1
-            """
-            js_result = session.run(js_query)
-            js_count = js_result.single()["count"] if js_result.peek() else 0
-            
-            # Check for Python relationships
-            py_query = """
-            MATCH ()-[r:DEPENDS_ON]->()
-            RETURN count(r) as count
-            LIMIT 1
-            """
-            py_result = session.run(py_query)
-            py_count = py_result.single()["count"] if py_result.peek() else 0
-            
-            # Determine graph type
-            if js_count > 0 and py_count == 0:
-                logger.info("Detected JavaScript/TypeScript knowledge graph (based on relationships)")
-                return 'javascript'
-            else:
-                logger.info("Detected Python knowledge graph (based on relationships)")
-                return 'python'
-                
-        except Exception as e:
-            logger.warning(f"Error detecting graph type: {str(e)}. Defaulting to Python.")
-            return 'python'
-
     def _compute_adaptive_parameters(self, num_files):
         """
         Compute adaptive clustering parameters based on codebase size.
