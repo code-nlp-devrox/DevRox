@@ -1,8 +1,11 @@
 import logging
 from datetime import datetime
+import boto3
+import os
 from langgraph.graph import START, END, StateGraph
 from langchain_anthropic import ChatAnthropic
 from codegraph.codegraph.config import get_openai_llm
+from dotenv import load_dotenv
 
 # Import the node functions and the DocumentationState
 from .types import DocumentationState
@@ -198,3 +201,73 @@ class DocumentationWorkflow:
     def close(self):
         """Close the Neo4j driver connection."""
         self.driver.close()
+
+
+def trigger_topicwise_documentation(repo_name, repo_owner):
+    """
+    Trigger the topicwise documentation Fargate task.
+    
+    Args:
+        repo_name: Name of the repository
+        repo_owner: Owner of the repository
+    """
+    logger.info("Triggering topicwise documentation Fargate task")
+    
+    ecs_client = boto3.client('ecs')
+    try:
+        # Trigger the task without needing to capture its output
+        ecs_client.run_task(
+            cluster='topicwise-documentation-cluster',
+            launchType='FARGATE',
+            taskDefinition='topicwise_documentation:1',
+            count=1,
+            overrides={
+                'containerOverrides': [
+                    {
+                        'name': 'topicwise_documentation',
+                        'environment': [
+                            {'name': 'REPO_NAME', 'value': repo_name},
+                            {'name': 'REPO_OWNER', 'value': repo_owner}
+                        ]
+                    }
+                ]
+            },
+            networkConfiguration={
+                'awsvpcConfiguration': {
+                    'subnets': ['subnet-05cd1403c6634fc9b'],
+                    'securityGroups': ['sg-0a6053ef4e73fef20'],
+                    'assignPublicIp': 'ENABLED'
+                }
+            }
+        )
+        logger.info("Topicwise documentation Fargate task triggered successfully.")
+    except Exception as task_error:
+        logger.error("Error triggering topicwise documentation Fargate task: %s", task_error, exc_info=True)
+
+
+if __name__ == "__main__":
+    # Load environment variables
+    load_dotenv()
+    
+    # Get environment variables
+    repo_name = os.getenv("REPO_NAME", "")
+    repo_owner = os.getenv("REPO_OWNER", "")
+    repo_description = os.getenv("REPO_DESCRIPTION", "")
+    
+    if not repo_name or not repo_owner:
+        logger.error("REPO_NAME and REPO_OWNER environment variables must be set")
+        exit(1)
+    
+    # Create and run the documentation workflow
+    workflow = DocumentationWorkflow(repo_description=repo_description)
+    try:
+        final_state = workflow.run()
+        print("Documentation workflow completed successfully!")
+        
+        # After high-level documentation is complete, trigger topicwise documentation
+        trigger_topicwise_documentation(repo_name, repo_owner)
+    except Exception as e:
+        print(f"Error during documentation workflow: {e}")
+    finally:
+        # Make sure to close the Neo4j connection
+        workflow.close()

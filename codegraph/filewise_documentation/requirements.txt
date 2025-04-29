@@ -11,10 +11,10 @@ openai
 langgraph
 boto3
 requests
+tiktoken
 PyJWT>=2.0.0
 cryptography>=36.0.0
 rank_bm25
-tiktoken
 numpy
 scikit-learn
 langchain_openai

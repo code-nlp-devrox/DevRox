@@ -414,24 +414,41 @@ def main():
     logger.info(f"Documentation generation complete. Total files processed: {len(processed_files)}")
     
     index_module_documentation()
-    # Trigger Lambda function after processing is complete
-    try:
-        lambda_client = boto3.client('lambda', region_name='us-east-1')
-        response = lambda_client.invoke(
-            FunctionName='arn:aws:lambda:us-east-1:211125574503:function:HighDocumentationWorkflow',
-            InvocationType='Event',  # Asynchronous invocation
-            Payload=json.dumps({
-                'repo_name': REPO_NAME,
-                'repo_owner': REPO_OWNER,
-                'repo_description': os.getenv("REPO_DESCRIPTION")
-            })
-        )
-        logger.info(f"Lambda function triggered successfully: {response}")
-    except Exception as e:
-        logger.error(f"Error triggering Lambda function: {e}", exc_info=True)
-
     logger.info("Indexing Filewise Documentation")
-    
+
+    # ----- Trigger Fargate Task (asynchronous) -----
+    ecs_client = boto3.client('ecs')
+    try:
+        # Trigger the task without needing to capture its output
+        ecs_client.run_task(
+            cluster='overall_workflow_cluster',
+            launchType='FARGATE',
+            taskDefinition='overall_workflow:1',
+            count=1,
+            overrides={
+                'containerOverrides': [
+                    {
+                        'name': 'highlevel_documentation',
+                        'environment': [
+                            {'name': 'repo_name', 'value': REPO_NAME},
+                            {'name': 'repo_owner', 'value': REPO_OWNER},
+                            {'name': 'repo_description', 'value': os.getenv("REPO_DESCRIPTION")}
+                        ]
+                    }
+                ]
+            },
+            networkConfiguration={
+                'awsvpcConfiguration': {
+                    'subnets': ['subnet-05cd1403c6634fc9b'],
+                    'securityGroups': ['sg-0a6053ef4e73fef20'],
+                    'assignPublicIp': 'ENABLED'
+                }
+            }
+        )
+        logger.info("Fargate task triggered successfully for high-level documentation generation.")
+    except Exception as task_error:
+        logger.error("Error triggering Fargate task for high-level documentation: %s", task_error, exc_info=True)
+    # ----- End Triggering Fargate Task -----
 
     driver.close()
 
