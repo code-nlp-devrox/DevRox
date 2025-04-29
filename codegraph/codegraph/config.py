@@ -364,6 +364,15 @@ Properties:
 - signature: String (parameter signature)
 - code: String (source code)
 
+6. TOPIC
+Properties:
+- id: UUID (unique)
+- name: String (topic name)
+- summary: String (topic summary)
+- is_subtopic: Boolean (whether this is a subtopic)
+- parent_topic: String (parent topic name, if this is a subtopic)
+- documentation_path: String (path to the documentation file in S3)
+
 Relationships:
 
 1. (REPOSITORY)-[:CONTAINS]->(MODULE)
@@ -385,6 +394,14 @@ Tracks re-exported symbols from other files in the codebase.
 5. (MODULE)-[:DEPENDS_ON]->(MODULE)
 Properties: None
 Indicates that one module depends on another module through imports.
+
+6. (TOPIC)-[:INCLUDES]->(MODULE)
+Properties: None
+Links a topic to modules/files that are part of this topic.
+
+7. (TOPIC)-[:HAS_SUBTOPIC]->(TOPIC)
+Properties: None
+Links a parent topic to its subtopics.
 """
 
 # JavaScript/TypeScript knowledge graph schema
@@ -446,6 +463,15 @@ Properties:
 - is_arrow_function: Boolean
 - is_component: Boolean (whether it's a UI component)
 
+6. TOPIC
+Properties:
+- id: UUID (unique)
+- name: String (topic name)
+- summary: String (topic summary)
+- is_subtopic: Boolean (whether this is a subtopic)
+- parent_topic: String (parent topic name, if this is a subtopic)
+- documentation_path: String (path to the documentation file in S3)
+
 Relationships:
 
 1. (REPOSITORY)-[:CONTAINS]->(MODULE)
@@ -471,4 +497,12 @@ Properties:
 - original_path: String (original import path as written in code)
 - resolved_path: String (resolved absolute path)
 Represents import relationships between files.
+
+6. (TOPIC)-[:INCLUDES]->(MODULE)
+Properties: None
+Links a topic to modules/files that are part of this topic.
+
+7. (TOPIC)-[:HAS_SUBTOPIC]->(TOPIC)
+Properties: None
+Links a parent topic to its subtopics.
 """

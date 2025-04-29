@@ -36,6 +36,25 @@ logger = logging.getLogger(__name__)
 
 class DocumentationWorkflow:
     def __init__(self, repo_description: str = "", batch_token_limit: int = 100000):
+        """
+        Initialize the high-level documentation workflow.
+        
+        This workflow generates comprehensive documentation of the codebase at a high level,
+        designed specifically to help AI coding agents understand the project structure,
+        architecture, and where to find relevant code for specific tasks.
+        
+        The documentation includes:
+        - Overall codebase purpose and structure
+        - File organization and key components
+        - Topic-based organization of functionality
+        - Component relationships and dependencies
+        - Guide for where to look for specific types of code
+        - Information about other documentation types (file-level and topic-wise)
+        
+        Args:
+            repo_description: Description of the repository
+            batch_token_limit: Token limit for processing batches
+        """
         # Set up the LLM and driver
         self.llm = get_openai_llm()
         from neo4j import GraphDatabase

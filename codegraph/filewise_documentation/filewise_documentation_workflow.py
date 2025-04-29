@@ -412,13 +412,18 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
     try:
         # Run STORM workflow with language category information
         workflow = STORMWorkflow(topic, file_path, language_category=language_category)
-        outline = workflow.run()
+        reports = workflow.run()
+        
+        # Extract both types of reports
+        comprehensive_report = reports.get("comprehensive_report", "")
+        concise_report = reports.get("concise_report", "")
 
         logger.info(f"Storm workflow finished for {file_path}")
-        logger.debug(f"Generated outline length: {len(outline) if outline else 0}")
+        logger.debug(f"Generated comprehensive report length: {len(comprehensive_report) if comprehensive_report else 0}")
+        logger.debug(f"Generated concise report length: {len(concise_report) if concise_report else 0}")
 
-        # Save doc to S3
-        if outline:
+        # Save comprehensive report (for AI coding tools) to S3
+        if comprehensive_report:
             # Compute the file's relative path with respect to the codebase root.
             # Then change the file extension to .md to preserve the folder structure.
             relative_file_path = os.path.relpath(file_path, codebase_path)
@@ -429,15 +434,15 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
                 s3_client.put_object(
                     Bucket=bucket,
                     Key=object_key,
-                    Body=outline.encode("utf-8")
+                    Body=comprehensive_report.encode("utf-8")
                 )
-                logger.info(f"Uploaded documentation to S3: {object_key}")
+                logger.info(f"Uploaded comprehensive documentation to S3: {object_key}")
             except Exception as e:
                 logger.error(f"Error uploading to S3: {e}", exc_info=True)
         else:
-            logger.warning(f"No outline generated for {file_path}")
+            logger.warning(f"No comprehensive report generated for {file_path}")
 
-        # Save doc back to Neo4j
+        # Save concise integration report (for documentation) to Neo4j
         with driver.session() as session:
             session.run("""
                 MATCH (m:MODULE) 
@@ -445,11 +450,11 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
                 SET m.documentation = $doc
             """, {
                 "node_id": node_id,
-                "doc": outline
+                "doc": concise_report
             })
-            logger.info(f"Updated Neo4j documentation for {file_path}")
+            logger.info(f"Updated Neo4j documentation with concise report for {file_path}")
 
-        return {"file_path": file_path, "outline": outline}
+        return {"file_path": file_path, "comprehensive_report": comprehensive_report, "concise_report": concise_report}
 
     except Exception as e:
         logger.error(f"Error processing file {file_path}: {e}", exc_info=True)

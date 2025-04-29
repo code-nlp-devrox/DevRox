@@ -1246,24 +1246,85 @@ def generate_final_summary(state: DocumentationState) -> DocumentationState:
                 f"   {conn.get('connection', '')}\n\n"
             )
 
-    prompt = (
-        f"{repo_context}Based on all info, produce a final summary:\n\n"
-        "1) 2–3 paragraphs overall.\n"
-        "2) Under 'Key Projects in the Codebase:' list each project with a short summary & its files.\n"
-        "   Then any sub-topics.\n"
-        "3) Under 'Topic Connections:' describe how they interact.\n\n"
-        f"{topics_text}\n{connections_text}\n{clarifications_text}\n"
-        "Global Summaries:\n"
-        f"{state.get('global_summary', '')}"
-    )
+    # Get S3 bucket and repository information for documentation paths
+    s3_bucket = os.environ.get("S3_BUCKET_NAME", "")
+    repo_name = os.environ.get("REPO_NAME", "")
+    repo_owner = os.environ.get("REPO_OWNER", "")
+    
+    # Documentation paths
+    doc_paths_info = f"""
+## Documentation Locations
+
+This high-level documentation provides an overview of the entire codebase. For more detailed information, refer to:
+
+1. **File-level Documentation**
+   - Location: {repo_name}/{repo_owner}/module/
+   - Purpose: Detailed documentation of individual files, their purpose, and how they integrate with the rest of the codebase
+   - Usage: Reference when you need to understand a specific file's implementation details, dependencies, and API
+
+2. **Topic-wise Documentation**
+   - Location: {repo_name}/{repo_owner}/topicwise/
+   - Purpose: Functional documentation organized by logical topics/features rather than file structure
+   - Usage: Reference when you need to understand a specific feature or component that spans multiple files
+
+3. **Knowledge Graph**
+   - Contains detailed code relationships and can be queried for specific information about dependencies, function calls, etc.
+   - Especially useful for understanding cross-file relationships
+"""
+
+    prompt = f"""
+{repo_context}Based on all the information provided, create a comprehensive codebase documentation guide for AI coding agents. 
+
+This documentation MUST include the following sections:
+
+## 1. Codebase Overview
+Provide a concise 2-3 paragraph summary of the entire codebase's purpose and main functionality.
+
+## 2. Key Components and Architecture
+Create a structured breakdown of the main components, how they fit together, and their roles in the overall architecture.
+
+## 3. File Structure Guide
+Describe the organization of the codebase (folders and key files), explaining the purpose of main directories and how they relate to the overall architecture.
+
+## 4. Where to Look
+For each of the following common tasks, specify exactly where in the codebase an AI agent should look:
+- Understanding the main business logic
+- Finding API definitions and endpoints
+- Identifying data models and schemas
+- Locating utility functions and helpers
+- Understanding the configuration system
+- Finding tests and examples
+
+## 5. Key Projects in the Codebase
+List each major project/module with:
+- A concise description
+- Its key files and their purposes
+- Any subtopics or subcomponents
+- Technical considerations important for modifications
+
+## 6. Component Relationships
+Explain how the major components interact, focusing on key dependencies and data flows.
+
+{doc_paths_info}
+
+## 7. AI Agent Usage Guide
+Provide specific instructions for AI coding agents on how to effectively use this documentation and the various documentation types when making code changes or additions.
+
+Base your documentation on the following information:
+{topics_text}
+{connections_text}
+{clarifications_text}
+
+Global Summaries:
+{state.get('global_summary', '')}
+"""
 
     try:
         response = llm.invoke(prompt)
         final_summary_text = response.content
         state["final_summary"] = final_summary_text
 
-        # If topics didn't appear, we might forcibly insert them, etc.
-        logger.info("Generated final aggregated summary.")
+        logger.info("Generated final aggregated summary with AI agent guidance.")
     except Exception as e:
         logger.error(f"Error generating final summary: {e}")
         state["final_summary"] = state.get("global_summary", "")
@@ -1392,23 +1453,49 @@ def generate_mermaid_graph(state: DocumentationState) -> DocumentationState:
 def enhance_markdown_with_graph(state: DocumentationState) -> DocumentationState:
     """
     Creates a more detailed Markdown doc with the mermaid graph embedded or linked,
-    stored in state["enhanced_markdown"].
+    formatted specifically for AI agents with enhanced navigation and structure.
+    Stored in state["enhanced_markdown"].
     """
     final_summary_text = state.get("final_summary", "")
     structured_summary = parse_final_summary(final_summary_text)
     codebase_doc = structured_summary.get("codebase_documentation", {})
 
+    # Get S3 bucket and repository information for documentation paths
+    s3_bucket = os.environ.get("S3_BUCKET_NAME", "")
+    repo_name = os.environ.get("REPO_NAME", "")
+    repo_owner = os.environ.get("REPO_OWNER", "")
+    
     metadata = {
         "repository": state.get("repo_info", {}),
         "generated_at": state.get("timestamp", ""),
         "analyzed_modules_count": len(state.get("modules", [])),
-        "batch_count": len(state.get("batches", []))
+        "batch_count": len(state.get("batches", [])),
+        "s3_bucket": s3_bucket,
+        "repo_name": repo_name,
+        "repo_owner": repo_owner
     }
 
     # Build a custom markdown with the existing summary
     markdown = []
-    markdown.append("# Codebase Documentation Summary\n")
+    markdown.append("# Codebase Documentation for AI Agents\n")
 
+    # Create an AI-friendly table of contents
+    markdown.append("## Table of Contents\n")
+    markdown.append("1. [Metadata](#metadata)\n")
+    markdown.append("2. [Codebase Overview](#codebase-overview)\n")
+    markdown.append("3. [Key Components and Architecture](#key-components-and-architecture)\n")
+    markdown.append("4. [File Structure Guide](#file-structure-guide)\n")
+    markdown.append("5. [Where to Look](#where-to-look)\n")
+    markdown.append("6. [Topic Relationships Visualization](#topic-relationships-visualization)\n")
+    markdown.append("7. [Key Projects in the Codebase](#key-projects-in-the-codebase)\n")
+    markdown.append("8. [Component Relationships](#component-relationships)\n")
+    markdown.append("9. [Documentation Locations](#documentation-locations)\n")
+    markdown.append("10. [AI Agent Usage Guide](#ai-agent-usage-guide)\n")
+    if "unanswered_questions" in state and state["unanswered_questions"]:
+        markdown.append("11. [Open Questions](#open-questions)\n")
+    markdown.append("\n")
+
+    # Add metadata
     if metadata:
         markdown.append("## Metadata\n")
         if "repository" in metadata:
@@ -1422,63 +1509,104 @@ def enhance_markdown_with_graph(state: DocumentationState) -> DocumentationState
             markdown.append(f"**Analyzed Modules:** {metadata['analyzed_modules_count']}\n")
         markdown.append("\n")
 
-    overall_summary = codebase_doc.get("overall_summary", "")
-    if overall_summary:
-        markdown.append("## Overall Summary\n")
-        markdown.append(overall_summary + "\n\n")
+    # Add sections from the final summary
+    sections = final_summary_text.split('##')
+    
+    # Process each section and add to markdown
+    for section in sections[1:] if len(sections) > 1 else [final_summary_text]:
+        section_text = section.strip()
+        if section_text:
+            # Add the section header back
+            markdown.append(f"## {section_text}\n\n")
+    
+    # Add the topic relationships visualization if it's not already included
+    if not any("Topic Relationships Visualization" in section for section in sections):
+        markdown.append("## Topic Relationships Visualization\n")
+        if "mermaid_image_url" in state:
+            markdown.append(f"![Topic Graph]({state['mermaid_image_url']})\n\n")
+        else:
+            mermaid = state.get("mermaid_graph", "")
+            if mermaid:
+                markdown.append("```mermaid\n")
+                markdown.append(mermaid + "\n")
+                markdown.append("```\n\n")
 
-    markdown.append("## Topic Relationships Visualization\n")
-    if "mermaid_image_url" in state:
-        markdown.append(f"![Topic Graph]({state['mermaid_image_url']})\n\n")
-    else:
-        mermaid = state.get("mermaid_graph", "")
-        if mermaid:
-            markdown.append("```mermaid\n")
-            markdown.append(mermaid + "\n")
+    # Generate a file structure visualization if it doesn't exist in the sections
+    if not any("File Structure Guide" in section for section in sections):
+        # Create a simple file structure visualization based on identified topics and their files
+        topics = codebase_doc.get("topics", [])
+        if topics:
+            markdown.append("## File Structure Guide\n\n")
+            markdown.append("This is a high-level overview of the codebase file structure based on the identified topics and their associated files:\n\n")
+            markdown.append("```\n")
+            markdown.append(f"{repo.get('name', 'codebase')}/\n")
+            
+            # Group files by directory
+            dir_structure = {}
+            for topic in topics:
+                for file_path in topic.get("files", []):
+                    parts = file_path.split('/')
+                    current_dict = dir_structure
+                    for i, part in enumerate(parts[:-1]):
+                        if part not in current_dict:
+                            current_dict[part] = {}
+                        current_dict = current_dict[part]
+                    
+                    if parts[-1]:
+                        if '_files' not in current_dict:
+                            current_dict['_files'] = []
+                        current_dict['_files'].append(parts[-1])
+            
+            # Function to print directory structure
+            def print_dir(d, indent=1):
+                result = []
+                # First print directories
+                for k, v in sorted(d.items()):
+                    if k != '_files':
+                        result.append("│   " * (indent-1) + "├── " + k + "/")
+                        result.extend(print_dir(v, indent+1))
+                
+                # Then print files
+                if '_files' in d:
+                    for f in sorted(d['_files']):
+                        result.append("│   " * (indent-1) + "├── " + f)
+                
+                return result
+            
+            # Print structure
+            markdown.extend(print_dir(dir_structure))
             markdown.append("```\n\n")
+            markdown.append("Note: This is a simplified view focusing on the most important files and directories.\n\n")
 
-    markdown.append("## Key Projects in the Codebase\n")
-    topics = codebase_doc.get("topics", [])
-    for topic in topics:
-        t_name = topic.get("topic", "Unknown")
-        t_summary = topic.get("summary", "")
-        t_files = topic.get("files", [])
+    # Add information about documentation locations if not already included
+    if not any("Documentation Locations" in section for section in sections):
+        markdown.append("## Documentation Locations\n\n")
+        markdown.append("This high-level documentation provides an overview of the entire codebase. For more detailed information, refer to:\n\n")
+        markdown.append(f"1. **File-level Documentation**\n")
+        markdown.append(f"   - Location: s3://{s3_bucket}/{repo_name}/{repo_owner}/module/\n")
+        markdown.append(f"   - Purpose: Detailed documentation of individual files, their purpose, and how they integrate with the rest of the codebase\n")
+        markdown.append(f"   - Usage: Reference when you need to understand a specific file's implementation details, dependencies, and API\n\n")
+        markdown.append(f"2. **Topic-wise Documentation**\n")
+        markdown.append(f"   - Location: s3://{s3_bucket}/{repo_name}/{repo_owner}/topicwise/\n")
+        markdown.append(f"   - Purpose: Functional documentation organized by logical topics/features rather than file structure\n")
+        markdown.append(f"   - Usage: Reference when you need to understand a specific feature or component that spans multiple files\n\n")
+        markdown.append(f"3. **Knowledge Graph**\n")
+        markdown.append(f"   - Contains detailed code relationships and can be queried for specific information about dependencies, function calls, etc.\n")
+        markdown.append(f"   - Especially useful for understanding cross-file relationships\n\n")
 
-        markdown.append(f"### {t_name}\n")
-        markdown.append(t_summary + "\n\n")
-        if t_files:
-            markdown.append("#### Associated Files\n")
-            for f in t_files:
-                markdown.append(f"- `{f}`\n")
-            markdown.append("\n")
+    # Add AI Agent Usage Guide if not already included
+    if not any("AI Agent Usage Guide" in section for section in sections):
+        markdown.append("## AI Agent Usage Guide\n\n")
+        markdown.append("As an AI coding agent, follow these guidelines when working with this codebase:\n\n")
+        markdown.append("1. **Start with this high-level documentation** to understand the overall architecture\n")
+        markdown.append("2. **For specific file details**, refer to the file-level documentation\n")
+        markdown.append("3. **For feature or component understanding**, use the topic-wise documentation\n")
+        markdown.append("4. **Follow the established patterns and conventions** described in this documentation\n")
+        markdown.append("5. **Check the 'Where to Look' section** when tasked with specific types of changes\n")
+        markdown.append("6. **Refer to the Key Projects section** to understand the purpose and responsibilities of each component\n")
+        markdown.append("7. **Consider component relationships** to understand potential impacts of changes\n\n")
 
-        markdown.append("#### Role in the Codebase\n")
-        markdown.append("Explanation of how it fits, etc.\n\n")
-
-        subtopics = topic.get("sub_topics", [])
-        if subtopics:
-            markdown.append("#### Sub-Components\n")
-            for st in subtopics:
-                st_name = st.get("sub_topic", "Unknown Subtopic")
-                st_summary = st.get("summary", "")
-                st_files = st.get("files", [])
-                markdown.append(f"##### {st_name}\n")
-                markdown.append(st_summary + "\n\n")
-                if st_files:
-                    markdown.append("Files:\n")
-                    for sf in st_files:
-                        markdown.append(f"- `{sf}`\n")
-                    markdown.append("\n")
-
-    markdown.append("## Topic Connections\n")
-    connections = codebase_doc.get("topic_connections", [])
-    if connections:
-        for c in connections:
-            if c.startswith('-') or c.startswith('*'):
-                markdown.append(c + "\n\n")
-            else:
-                markdown.append("- " + c + "\n\n")
-
+    # Add open questions section if available
     if "unanswered_questions" in state and state["unanswered_questions"]:
         markdown.append("## Open Questions\n")
         for i, q in enumerate(state["unanswered_questions"], 1):

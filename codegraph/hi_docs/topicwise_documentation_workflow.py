@@ -2,7 +2,9 @@ import concurrent.futures
 import json
 import logging
 import os
+import uuid
 from typing import Dict, Any, List, Optional, Annotated
+import re
 
 import boto3
 from langchain_anthropic import ChatAnthropic
@@ -15,7 +17,8 @@ from langgraph.graph import MessagesState
 from langchain_core.messages import merge_message_runs
 from dotenv import load_dotenv
 from codegraph.chatbot.src.bot.reflection_bot import get_bot
-from codegraph.codegraph.config import get_openai_llm
+from codegraph.codegraph.config import get_openai_llm, NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD
+from neo4j import GraphDatabase
 
 load_dotenv()
 # Configure logging.
@@ -187,32 +190,92 @@ class InterviewGraphBuilder:
         if "Technical" in analyst.role:
             section_title = "Technical Analysis"
             focus = "the technical implementation and architecture"
-        elif "Product" in analyst.role:
-            section_title = "Functional Requirements & Features"
-            focus = "the functional requirements and product features"
-        else:
-            section_title = "Component Analysis"
-            focus = "the general functionality and purpose"
-
-        system_content = f"""You are a technical documentation writer specializing in {focus}.
+            system_content = f"""You are a technical documentation writer specializing in {focus}.
 
 Your task is to write a detailed section titled "{section_title}" for the {document_type} "{component_name}" 
 based on the interview transcript provided.
 
-The documentation should:
-1. Summarize the key points from the interview about this {document_type}
-2. Provide specific details about implementation, design patterns, and architecture
-3. Explain how this component interacts with other parts of the system
-4. Highlight any important technical considerations or limitations
-5. Offer clear insights into its purpose and functionality
+The documentation should be specifically structured for AI coding agents and must include:
+1. Architecture and Design Patterns - How this component is designed and structured
+2. Technical Implementation - Specific details about code organization and key classes/functions
+3. Integration Points - How this component interacts with other parts of the system
+4. Technical Rules - Important rules that must be followed when working with this code
+5. Example Usage - Code snippets showing how to use this component correctly
+
+Your documentation will be used by AI coding tools like Cursor to understand how to work with this code.
+Be detailed, specific, and focus on information that would help an AI agent modify or extend this code correctly.
 
 Write in a professional, technical style appropriate for software documentation.
-Use markdown formatting with headings, lists, and code blocks where appropriate.
+Use markdown formatting with headings, code blocks, and bullet points where appropriate.
+Focus on actionable technical insights about the implementation.
+"""
+        elif "Product" in analyst.role:
+            section_title = "Functional Requirements & Features"
+            focus = "the functional requirements and product features"
+            system_content = f"""You are a technical documentation writer specializing in {focus}.
+
+Your task is to write a detailed section titled "{section_title}" for the {document_type} "{component_name}" 
+based on the interview transcript provided.
+
+The documentation should be specifically structured for AI coding agents in PRD (Product Requirements Document) style and must include:
+1. Core Functionality - The primary features and capabilities this component provides
+2. User Problems Solved - The business or user problems this component addresses
+3. Acceptance Criteria - Specific requirements that any implementation must satisfy
+4. Feature Dependencies - How this functionality depends on other system components
+5. Edge Cases - Important boundary conditions or special cases to handle
+
+This documentation will be used by AI coding tools to understand what functionality must be preserved when modifying code.
+Focus on specific, concrete requirements that would help an AI tool understand what the code must accomplish.
+
+Write in a professional PRD style with clear, testable requirements.
+Use markdown formatting with headings, bullet points, and numbered lists where appropriate.
+"""
+        elif "Requirements" in analyst.role:
+            section_title = "Development Guidelines & Usage Rules"
+            focus = "development guidelines and usage rules"
+            system_content = f"""You are a technical documentation writer specializing in {focus}.
+
+Your task is to write a detailed section titled "{section_title}" for the {document_type} "{component_name}" 
+based on the interview transcript provided.
+
+The documentation should be in PRD format for AI coding agents and must include these subsections:
+1. Implementation Rules - Critical patterns, conventions and approaches that MUST be followed
+2. Usage Guidelines - How to correctly use this component's APIs and functionality
+3. Constraints & Limitations - Technical constraints or limitations developers should be aware of
+4. Common Mistakes - Errors or anti-patterns that should be avoided
+5. Testing Requirements - Specific approaches needed to properly test this component
+
+This will be used by AI coding tools like Cursor to understand exactly how to work with this component correctly.
+Focus on concrete, specific guidance that would help prevent mistakes when modifying or extending the code.
+
+Write in a clear, authoritative style with numbered rules and specific examples.
+Use markdown formatting with headings, code examples, and warning sections for critical rules.
+"""
+        else:
+            section_title = "Component Analysis"
+            focus = "the general functionality and purpose"
+            system_content = f"""You are a technical documentation writer specializing in {focus}.
+
+Your task is to write a detailed section titled "{section_title}" for the {document_type} "{component_name}" 
+based on the interview transcript provided.
+
+The documentation should be structured for AI coding agents and must include these sections:
+1. Purpose & Responsibility - The component's purpose and primary responsibilities
+2. Key Components - Important classes, functions, or modules and their roles
+3. Workflow - How data and control flow through this component
+4. Integration - How this component connects to the rest of the system
+5. Development Guidelines - Important rules to follow when working with this component
+
+This will be used by AI coding tools to understand this component's role in the system.
+Focus on information that would help an AI understand the component's purpose and context.
+
+Write in a clear, structured style with headings and bullet points.
+Use markdown formatting to organize the content for easy scanning.
 """
 
         message_list = [
             SystemMessage(content=system_content),
-            HumanMessage(content=f"Use this interview transcript to write your documentation section: {interview}")
+            HumanMessage(content=f"Use this interview transcript to write comprehensive documentation specifically optimized for AI coding tools like Cursor: {interview}")
         ]
 
         section = self.llm.invoke(message_list)
@@ -249,6 +312,20 @@ class TopicDocumentationWorkflow:
         """Initialize the documentation workflow"""
         self.llm = get_openai_llm()
         self.s3_client = boto3.client("s3")
+        
+        # Initialize Neo4j driver
+        if NEO4J_URI and NEO4J_USER and NEO4J_PASSWORD:
+            try:
+                self.neo4j_driver = GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD))
+                logger.info("Neo4j connection initialized")
+                self._verify_neo4j_connection()
+            except Exception as e:
+                logger.error(f"Failed to initialize Neo4j connection: {e}")
+                self.neo4j_driver = None
+        else:
+            logger.warning("Neo4j credentials not found in environment variables. Knowledge graph storage disabled.")
+            self.neo4j_driver = None
+        
         # Technical analyst template - will be populated with context for each topic/subtopic
         self.technical_analyst_template = """You are a Technical Architecture Analyst tasking with documenting a component of a software system.
 
@@ -295,6 +372,30 @@ product requirements (after about 4-6 questions), end with: "Thank you so much f
 
 Return only your single question."""
 
+        # Requirements analyst template - focused on usage rules and development guidelines
+        self.requirements_analyst_template = """You are a Development Requirements Analyst tasked with documenting the rules and guidelines for working with a component of a software system.
+
+Your goal is to thoroughly understand the specific requirements, constraints, and rules that developers (and AI coding tools) must follow when working with this component.
+
+Context:
+Overall Codebase: {overall_summary}
+Component: {component_title} - {component_summary}
+Related Files: {files}
+
+Begin by introducing yourself as a Development Requirements Analyst, then ask focused questions about:
+- Implementation rules and coding patterns that MUST be followed
+- Constraints or limitations developers should be aware of
+- Common mistakes or anti-patterns to avoid
+- Important edge cases that must be handled
+- Testing requirements and validation approaches
+- Integration requirements with other components
+- Critical business rules that must be preserved
+
+Ask one clear, specific question at a time. Once you have gathered sufficient information about the development requirements
+and usage guidelines (after about 4-6 questions), end with: "Thank you so much for your help!"
+
+Return only your single question."""
+
     def load_nested_summary(self) -> Dict[str, Any]:
         """
         Loads the nested documentation JSON from S3.
@@ -314,6 +415,101 @@ Return only your single question."""
         except Exception as e:
             logger.error(f"Error loading nested summary from S3: {e}")
             return {}
+
+    def _verify_neo4j_connection(self):
+        """Verify Neo4j connection is working properly"""
+        if not self.neo4j_driver:
+            return False
+            
+        try:
+            with self.neo4j_driver.session() as session:
+                result = session.run("MATCH (n:REPOSITORY) RETURN count(n) as count")
+                record = result.single()
+                count = record["count"] if record else 0
+                logger.info(f"Neo4j connection verified. Found {count} repositories.")
+                return True
+        except Exception as e:
+            logger.error(f"Neo4j connection test failed: {e}")
+            return False
+
+    def _add_topic_to_knowledge_graph(self, topic_name, topic_summary, is_subtopic=False, 
+                                     parent_topic=None, files=None, s3_path=None):
+        """
+        Add a topic or subtopic to the Neo4j knowledge graph and link it to associated files
+        
+        Args:
+            topic_name (str): Name of the topic
+            topic_summary (str): Summary of the topic
+            is_subtopic (bool): Whether this is a subtopic
+            parent_topic (str): Parent topic name if this is a subtopic
+            files (List[str]): List of file paths associated with this topic
+            s3_path (str): Path to the documentation file in S3
+        """
+        if not self.neo4j_driver:
+            logger.warning("Neo4j connection not available. Skipping knowledge graph update.")
+            return
+            
+        # Generate a unique ID for the topic
+        topic_id = str(uuid.uuid4())
+        
+        try:
+            with self.neo4j_driver.session() as session:
+                # Create or merge the topic node
+                create_topic_query = """
+                MERGE (t:TOPIC {name: $name})
+                SET t.id = $id,
+                    t.summary = $summary,
+                    t.is_subtopic = $is_subtopic,
+                    t.parent_topic = $parent_topic,
+                    t.documentation_path = $documentation_path
+                RETURN t.id as id
+                """
+                
+                session.run(
+                    create_topic_query,
+                    name=topic_name,
+                    id=topic_id,
+                    summary=topic_summary,
+                    is_subtopic=is_subtopic,
+                    parent_topic=parent_topic or "",
+                    documentation_path=s3_path or ""
+                )
+                
+                # Connect parent topic to subtopic if applicable
+                if is_subtopic and parent_topic:
+                    connect_subtopic_query = """
+                    MATCH (parent:TOPIC {name: $parent_name})
+                    MATCH (child:TOPIC {name: $child_name})
+                    MERGE (parent)-[:HAS_SUBTOPIC]->(child)
+                    """
+                    
+                    session.run(
+                        connect_subtopic_query,
+                        parent_name=parent_topic,
+                        child_name=topic_name
+                    )
+                
+                # Connect topic to files
+                if files and len(files) > 0:
+                    for file_path in files:
+                        connect_file_query = """
+                        MATCH (t:TOPIC {name: $topic_name})
+                        MATCH (m:MODULE {file_path: $file_path})
+                        MERGE (t)-[:INCLUDES]->(m)
+                        """
+                        
+                        session.run(
+                            connect_file_query,
+                            topic_name=topic_name,
+                            file_path=file_path
+                        )
+                    
+                    logger.info(f"Connected topic '{topic_name}' to {len(files)} files in knowledge graph")
+                
+                logger.info(f"Added topic '{topic_name}' to knowledge graph")
+                
+        except Exception as e:
+            logger.error(f"Error adding topic to knowledge graph: {e}")
 
     def process_topic(self, topic: Dict[str, Any], overall_summary: str) -> None:
         """Process a single topic, generate documentation, and save to S3"""
@@ -340,10 +536,22 @@ Return only your single question."""
             sections=topic_docs
         )
 
+        # S3 path for documentation
+        s3_key = f"{s3_prefix}{topic_slug}/{topic_slug}.md"
+        
         # Upload topic markdown to S3
         self._upload_to_s3(
             content=topic_markdown,
-            key=f"{s3_prefix}{topic_slug}/{topic_slug}.md"
+            key=s3_key
+        )
+        
+        # Add topic to knowledge graph
+        self._add_topic_to_knowledge_graph(
+            topic_name=topic_title,
+            topic_summary=topic_summary,
+            is_subtopic=False,
+            files=topic_files,
+            s3_path=s3_key
         )
 
         # Process each sub-topic
@@ -366,7 +574,7 @@ Return only your single question."""
 
         logger.info(f"Processing subtopic: {subtopic_title} under {topic_title}")
 
-        # Generate subtopic documentation using both analysts
+        # Generate subtopic documentation using multiple analysts
         subtopic_docs = self._generate_subtopic_documentation(
             topic_title=topic_title,
             topic_summary=topic_summary,
@@ -384,10 +592,23 @@ Return only your single question."""
             sections=subtopic_docs
         )
 
+        # S3 path for documentation
+        s3_key = f"{s3_prefix}{topic_slug}/{subtopic_slug}.md"
+        
         # Upload subtopic markdown to S3
         self._upload_to_s3(
             content=subtopic_markdown,
-            key=f"{s3_prefix}{topic_slug}/{subtopic_slug}.md"
+            key=s3_key
+        )
+        
+        # Add subtopic to knowledge graph
+        self._add_topic_to_knowledge_graph(
+            topic_name=subtopic_title,
+            topic_summary=subtopic_summary,
+            is_subtopic=True,
+            parent_topic=topic_title,
+            files=subtopic_files,
+            s3_path=s3_key
         )
 
     def _upload_to_s3(self, content: str, key: str) -> None:
@@ -404,21 +625,166 @@ Return only your single question."""
             logger.error(f"Error uploading to S3: {e}")
 
     def _format_documentation(self, title: str, summary: str, files: List[str], sections: List[str]) -> str:
-        """Format the documentation in markdown"""
-        markdown = f"# {title}\n\n"
-        markdown += f"{summary}\n\n"
-
+        """
+        Format the documentation in markdown with enhanced structure for AI agents.
+        Creates a well-structured, navigable document that makes it easy for AI coding tools 
+        to understand the topic and its role in the codebase.
+        """
+        markdown = []
+        
+        # Title and metadata
+        markdown.append(f"# {title}\n")
+        
+        # Table of contents for better navigation
+        markdown.append("## Table of Contents\n")
+        markdown.append("1. [Overview](#overview)\n")
+        markdown.append("2. [Related Files](#related-files)\n")
+        markdown.append("3. [Codebase Integration](#codebase-integration)\n")
+        markdown.append("4. [Functional Requirements & Features](#functional-requirements--features)\n")
+        markdown.append("5. [Development Guidelines & Usage Rules](#development-guidelines--usage-rules)\n")
+        markdown.append("6. [Technical Analysis](#technical-analysis)\n")
+        markdown.append("7. [Guidance for AI Tools](#guidance-for-ai-tools)\n")
+        markdown.append("\n")
+        
+        # Overview section with topic summary
+        markdown.append("## Overview\n\n")
+        markdown.append(f"{summary}\n\n")
+        
+        # Related files section with organized table
         if files:
-            markdown += "## Related Files\n\n"
+            markdown.append("## Related Files\n\n")
+            markdown.append("This component includes the following files:\n\n")
+            markdown.append("| File | Purpose | Type |\n")
+            markdown.append("| ---- | ------- | ---- |\n")
+            
             for file in files:
-                markdown += f"- `{file}`\n"
-            markdown += "\n"
-
-        # Add all sections
+                file_name = file.split("/")[-1]
+                file_ext = file_name.split(".")[-1] if "." in file_name else ""
+                
+                # Try to infer the file's purpose
+                purpose = "Component file"
+                if title.lower().replace(" ", "_") in file_name.lower():
+                    purpose = "Core implementation"
+                elif "test" in file_name.lower():
+                    purpose = "Test file"
+                elif "interface" in file_name.lower() or "api" in file_name.lower():
+                    purpose = "API/Interface definition"
+                elif "model" in file_name.lower() or "schema" in file_name.lower() or "type" in file_name.lower():
+                    purpose = "Data model/schema"
+                elif "util" in file_name.lower() or "helper" in file_name.lower():
+                    purpose = "Utility/Helper" 
+                elif "config" in file_name.lower():
+                    purpose = "Configuration"
+                
+                # Determine file type
+                file_type = "Unknown"
+                if file_ext in ["py", "python"]:
+                    file_type = "Python"
+                elif file_ext in ["js", "jsx", "ts", "tsx"]:
+                    file_type = "JavaScript/TypeScript"
+                elif file_ext in ["java", "kt", "scala"]:
+                    file_type = "JVM"
+                elif file_ext in ["c", "cpp", "h", "hpp"]:
+                    file_type = "C/C++"
+                elif file_ext in ["go"]:
+                    file_type = "Go"
+                elif file_ext in ["rb"]:
+                    file_type = "Ruby"
+                elif file_ext in ["php"]:
+                    file_type = "PHP"
+                elif file_ext in ["rs"]:
+                    file_type = "Rust"
+                elif file_ext in ["swift"]:
+                    file_type = "Swift"
+                elif file_ext in ["md", "txt", "rst"]:
+                    file_type = "Documentation"
+                
+                markdown.append(f"| `{file}` | {purpose} | {file_type} |\n")
+            
+            markdown.append("\n")
+        
+        # Process all sections from the analysts by type
+        functional_sections = []
+        requirements_sections = []
+        technical_sections = []
+        
+        # Sort sections into appropriate categories
         for section in sections:
-            markdown += f"{section}\n\n"
-
-        return markdown
+            if "Functional Requirements & Features" in section:
+                functional_sections.append(section)
+            elif "Development Guidelines & Usage Rules" in section:
+                requirements_sections.append(section)
+            elif "Technical Analysis" in section:
+                technical_sections.append(section)
+            else:
+                # If it doesn't match a specific category, try to infer
+                if "requirement" in section.lower() or "feature" in section.lower():
+                    functional_sections.append(section)
+                elif "guideline" in section.lower() or "rule" in section.lower() or "constraint" in section.lower():
+                    requirements_sections.append(section)
+                else:
+                    technical_sections.append(section)
+        
+        # Add Functional Requirements section
+        markdown.append("## Functional Requirements & Features\n\n")
+        if functional_sections:
+            for section in functional_sections:
+                markdown.append(f"{section}\n\n")
+        else:
+            markdown.append("*No functional requirements information available for this component.*\n\n")
+        
+        # Add Development Guidelines section
+        markdown.append("## Development Guidelines & Usage Rules\n\n")
+        if requirements_sections:
+            for section in requirements_sections:
+                markdown.append(f"{section}\n\n")
+        else:
+            markdown.append("### Implementation Rules\n\n")
+            markdown.append("When working with this component:\n\n")
+            markdown.append("1. Follow the established patterns in the existing code\n")
+            markdown.append("2. Ensure proper error handling\n")
+            markdown.append("3. Maintain backward compatibility when making changes\n\n")
+            
+            markdown.append("### Common Pitfalls\n\n")
+            markdown.append("- Avoid modifying the component's public interface without updating all consumers\n")
+            markdown.append("- Ensure all dependencies are properly managed\n\n")
+        
+        # Add Technical Analysis section
+        markdown.append("## Technical Analysis\n\n")
+        if technical_sections:
+            for section in technical_sections:
+                markdown.append(f"{section}\n\n")
+        else:
+            markdown.append("*No technical analysis information available for this component.*\n\n")
+        
+        # Add AI Tools Guidance section
+        markdown.append("## Guidance for AI Tools\n\n")
+        markdown.append("When working with this component, AI coding tools should:\n\n")
+        
+        markdown.append("### Key Considerations\n\n")
+        markdown.append("1. **Preserve Core Functionality**: Maintain the component's primary functionality and interfaces\n")
+        markdown.append("2. **Follow Existing Patterns**: Use the same code organization, naming conventions, and design patterns\n")
+        markdown.append("3. **Respect File Boundaries**: Understand which files belong to this component and their roles\n")
+        markdown.append("4. **Check Dependencies**: Be aware of how other components depend on this code\n")
+        markdown.append("5. **Handle Edge Cases**: Ensure all error conditions and edge cases are properly handled\n\n")
+        
+        markdown.append("### Files Relationships\n\n")
+        if len(files) > 1:
+            markdown.append("This component consists of multiple files that work together. When making changes:\n\n")
+            markdown.append("- Changes to core files may require coordinated changes in related files\n")
+            markdown.append("- Respect the separation of concerns between files\n")
+            markdown.append("- Verify that changes maintain consistency across the component\n\n")
+        else:
+            markdown.append("This component is contained in a single file. When making changes:\n\n")
+            markdown.append("- Maintain the existing structure and organization\n")
+            markdown.append("- Ensure changes are consistent with the file's overall purpose\n\n")
+        
+        markdown.append("### Documentation Resources\n\n")
+        markdown.append("- **File-level docs**: Available in the module documentation\n")
+        markdown.append("- **High-level overview**: See the codebase documentation\n")
+        markdown.append(f"- **Related components**: Check other topic-wise documentation for related functionality\n\n")
+        
+        return "\n".join(markdown)
 
     def _generate_topic_documentation(self, topic_title: str, topic_summary: str,
                                       files: List[str], overall_summary: str) -> List[str]:
@@ -426,10 +792,12 @@ Return only your single question."""
         # Create interview graphs for each analyst
         technical_graph = InterviewGraphBuilder().compile()
         product_graph = InterviewGraphBuilder().compile()
+        requirements_graph = InterviewGraphBuilder().compile()  # Add requirements graph
 
         # Create separate threads for each interview
         technical_thread = {"configurable": {"thread_id": f"tech-{topic_title}", "recursion_limit": 10000}}
         product_thread = {"configurable": {"thread_id": f"product-{topic_title}", "recursion_limit": 10000}}
+        requirements_thread = {"configurable": {"thread_id": f"req-{topic_title}", "recursion_limit": 10000}}  # Add requirements thread
 
         # Format the files list for inclusion in the instructions
         files_str = ", ".join(files)
@@ -448,6 +816,17 @@ Return only your single question."""
         product_analyst = Analyst(
             role="Product Features Analyst",
             question_instructions=self.product_analyst_template.format(
+                overall_summary=overall_summary,
+                component_title=topic_title,
+                component_summary=topic_summary,
+                files=files_str
+            )
+        )
+        
+        # Add Requirements Analyst
+        requirements_analyst = Analyst(
+            role="Requirements Analyst",
+            question_instructions=self.requirements_analyst_template.format(
                 overall_summary=overall_summary,
                 component_title=topic_title,
                 component_summary=topic_summary,
@@ -485,6 +864,22 @@ Return only your single question."""
             "interview": "",
             "sections": []
         }
+        
+        # Add Requirements State
+        requirements_state = {
+            "analyst": requirements_analyst,
+            "topic_title": topic_title,
+            "topic_summary": topic_summary,
+            "files": files,
+            "overall_summary": overall_summary,
+            "is_subtopic": False,
+            "max_num_turns": 6,
+            "messages": [],
+            "references": {},
+            "context": [],
+            "interview": "",
+            "sections": []
+        }
 
         # Run interviews in parallel
         logger.info(f"Running parallel interviews for topic: {topic_title}")
@@ -492,7 +887,8 @@ Return only your single question."""
             # Submit each interview to the executor
             future_to_interview = {
                 executor.submit(self._run_interview, technical_graph, technical_state, technical_thread): "technical",
-                executor.submit(self._run_interview, product_graph, product_state, product_thread): "product"
+                executor.submit(self._run_interview, product_graph, product_state, product_thread): "product",
+                executor.submit(self._run_interview, requirements_graph, requirements_state, requirements_thread): "requirements"  # Add requirements
             }
 
             # Wait for all to complete
@@ -501,14 +897,17 @@ Return only your single question."""
         # Collect sections from each interview
         technical_sections = []
         product_sections = []
+        requirements_sections = []  # Add requirements sections
 
         try:
             technical_sections = technical_graph.get_state(technical_thread).values['sections']
             product_sections = product_graph.get_state(product_thread).values['sections']
+            requirements_sections = requirements_graph.get_state(requirements_thread).values['sections']  # Get requirements sections
         except (TypeError, AttributeError) as e:
             logger.error(f"Error retrieving sections: {e}")
 
-        return technical_sections + product_sections
+        # Return all sections
+        return technical_sections + product_sections + requirements_sections
 
     def _generate_subtopic_documentation(self, topic_title: str, topic_summary: str,
                                          subtopic_title: str, subtopic_summary: str,
@@ -517,12 +916,15 @@ Return only your single question."""
         # Create interview graphs for each analyst
         technical_graph = InterviewGraphBuilder().compile()
         product_graph = InterviewGraphBuilder().compile()
+        requirements_graph = InterviewGraphBuilder().compile()  # Add requirements graph
 
         # Create separate threads for each interview
         technical_thread = {
             "configurable": {"thread_id": f"tech-{topic_title}-{subtopic_title}", "recursion_limit": 10000}}
         product_thread = {
             "configurable": {"thread_id": f"product-{topic_title}-{subtopic_title}", "recursion_limit": 10000}}
+        requirements_thread = {
+            "configurable": {"thread_id": f"req-{topic_title}-{subtopic_title}", "recursion_limit": 10000}}  # Add requirements thread
 
         # Format the files list for inclusion in the instructions
         files_str = ", ".join(files)
@@ -551,6 +953,17 @@ Return only your single question."""
                 files=files_str
             )
         )
+        
+        # Add Requirements Analyst
+        requirements_analyst = Analyst(
+            role="Requirements Analyst",
+            question_instructions=self.requirements_analyst_template.format(
+                overall_summary=overall_summary,
+                component_title=component_title,
+                component_summary=component_summary,
+                files=files_str
+            )
+        )
 
         # Define initial states
         technical_state = {
@@ -586,6 +999,24 @@ Return only your single question."""
             "interview": "",
             "sections": []
         }
+        
+        # Add Requirements State
+        requirements_state = {
+            "analyst": requirements_analyst,
+            "topic_title": topic_title,
+            "topic_summary": topic_summary,
+            "subtopic_title": subtopic_title,
+            "subtopic_summary": subtopic_summary,
+            "files": files,
+            "overall_summary": overall_summary,
+            "is_subtopic": True,
+            "max_num_turns": 6,
+            "messages": [],
+            "references": {},
+            "context": [],
+            "interview": "",
+            "sections": []
+        }
 
         # Run interviews in parallel
         logger.info(f"Running parallel interviews for subtopic: {subtopic_title}")
@@ -593,7 +1024,8 @@ Return only your single question."""
             # Submit each interview to the executor
             future_to_interview = {
                 executor.submit(self._run_interview, technical_graph, technical_state, technical_thread): "technical",
-                executor.submit(self._run_interview, product_graph, product_state, product_thread): "product"
+                executor.submit(self._run_interview, product_graph, product_state, product_thread): "product",
+                executor.submit(self._run_interview, requirements_graph, requirements_state, requirements_thread): "requirements"  # Add requirements
             }
 
             # Wait for all to complete
@@ -602,14 +1034,17 @@ Return only your single question."""
         # Collect sections from each interview
         technical_sections = []
         product_sections = []
+        requirements_sections = []  # Add requirements sections
 
         try:
             technical_sections = technical_graph.get_state(technical_thread).values['sections']
             product_sections = product_graph.get_state(product_thread).values['sections']
+            requirements_sections = requirements_graph.get_state(requirements_thread).values['sections']  # Get requirements sections
         except (TypeError, AttributeError) as e:
             logger.error(f"Error retrieving sections: {e}")
 
-        return technical_sections + product_sections
+        # Return all sections
+        return technical_sections + product_sections + requirements_sections
 
     def _run_interview(self, graph, initial_state, thread):
         """Run a single interview with the specified analyst and state"""
@@ -657,8 +1092,139 @@ Return only your single question."""
         # Process each topic and its subtopics
         for topic in topics:
             self.process_topic(topic, overall_summary)
+            
+        # Close Neo4j connection if it exists
+        if self.neo4j_driver:
+            self.neo4j_driver.close()
+            logger.info("Neo4j connection closed")
 
         logger.info("Documentation generation workflow completed")
+
+    def _generate_topic_section(self, topic, subtopics):
+        formatted_text = f"# {topic}\n\n"
+        formatted_text += self._generate_product_requirements_section(topic)
+        formatted_text += self._generate_usage_rules_section(topic)
+        formatted_text += self._generate_codebase_integration_section(topic)
+        return formatted_text
+
+    def _generate_product_requirements_section(self, topic):
+        """
+        Generate a product requirements section for the given topic in PRD style.
+        """
+        prompt = f"""
+        Based on the codebase information about topic '{topic}', generate a concise product requirements section 
+        that outlines:
+        
+        1. Purpose: What problem does this component/module solve?
+        2. User Needs: What user needs does this address?
+        3. Functional Requirements: Key features and capabilities
+        4. Technical Requirements: Implementation constraints and dependencies
+        5. Performance Requirements: Expected performance characteristics
+        
+        Format this as a clear, structured section using markdown headings and bullet points.
+        """
+        
+        llm_response = self.llm.invoke([HumanMessage(content=prompt)])
+        section_content = llm_response.content
+        
+        return f"## Product Requirements\n\n{section_content}\n\n"
+
+    def _generate_usage_rules_section(self, topic):
+        """
+        Generate a section outlining rules and best practices for working with the topic.
+        """
+        prompt = f"""
+        Based on the codebase information about topic '{topic}', generate a clear set of rules to follow when
+        working with this component/module. Include:
+        
+        1. Architectural patterns to maintain
+        2. Naming conventions
+        3. Integration points and interfaces
+        4. Common pitfalls to avoid
+        5. Testing requirements
+        
+        Format this as a clear, structured section using markdown headings and bullet points, optimized for AI coding tools.
+        """
+        
+        llm_response = self.llm.invoke([HumanMessage(content=prompt)])
+        section_content = llm_response.content
+        
+        return f"## Usage Guidelines\n\n{section_content}\n\n"
+
+    def _generate_codebase_integration_section(self, topic):
+        """
+        Generate a section describing how this topic fits into the overall codebase architecture.
+        """
+        prompt = f"""
+        Based on the codebase information about topic '{topic}', generate a detailed section that explains:
+        
+        1. System Context: Where this component sits in the overall system architecture
+        2. Dependencies: What other components this depends on and why
+        3. Dependents: What other components depend on this and how they use it
+        4. Data Flow: How data flows to and from this component
+        5. Integration Points: Key APIs, events, or interfaces this component exposes or consumes
+        
+        Format this as a clear, structured section using markdown headings, bullet points, and if possible, 
+        describe any important architectural patterns or principles employed.
+        """
+        
+        llm_response = self.llm.invoke([HumanMessage(content=prompt)])
+        section_content = llm_response.content
+        
+        return f"## Codebase Integration\n\n{section_content}\n\n"
+
+    def _generate_file_listing(self, files):
+        """
+        Generate an enhanced file listing with purpose and context for each file.
+        """
+        if not files:
+            return ""
+            
+        listing = "## Relevant Files\n\n"
+        listing += "| File | Purpose | Key Components |\n"
+        listing += "| ---- | ------- | -------------- |\n"
+        
+        for file in files:
+            file_basename = os.path.basename(file)
+            prompt = f"Briefly summarize the purpose and key components of {file_basename} in 20 words or less for each column."
+            
+            try:
+                llm_response = self.llm.invoke([HumanMessage(content=prompt)])
+                file_info = llm_response.content.split("|", 1)
+                
+                if len(file_info) > 1:
+                    purpose, components = file_info
+                else:
+                    purpose = file_info[0]
+                    components = "Core functionality"
+                    
+                listing += f"| `{file_basename}` | {purpose.strip()} | {components.strip()} |\n"
+            except Exception as e:
+                logging.warning(f"Error generating file info for {file}: {e}")
+                listing += f"| `{file_basename}` | Implementation file | - |\n"
+                
+        return listing + "\n"
+
+    def _format_documentation(self, topic, content, subtopics_content):
+        """
+        Format the documentation in a way that's optimized for AI coding tools.
+        """
+        formatted_text = f"# {topic} Documentation\n\n"
+        formatted_text += self._generate_product_requirements_section(topic)
+        formatted_text += self._generate_usage_rules_section(topic)
+        formatted_text += self._generate_file_listing(subtopics_content)
+        formatted_text += content
+        
+        # Replace simple file listings with enhanced version
+        if "## Files\n" in formatted_text:
+            file_section_match = re.search(r"## Files\n\n(.*?)(?=\n##|\Z)", formatted_text, re.DOTALL)
+            if file_section_match:
+                file_list = file_section_match.group(1).strip().split("\n")
+                files = [f.strip("* -") for f in file_list if f.strip()]
+                enhanced_listing = self._generate_file_listing(files)
+                formatted_text = formatted_text.replace(file_section_match.group(0), enhanced_listing)
+        
+        return formatted_text
 
 
 if __name__ == "__main__":

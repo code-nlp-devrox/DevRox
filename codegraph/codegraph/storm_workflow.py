@@ -217,9 +217,10 @@ Use markdown formatting with headings, lists, and code blocks where appropriate.
 
 
 class STORMWorkflow:
-    def __init__(self, topic, file_path):
+    def __init__(self, topic, file_path, language_category=None):
         self.topic = topic
         self.file_path = file_path
+        self.language_category = language_category
         self.thread = {"configurable": {"thread_id": "my-thread", "recursion_limit": 10000}}
         self.llm = get_openai_llm()
 
@@ -425,13 +426,23 @@ Return only this single question."""
         all_sections = file_content_sections + relationship_sections + quality_and_testing_sections
 
         print("--Generating Final Report with Direct LLM Call--")
-        final_report = self._generate_final_file_report(all_sections)
-        print("--Final Report Generated--")
+        # Generate comprehensive report for AI coding agents
+        comprehensive_report = self._generate_final_file_report(all_sections)
+        print("--Comprehensive Report Generated--")
+        
+        # Generate concise integration report for documentation
+        print("--Generating Concise Integration Report--")
+        concise_report = self.generate_concise_integration_report()
+        print("--Concise Report Generated--")
         
         # Close the complexity calculator
         self.complexity_calculator.close()
 
-        return final_report
+        # Return both reports
+        return {
+            "comprehensive_report": comprehensive_report,
+            "concise_report": concise_report
+        }
 
     def _generate_final_file_report(self, sections):
         """Generate the final report directly using the LLM"""
@@ -581,7 +592,7 @@ graph TD
                     // Get classes in this module
                     OPTIONAL MATCH (m)-[:CONTAINS]->(cls:CLASS)
                     
-                    // Get methods of classes
+                    // Get methods of classes - collect these separately to avoid nested aggregation
                     OPTIONAL MATCH (cls)-[:HAS_METHOD]->(method:METHOD)
                     
                     // Get functions in this module
@@ -590,17 +601,22 @@ graph TD
                     // Get exports or reexports if they exist
                     OPTIONAL MATCH (m)-[exp:{export_rel}]->(exp_item)
                     
+                    // First collect all class methods in a flat structure
+                    WITH m, dep_module, dep_on_m, cls, func, exp_item, method
+                    
+                    // Then group by the required fields
                     RETURN 
                         m.file_path AS file_path,
                         // Dependencies
                         collect(DISTINCT dep_module.file_path) AS dependencies,
                         // Dependents
                         collect(DISTINCT dep_on_m.file_path) AS dependents,
-                        // Classes with their methods
+                        // Classes with their methods grouped using CASE/WHEN
                         collect(DISTINCT {{
                             name: cls.name,
-                            methods: collect(DISTINCT method.name)
-                        }}) AS classes,
+                            method_name: method.name,
+                            is_method: CASE WHEN method IS NOT NULL THEN true ELSE false END
+                        }}) AS class_methods,
                         // Functions
                         collect(DISTINCT func.name) AS functions,
                         // Exports
@@ -622,7 +638,22 @@ graph TD
                         # Prepare diagram data
                         dependencies = [dep for dep in record["dependencies"] if dep]
                         dependents = [dep for dep in record["dependents"] if dep]
-                        classes = [cls for cls in record["classes"] if cls.get("name")]
+                        
+                        # Process class_methods to group methods by class
+                        classes = {}
+                        for item in record["class_methods"]:
+                            if item.get("name"):
+                                class_name = item.get("name")
+                                if class_name not in classes:
+                                    classes[class_name] = {"name": class_name, "methods": []}
+                                
+                                # Add method to class if it exists
+                                if item.get("is_method") and item.get("method_name"):
+                                    classes[class_name]["methods"].append(item.get("method_name"))
+                        
+                        # Convert to list of classes with methods
+                        classes = [cls for cls in classes.values() if cls.get("name")]
+                        
                         functions = [func for func in record["functions"] if func]
                         exports = [exp for exp in record["exports"] if exp.get("name")]
                         
@@ -833,6 +864,57 @@ graph TD
     style A fill:#f9f
 ```""" % file_path.replace('"', '\\"')
     
+    def generate_concise_integration_report(self):
+        """
+        Generate a report focused on how the file fits in the codebase architecture.
+        This report is meant for documentation purposes in the knowledge graph.
+        
+        Returns:
+            String containing the integration report
+        """
+        # Generate the Mermaid diagram for this file
+        mermaid_diagram = self._generate_mermaid_diagram(self.file_path)
+        
+        # Create system content for generating the integration report
+        system_content = f"""You are an expert technical documentation writer tasked with creating an informative overview of a code file.
+
+        High Level Description of the codebase: {self.topic}
+        File Path: {self.file_path}
+
+        Create a comprehensive report that focuses on:
+
+        1. "File Purpose":
+           - What this file does in the codebase
+           - The problems it solves and functionality it provides
+
+        2. "Codebase Integration":
+           - How this file fits into the overall architecture
+           - Which components depend on this file and which components it depends on
+           - The primary interfaces and APIs it provides
+           - How other parts of the codebase interact with this file
+
+        3. "File Contents":
+           - Key classes, functions, and data structures
+           - Explanation of what each main component does and how they relate to each other
+
+        Format your output in Markdown using clear headings and bullet points.
+        Include the provided Mermaid diagram in a section called "Dependency Graph".
+
+        Dependency Graph (Include this exact diagram):
+        {mermaid_diagram}"""
+
+        # Generate the integration report
+        message_list = [
+            SystemMessage(content=system_content),
+            HumanMessage(
+                content="Create a detailed overview of this file that explains how it integrates with the rest of the codebase.")
+        ]
+
+        # Invoke the LLM to create the report
+        integration_report = self.llm.invoke(message_list)
+        
+        return integration_report.content
+    
     def _detect_graph_type(self, session):
         """
         Detect whether we're dealing with a Python or JavaScript/TypeScript knowledge graph.
@@ -930,7 +1012,6 @@ graph TD
 
         print(f"--Completed {analyst.role} Interview--")
 
-
 class FileComplexityCalculator:
     """Calculates complexity metrics for files in the codebase using Neo4j data"""
     
@@ -974,12 +1055,12 @@ class FileComplexityCalculator:
                 query = """
                 MATCH (m:MODULE {file_path: $file_path})
                 OPTIONAL MATCH (m)-[:DEPENDS_ON]->(dep)
-                WITH m, COUNT {(m)-[:DEPENDS_ON]->(_)} AS dependencies_count
+                WITH m, count(dep) AS dependencies_count
                 OPTIONAL MATCH (dep_on)-[]->(m)
                 RETURN m.file_path AS file_path,
                        m.code AS code,
                        dependencies_count,
-                       COUNT {()-[]->(m)} AS dependents_count
+                       count(dep_on) AS dependents_count
                 """
                 result = session.run(query, {"file_path": file_path})
                 record = result.single()
