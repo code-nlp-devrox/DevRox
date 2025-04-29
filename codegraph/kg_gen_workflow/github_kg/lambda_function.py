@@ -16,7 +16,7 @@ logger.setLevel(logging.INFO)
 logger.info(f"Lambda function starting with Python version: {sys.version}")
 
 # Import project modules - using GitHub API directly (no GitPython dependency)
-from .github_knowledge_graph import GitHubRepoProcessor
+from .github_py_graph import GitHubRepoProcessor
 from .github_js_kg import GitHubJsRepoProcessor
 from codegraph.chatbot.vector_index import index_module_code
 
