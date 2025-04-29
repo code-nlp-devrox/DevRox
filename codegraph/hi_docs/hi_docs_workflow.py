@@ -34,8 +34,28 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+def load_language_info():
+    """
+    Load language information from environment variables.
+    
+    Returns:
+        dict: Language information including primary_language and language_category
+    """
+    import os
+    
+    # Try to use direct environment variables
+    primary_language = os.getenv("PRIMARY_LANGUAGE", "unknown")
+    language_category = os.getenv("LANGUAGE_CATEGORY", "unknown")
+    
+    logger.info(f"Using language information: {primary_language} (category: {language_category})")
+    return {
+        "primary_language": primary_language,
+        "language_category": language_category
+    }
+
+
 class DocumentationWorkflow:
-    def __init__(self, repo_description: str = "", batch_token_limit: int = 100000):
+    def __init__(self, repo_description: str = "", batch_token_limit: int = 100000, language_info: dict = None):
         """
         Initialize the high-level documentation workflow.
         
@@ -54,6 +74,7 @@ class DocumentationWorkflow:
         Args:
             repo_description: Description of the repository
             batch_token_limit: Token limit for processing batches
+            language_info: Optional language information dict. If None, will be loaded from environment
         """
         # Set up the LLM and driver
         self.llm = get_openai_llm()
@@ -66,6 +87,19 @@ class DocumentationWorkflow:
         self.batch_token_limit = batch_token_limit
         self.repo_description = repo_description
         self.timestamp = None
+        
+        # Set language information
+        if language_info is None:
+            self.language_info = load_language_info()
+        else:
+            self.language_info = language_info
+            
+        # Adjust batch token limit for JavaScript if necessary
+        if self.language_info.get("language_category") == "javascript":
+            # JavaScript often has more modular files, so we might need smaller batches
+            logger.info("Adjusting batch token limit for JavaScript")
+            self.batch_token_limit = int(batch_token_limit * 0.8)
+            
         self.graph = self._build_graph()
 
     def _build_graph(self) -> StateGraph:
@@ -120,6 +154,7 @@ class DocumentationWorkflow:
             "batch_token_limit": self.batch_token_limit,
             "repo_description": self.repo_description,
             "timestamp": self.timestamp,
+            "language_info": self.language_info,  # Added language info to state
             "modules": [],
             "batches": [],
             "batch_summaries": [],
@@ -141,6 +176,18 @@ class DocumentationWorkflow:
             "unclear_areas": [],
             "kg_queries": []
         }
+
+        # Log language information
+        logger.info(f"Starting documentation workflow for {self.language_info.get('primary_language')} codebase")
+        
+        # For JavaScript, add specific guidance
+        if self.language_info.get("language_category") == "javascript":
+            initial_state["messages"].append({
+                "role": "system", 
+                "content": "This is a JavaScript/TypeScript codebase. Pay special attention to module exports/imports, "
+                          "component structures, and framework patterns. Remember that JavaScript/TypeScript projects "
+                          "tend to have more modular file structures and may use various module systems."
+            })
 
         final_state = None
         for state in self.graph.stream(initial_state, stream_mode="values"):

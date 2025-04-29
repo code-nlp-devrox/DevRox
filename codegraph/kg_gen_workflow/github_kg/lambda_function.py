@@ -17,6 +17,7 @@ logger.info(f"Lambda function starting with Python version: {sys.version}")
 
 # Import project modules - using GitHub API directly (no GitPython dependency)
 from .github_knowledge_graph import GitHubRepoProcessor
+from .github_js_kg import GitHubJsRepoProcessor
 from codegraph.chatbot.vector_index import index_module_code
 
 # GitHub App credentials from environment variables
@@ -111,6 +112,31 @@ def lambda_handler(event, context):
     cognito_user_id = user_data.get('cognitoUserId')
     branch = user_data.get('branch', 'main')
     clear_existing = user_data.get('clear_existing', False)
+    
+    # Get language parameter - default to 'python' if not specified
+    language = user_data.get('language', 'python').lower()
+    
+    # JavaScript specific parameters
+    max_workers = user_data.get('max_workers', 10)
+    debug_imports = user_data.get('debug_imports', False)
+    skip_common_exclusions = user_data.get('skip_common_exclusions', False)
+    parser = user_data.get('parser', 'typescript')
+
+    # Validate language parameter
+    valid_languages = ['python', 'javascript', 'typescript', 'js', 'ts']
+    if language not in valid_languages:
+        logger.error(f"Invalid language parameter: {language}. Must be one of {valid_languages}")
+        return {
+            'statusCode': 400,
+            'body': json.dumps({
+                'success': False,
+                'error': f'Invalid language parameter: {language}. Must be one of {valid_languages}'
+            })
+        }
+        
+    # Map shorthand language codes to their full names
+    if language in ['js', 'typescript', 'ts']:
+        language = 'javascript'
 
     if not cognito_user_id:
         logger.error("Missing required parameter: cognitoUserId in the event")
@@ -206,18 +232,34 @@ def lambda_handler(event, context):
         logger.warning("Using existing GitHub App token as fallback")
         github_app_token = existing_token
 
-    # Process the repository using the GitHub API
-    logger.info(f"Processing GitHub repository: {repository}, branch: {branch} using GitHub App token")
+    # Process the repository using the GitHub API with the appropriate processor
+    logger.info(f"Processing {language.upper()} GitHub repository: {repository}, branch: {branch} using GitHub App token")
     try:
-        processor = GitHubRepoProcessor(
-            github_repo=repository,
-            github_token=github_app_token,
-            neo4j_uri=neo4j_uri,
-            neo4j_user=neo4j_user,
-            neo4j_password=neo4j_password,
-            branch=branch,
-            clear_existing=clear_existing
-        )
+        # Choose the appropriate processor based on the language parameter
+        if language == 'python':
+            processor = GitHubRepoProcessor(
+                github_repo=repository,
+                github_token=github_app_token,
+                neo4j_uri=neo4j_uri,
+                neo4j_user=neo4j_user,
+                neo4j_password=neo4j_password,
+                branch=branch,
+                clear_existing=clear_existing
+            )
+        else:  # javascript/typescript
+            processor = GitHubJsRepoProcessor(
+                github_repo=repository,
+                github_token=github_app_token,
+                neo4j_uri=neo4j_uri,
+                neo4j_user=neo4j_user,
+                neo4j_password=neo4j_password,
+                branch=branch,
+                clear_existing=clear_existing,
+                max_workers=max_workers,
+                debug_imports=debug_imports,
+                skip_common_exclusions=skip_common_exclusions,
+                parser=parser
+            )
 
         result = processor.process()
 
@@ -225,6 +267,7 @@ def lambda_handler(event, context):
         end_time = time.time()
         execution_time = end_time - start_time
         result['lambda_execution_time'] = execution_time
+        result['language'] = language
 
         if context:
             result['lambda_request_id'] = context.aws_request_id
@@ -246,7 +289,8 @@ def lambda_handler(event, context):
                                 {'name': 'COGNITO_USER_ID', 'value': cognito_user_id},
                                 {'name': 'REPO_NAME', 'value': repo_name},
                                 {'name': 'REPO_OWNER', 'value': repo_owner},
-                                {'name': 'REPO_DESCRIPTION', 'value': repo_description}
+                                {'name': 'REPO_DESCRIPTION', 'value': repo_description},
+                                {'name': 'LANGUAGE', 'value': language}
                             ]
                         }
                     ]
@@ -271,21 +315,37 @@ def lambda_handler(event, context):
             logger.error(f"Error generating vector index: {str(index_error)}", exc_info=True)
             # Continue anyway since the knowledge graph was created
 
-        return {
-            'statusCode': 200 if result.get('success', False) else 500,
-            'repository': repository,
-            'branch': branch,
-            'success': result.get('success', False),
-            'symbols_indexed': result.get('symbols_indexed', 0),
-            'execution_time': result.get('execution_time_seconds', 0),
-            'error': result.get('error', '')
-        }
+        # Include JS-specific validation results if applicable
+        if language == 'javascript' and 'validation' in result:
+            return {
+                'statusCode': 200 if result.get('success', False) else 500,
+                'repository': repository,
+                'branch': branch,
+                'language': language,
+                'success': result.get('success', False),
+                'symbols_indexed': result.get('symbols_indexed', 0),
+                'execution_time': result.get('execution_time_seconds', 0),
+                'validation': result.get('validation', {}),
+                'error': result.get('error', '')
+            }
+        else:
+            return {
+                'statusCode': 200 if result.get('success', False) else 500,
+                'repository': repository,
+                'branch': branch,
+                'language': language,
+                'success': result.get('success', False),
+                'symbols_indexed': result.get('symbols_indexed', 0),
+                'execution_time': result.get('execution_time_seconds', 0),
+                'error': result.get('error', '')
+            }
     except Exception as e:
         logger.error(f"Unhandled error: {str(e)}", exc_info=True)
         return {
             'statusCode': 500,
             'repository': repository if 'repository' in locals() else 'unknown',
             'branch': branch,
+            'language': language,
             'success': False,
             'error': str(e)
         }

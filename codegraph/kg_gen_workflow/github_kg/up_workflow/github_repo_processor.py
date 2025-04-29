@@ -12,7 +12,7 @@ from github.GithubException import GithubException
 from github.ContentFile import ContentFile
 from neo4j import GraphDatabase
 
-from codegraph.kg_gen_workflow.github_python_kg.up_workflow.codebase_indexer import CodebaseIndexer
+from codegraph.kg_gen_workflow.github_kg.up_workflow.codebase_indexer import CodebaseIndexer
 
 # Configure logging
 logger = logging.getLogger(__name__)

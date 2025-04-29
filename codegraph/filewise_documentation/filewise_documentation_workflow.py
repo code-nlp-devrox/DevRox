@@ -16,6 +16,11 @@ from neo4j import GraphDatabase
 from codegraph.chatbot.vector_index import index_module_documentation
 
 
+# Define file extension sets for different language categories
+PYTHON_EXTENSIONS = {'.py', '.pyx', '.pyi', '.ipynb'}
+JAVASCRIPT_EXTENSIONS = {'.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs'}
+
+
 def load_language_info():
     """
     Load language information from S3 that was stored by the language detector.
@@ -77,6 +82,38 @@ def load_language_info():
         raise
 
 
+def is_relevant_file(file_path, language_category):
+    """
+    Check if a file is relevant for the given language category.
+    
+    Args:
+        file_path: Path to the file
+        language_category: Language category (python, javascript, etc.)
+        
+    Returns:
+        bool: True if the file is relevant, False otherwise
+    """
+    _, ext = os.path.splitext(file_path.lower())
+    
+    # Skip common non-code files
+    if ext in {'.md', '.txt', '.json', '.yaml', '.yml', '.csv', '.html', '.css', '.lock'}:
+        return False
+        
+    # Skip files from common directories to avoid including dependencies
+    parts = file_path.lower().split(os.sep)
+    if any(part in {'node_modules', 'venv', '.git', '.github', '.vscode', 'dist', 'build'} for part in parts):
+        return False
+    
+    # Check language-specific relevance
+    if language_category == 'python':
+        return ext in PYTHON_EXTENSIONS
+    elif language_category == 'javascript':
+        return ext in JAVASCRIPT_EXTENSIONS
+    
+    # For unknown languages, be inclusive
+    return True
+
+
 def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50, n_base=3, scaling_factor=0.15):
     """
     Get modules organized by clusters based on their code embeddings.
@@ -119,6 +156,14 @@ def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50,
         
         logger.info(f"Processing codebase with primary language: {primary_language}")
         logger.info(f"Using knowledge graph schema for: {language_category}")
+        
+        # Configure language-specific parameters
+        if language_category == 'javascript':
+            logger.info("Using JavaScript-specific clustering parameters")
+            # Adjust clustering parameters for JavaScript/TypeScript codebases if needed
+            # JavaScript projects often have more files, so we might need different parameters
+            if min_samples == 3:
+                min_samples = 2  # Adjust for JS project structure which often has many smaller files
         
         # Initialize the clusterer with language information
         clusterer = CodeEmbeddingClusterer(
@@ -178,13 +223,14 @@ def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50,
             logger.info(f"Processing {len(files_with_scores)} key files from {layer_description}")
             
             # Convert to (file_path, node_id) format, filtering out files without node IDs
+            # Also filter by language relevance
             layer = []
             for file_path, score in files_with_scores:
-                if file_path in file_to_node_id:
+                if file_path in file_to_node_id and is_relevant_file(file_path, language_category):
                     layer.append((file_path, file_to_node_id[file_path]))
                     logger.debug(f"Adding {file_path} (score: {score:.4f}) to layer")
                 else:
-                    logger.warning(f"File {file_path} from cluster {cluster_id} not found in Neo4j")
+                    logger.warning(f"File {file_path} from cluster {cluster_id} not found in Neo4j or not relevant for {language_category}")
             
             if layer:
                 layers.append(layer)
@@ -243,9 +289,10 @@ def fallback_relevance_based_modules(driver, language_category):
         
         relevance_scores = file_scorer.compute_file_scores()
         
-        # Sort files by relevance score
+        # Sort files by relevance score, filtering for language relevance
         scored_files = [(file_path, relevance_scores.get(file_path, 0)) 
-                       for file_path in file_to_node_id.keys()]
+                       for file_path in file_to_node_id.keys()
+                       if is_relevant_file(file_path, language_category)]
         scored_files.sort(key=lambda x: x[1], reverse=True)
         
         # Take the top 20% most relevant files, or at least 10 files
@@ -256,7 +303,7 @@ def fallback_relevance_based_modules(driver, language_category):
         layer = [(file_path, file_to_node_id[file_path]) for file_path in top_files 
                 if file_path in file_to_node_id]
         
-        logger.info(f"Fallback relevance approach selected {len(layer)} files")
+        logger.info(f"Fallback relevance approach selected {len(layer)} files for {language_category}")
         return [layer]  # Return as a single layer
         
     except Exception as e:
@@ -405,6 +452,11 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
         language_category: The language category (required)
     """
     logger.info(f"Starting documentation generation for {file_path}")
+    
+    # Skip specific files or directories (applicable to all languages)
+    if any(skip_dir in file_path for skip_dir in ['node_modules', '.git', 'dist', 'build']):
+        logger.info(f"Skipping excluded file/directory: {file_path}")
+        return {"file_path": file_path, "status": "skipped"}
 
     # Description of the codebase
     topic = os.getenv("REPO_DESCRIPTION")
