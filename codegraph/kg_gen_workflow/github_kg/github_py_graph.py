@@ -659,9 +659,9 @@ if __name__ == "__main__":
     # Get parameters from environment variables if not provided via command line
     github_repo = args.github_repo or os.environ.get("GITHUB_REPO")
     github_token = args.github_token or os.environ.get("GITHUB_TOKEN")
-    neo4j_uri = "neo4j+ssc://c6bb245b.databases.neo4j.io"
-    neo4j_user = "neo4j"
-    neo4j_password = "TWK7M-PZ0OglsrTZk_gLjTkYNoWfq29sF9nYvbt4fqo"
+    neo4j_uri = os.environ.get("NEO4J_URI")
+    neo4j_user = os.environ.get("NEO4J_USER")
+    neo4j_password = os.environ.get("NEO4J_PASSWORD")
     branch = os.environ.get("GITHUB_BRANCH", "main")
     
     # Validate required parameters
