@@ -10,19 +10,13 @@ echo "=== Creating Lambda Layer using Docker ==="
 if [ ! -f "requirements.txt" ]; then
   echo "Creating requirements.txt..."
   cat > requirements.txt << EOL
-PyGithub>=1.55
-GitPython>=3.1.14
-langchain-anthropic==0.3.5
-langchain-core>=0.3.33,<0.4.0
-python-dotenv==1.0.0
-pydantic>=2.7.4,<3.0.0
-pydantic_core
-neo4j
-pinecone-client
-openai
-langgraph
-boto3
-requests
+PyJWT>=2.0.0
+cryptography>=36.0.0
+rank_bm25
+numpy
+scikit-learn
+langchain_openai
+langchain-google-genai
 EOL
 fi
 

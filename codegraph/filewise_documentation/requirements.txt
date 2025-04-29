@@ -17,3 +17,5 @@ rank_bm25
 tiktoken
 numpy
 scikit-learn
+langchain_openai
+langchain-google-genai
