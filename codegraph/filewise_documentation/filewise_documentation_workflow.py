@@ -460,11 +460,10 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
 
         # Save comprehensive report (for AI coding tools) to S3
         if comprehensive_report:
-            # Compute the file's relative path with respect to the codebase root.
-            # Then change the file extension to .md to preserve the folder structure.
-            relative_file_path = os.path.relpath(file_path, codebase_path)
-            file_without_ext, _ = os.path.splitext(relative_file_path)
-            object_key = os.path.join(s3_prefix, file_without_ext + ".md")
+            # Use the file_path directly as stored in Neo4j, just add the s3_prefix
+            # This ensures consistency between Neo4j file paths and S3 paths
+            # The file_path is already relative to the repository root
+            object_key = os.path.join(s3_prefix, file_path)
 
             try:
                 # Extract content from any kind of object and convert to bytes
