@@ -2,12 +2,10 @@ import os
 import time
 import logging
 import numpy as np
-import matplotlib.pyplot as plt
 from typing import List, Dict, Tuple, Optional, Any
 from collections import defaultdict, deque
 from sklearn.cluster import DBSCAN
 from sklearn.decomposition import PCA
-from sklearn.manifold import TSNE  
 from dotenv import load_dotenv
 from neo4j import GraphDatabase
 from pinecone import Pinecone
@@ -1518,59 +1516,6 @@ class CodeEmbeddingClusterer:
             
         return key_files
     
-    def visualize_clusters(self, output_file: str = "code_clusters.png") -> str:
-        """
-        Create a 2D visualization of clusters using t-SNE for dimensionality reduction.
-        
-        Args:
-            output_file: Path to save the visualization
-            
-        Returns:
-            Path to the saved visualization file
-        """
-        if not self.reduced_embeddings or not self.cluster_labels is not None:
-            logger.warning("No clustering results available for visualization.")
-            return None
-        
-        logger.info("Creating t-SNE visualization of clusters...")
-        
-        # Get the reduced embeddings as a matrix
-        X = np.array(list(self.reduced_embeddings.values()))
-        
-        # Apply t-SNE for visualization
-        tsne = TSNE(n_components=2, random_state=self.random_state)
-        X_tsne = tsne.fit_transform(X)
-        
-        # Create the visualization
-        plt.figure(figsize=(12, 10))
-        
-        # Plot noise points first
-        noise_mask = self.cluster_labels == -1
-        plt.scatter(X_tsne[noise_mask, 0], X_tsne[noise_mask, 1], c='black', marker='x', 
-                   alpha=0.5, label='Noise')
-        
-        # Plot clusters with different colors
-        unique_labels = set(label for label in self.cluster_labels if label != -1)
-        colors = plt.cm.rainbow(np.linspace(0, 1, len(unique_labels)))
-        
-        for label, color in zip(unique_labels, colors):
-            mask = self.cluster_labels == label
-            plt.scatter(X_tsne[mask, 0], X_tsne[mask, 1], c=[color], label=f'Cluster {label}',
-                      alpha=0.7)
-        
-        plt.title(f'Code Clusters Visualization (DBSCAN eps={self.eps}, '
-                 f'min_samples={self.min_samples}, dims={self.reduced_dimensions})')
-        plt.legend(loc='upper right', bbox_to_anchor=(1.1, 1))
-        plt.tight_layout()
-        
-        try:
-            plt.savefig(output_file)
-            logger.info(f"Visualization saved to {output_file}")
-            return output_file
-        except Exception as e:
-            logger.error(f"Error saving visualization: {str(e)}")
-            return None
-    
     def cluster_files(self) -> Dict[int, List[str]]:
         """
         Clusters files into groups based on their embeddings.
@@ -1790,8 +1735,7 @@ def get_key_files_by_cluster(neo4j_uri, neo4j_user, neo4j_password,
                             pinecone_index_name="codegraph-code",
                             eps=0.5, min_samples=3, 
                             reduced_dimensions=50, metric='euclidean',
-                            n_base=3, scaling_factor=0.1,
-                            visualize=False, output_file="code_clusters.png") -> Dict[str, Any]:
+                            n_base=3, scaling_factor=0.1) -> Dict[str, Any]:
     """
     Get key files grouped by clusters using Neo4j and Pinecone with dimensionality reduction.
     Works with both Python and JavaScript/TypeScript knowledge graphs.
@@ -1807,8 +1751,6 @@ def get_key_files_by_cluster(neo4j_uri, neo4j_user, neo4j_password,
         metric: Distance metric for DBSCAN ('euclidean' or 'cosine')
         n_base: Base number of files to select from each cluster
         scaling_factor: Additional files to select based on cluster size
-        visualize: Whether to create a visualization of clusters
-        output_file: Path to save the visualization if visualize=True
         
     Returns:
         Dictionary with cluster analysis information
@@ -1877,12 +1819,6 @@ def get_key_files_by_cluster(neo4j_uri, neo4j_user, neo4j_password,
         # Get cluster analysis
         result = analyze_clusters(clusterer)
         
-        # Create visualization if requested
-        if visualize:
-            viz_path = clusterer.visualize_clusters(output_file)
-            if viz_path:
-                result["visualization"] = viz_path
-        
         elapsed_time = time.time() - start_time
         logger.info(f"Analysis complete in {elapsed_time:.2f} seconds.")
         
@@ -1940,10 +1876,6 @@ def print_cluster_analysis(analysis: Dict[str, Any]) -> None:
             else:
                 short_path = path
             print(f"    {idx}. {short_path} (score: {score:.4f})")
-    
-    # Print visualization path if available
-    if "visualization" in analysis:
-        print(f"\nVisualization saved to: {analysis['visualization']}")
     
     print("\n" + "="*80)
 
