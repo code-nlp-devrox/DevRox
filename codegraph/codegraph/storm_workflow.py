@@ -217,16 +217,18 @@ Use markdown formatting with headings, lists, and code blocks where appropriate.
 
 
 class STORMWorkflow:
-    def __init__(self, topic, file_path):
+    def __init__(self, topic, file_path, language_category=None):
         """
         Initialize the STORM workflow.
         
         Args:
             topic: The topic to focus on
             file_path: Path to the file to analyze
+            language_category: Language category of the file (python, javascript, or unknown)
         """
         self.topic = topic
         self.file_path = file_path
+        self.language_category = language_category
         self.thread = {"configurable": {"thread_id": "my-thread", "recursion_limit": 10000}}
         self.llm = get_openai_llm()
 
@@ -523,12 +525,15 @@ graph TD
         try:
             with self.complexity_calculator.driver.session() as session:
                 try:
-                    # Detect whether we're dealing with a Python or JavaScript/TypeScript knowledge graph
+                    # Use file-specific language category information
                     schema_type = self._detect_graph_type(session)
                     
                     # Get the relationship label based on the schema type
                     dependency_rel = "IMPORTS_FROM" if schema_type == 'javascript' else "DEPENDS_ON"
                     export_rel = "EXPORTS" if schema_type == 'javascript' else "REEXPORTS"
+                    
+                    # Log which schema type we're using for the graph
+                    logger.info(f"Using schema type '{schema_type}' for dependency graph of {file_path}")
                     
                     # Check if the module exists
                     module_query = """
@@ -884,6 +889,7 @@ graph TD
     def _detect_graph_type(self, session):
         """
         Detect whether we're dealing with a Python or JavaScript/TypeScript knowledge graph.
+        Uses file-specific language category if available, otherwise falls back to global language type.
         
         Args:
             session: Neo4j session
@@ -891,6 +897,14 @@ graph TD
         Returns:
             str: 'python' or 'javascript'
         """
+        # Use file-specific language category if available
+        if self.language_category:
+            if self.language_category == 'javascript':
+                return 'javascript'
+            elif self.language_category == 'python':
+                return 'python'
+        
+        # Otherwise fall back to global language type
         return get_language_type()
 
     def _run_interview(self, graph, analyst, thread, max_turns=6):

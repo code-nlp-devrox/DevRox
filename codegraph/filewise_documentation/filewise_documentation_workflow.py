@@ -7,7 +7,7 @@ import sys
 import numpy as np
 from collections import defaultdict
 from typing import List, Dict, Tuple, Any
-#sys.path.append("/Users/arjungathwala/DevRox/DevRox")
+sys.path.append("/Users/arjungathwala/DevRox/DevRox")
 
 from codegraph.codegraph.topological_order import FileRelevanceScorer, CodeEmbeddingClusterer
 from codegraph.codegraph.utils.logger import logger
@@ -433,7 +433,7 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
 
     try:
         # Run STORM workflow with language category information
-        workflow = STORMWorkflow(topic, file_path)
+        workflow = STORMWorkflow(topic, file_path, language_category=language_category)
         reports = workflow.run()
         
         # Extract both types of reports depending on run() output format
@@ -467,33 +467,29 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
             object_key = os.path.join(s3_prefix, file_without_ext + ".md")
 
             try:
-                # Log the actual type to help troubleshoot
-                logger.debug(f"Type of comprehensive_report: {type(comprehensive_report)}")
+                # Extract content from any kind of object and convert to bytes
+                def get_content_bytes(obj):
+                    """Extract content from any kind of object and convert to bytes."""
+                    if obj is None:
+                        return b""
+                    if isinstance(obj, bytes):
+                        return obj
+                    if hasattr(obj, 'content'):
+                        return str(obj.content).encode('utf-8')
+                    if isinstance(obj, dict) and 'content' in obj:
+                        return str(obj['content']).encode('utf-8')
+                    return str(obj).encode('utf-8')
                 
-                # Handle all possible cases to ensure we get bytes
-                if isinstance(comprehensive_report, bytes):
-                    body_bytes = comprehensive_report
-                elif hasattr(comprehensive_report, 'content'):  # Handle LangChain message objects
-                    content = comprehensive_report.content
-                    body_bytes = content.encode('utf-8') if isinstance(content, str) else str(content).encode('utf-8')
-                elif isinstance(comprehensive_report, dict) and 'content' in comprehensive_report:  # Handle dict with content
-                    content = comprehensive_report['content']
-                    body_bytes = content.encode('utf-8') if isinstance(content, str) else str(content).encode('utf-8')
-                elif comprehensive_report is None:
-                    body_bytes = b""  # Empty bytes for None
-                else:
-                    body_bytes = str(comprehensive_report).encode('utf-8')
+                # Get bytes for S3 upload
+                body_bytes = get_content_bytes(comprehensive_report)
+                logger.debug(f"Uploading {len(body_bytes)} bytes to S3")
                 
-                # Verify bytes before upload
-                if not isinstance(body_bytes, bytes):
-                    logger.warning(f"body_bytes is not bytes, forcing conversion: {type(body_bytes)}")
-                    body_bytes = str(body_bytes).encode('utf-8')
-                
+                # Upload to S3
                 s3_client.put_object(
                     Bucket=bucket,
                     Key=object_key,
                     Body=body_bytes,
-                    ContentType="text/markdown"  # Added explicit content type
+                    ContentType="text/markdown"
                 )
                 logger.info(f"Uploaded comprehensive documentation to S3: {object_key}")
             except Exception as e:
