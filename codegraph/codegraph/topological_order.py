@@ -380,6 +380,10 @@ class CodeEmbeddingClusterer:
             target_clusters = max(15, min(25, num_files // 50))
             max_subcluster_depth = 3
         
+        # Language-specific adjustments
+        # We'll apply these adjustments at the caller level
+        # to keep this function focused on codebase size only
+        
         # Log adaptive parameters
         logger.info(f"Adaptive clustering parameters for {num_files} files:")
         logger.info(f"  eps: {eps:.3f}, min_samples: {min_samples}")
@@ -552,6 +556,9 @@ class CodeEmbeddingClusterer:
         Performs smart multi-layered hierarchical clustering with adaptive parameters 
         based on codebase size.
         
+        JavaScript codebases use different clustering parameters than Python codebases
+        to account for their typically different file structure patterns.
+        
         Args:
             base_clusters: Base number of top-level clusters (for backward compatibility)
             
@@ -573,9 +580,26 @@ class CodeEmbeddingClusterer:
         num_files = len(self.file_paths)
         logger.info(f"Starting smart hierarchical clustering for {num_files} files")
         
-        # Determine adaptive parameters based on codebase size
+        # Apply language-specific adjustments to clustering parameters
+        language_type = self._detect_graph_type()
+        
+        # Determine adaptive parameters based on codebase size and language
         if self.auto_tune_parameters:
             eps, min_samples, target_clusters, max_depth = self._compute_adaptive_parameters(num_files)
+            
+            # Apply language-specific adjustments
+            if language_type == 'javascript':
+                # JavaScript codebases typically have more smaller files
+                # Use more clusters with smaller minimum samples
+                target_clusters = int(target_clusters * 1.3)  # 30% more clusters
+                min_samples = max(2, int(min_samples * 0.8))  # 20% fewer samples per cluster
+                eps = eps * 0.9  # 10% smaller distance threshold for tighter clusters
+                logger.info(f"Adjusted clustering parameters for JavaScript: "
+                           f"eps={eps:.3f}, min_samples={min_samples}, target_clusters={target_clusters}")
+            else:
+                # Keep parameters as calculated for Python
+                logger.info(f"Using standard clustering parameters for Python: "
+                           f"eps={eps:.3f}, min_samples={min_samples}, target_clusters={target_clusters}")
             
             # Override target_clusters with base_clusters if provided (for backward compatibility)
             if base_clusters is not None:
@@ -1028,6 +1052,9 @@ class CodeEmbeddingClusterer:
         Prioritizes clusters with high total relevance, selects all files from very high-scoring clusters.
         Selects very few files from clusters with low total scores.
         Handles edge cases where clusters may have all zero relevance scores.
+
+        JavaScript codebases will select more files than Python codebases by using different scaling
+        factors and minimums, as JavaScript projects typically have more smaller files.
         
         Args:
             n_base: Minimum number of files to select from each cluster
@@ -1049,7 +1076,25 @@ class CodeEmbeddingClusterer:
         if not clusters:
             logger.warning("No valid clusters found for key file selection")
             return {}
+            
+        # Apply language-specific scaling parameters
+        language_type = self._detect_graph_type()
         
+        # JavaScript codebases get more files selected
+        if language_type == 'javascript':
+            # Higher base values for JavaScript codebases
+            n_base = max(5, n_base)  # At least 5 files per cluster (vs 3 for Python)
+            scaling_factor = scaling_factor * 1.5  # 50% higher scaling factor
+            min_total_files = int(min_total_files * 1.5)  # 50% more minimum files
+            # Lower threshold means more clusters considered high-relevance
+            relevance_threshold = relevance_threshold * 0.9  # 10% lower threshold
+            logger.info(f"Using JavaScript-specific parameters: n_base={n_base}, scaling_factor={scaling_factor}, "
+                       f"min_total_files={min_total_files}, relevance_threshold={relevance_threshold}")
+        else:
+            # Keep original parameters for Python
+            logger.info(f"Using Python-specific parameters: n_base={n_base}, scaling_factor={scaling_factor}, "
+                       f"min_total_files={min_total_files}, relevance_threshold={relevance_threshold}")
+            
         # First pass: calculate metrics for each cluster
         cluster_metrics = {}
         total_relevance_all_clusters = 0
@@ -1466,18 +1511,32 @@ class CodeEmbeddingClusterer:
         return flat_clusters
 
 
-def filter_by_relevance(file_scores, min_top_files=50):
+def filter_by_relevance(file_scores, min_top_files=50, language_type=None):
     """
     Filters files based on relevance score, removing irrelevant files regardless of codebase size.
     Always ensures we keep files with meaningful relevance scores while filtering out truly irrelevant ones.
     
+    JavaScript codebases retain more files than Python codebases due to their typically
+    different file structure patterns (more smaller files).
+    
     Args:
         file_scores: Dictionary mapping file paths to relevance scores
         min_top_files: Minimum number of top files to include
+        language_type: 'python', 'javascript', or None (will be detected if None)
         
     Returns:
         Dictionary of filtered files with their scores
     """
+    # Detect language type if not provided
+    if language_type is None:
+        language_type = get_language_type()
+    
+    # JavaScript codebases keep more files
+    if language_type == 'javascript':
+        # For JavaScript, increase the minimum files by 50%
+        min_top_files = int(min_top_files * 1.5)
+        logger.info(f"JavaScript codebase: Using higher minimum file count of {min_top_files}")
+    
     # Sort files by score (highest to lowest)
     sorted_scores = sorted(file_scores.items(), key=lambda x: x[1], reverse=True)
     total_files = len(sorted_scores)
@@ -1497,6 +1556,10 @@ def filter_by_relevance(file_scores, min_top_files=50):
     # - For distributions with high variance, filter more aggressively
     # - For distributions with low variance, be more conservative
     coefficient = 0.75  # This is a tuning parameter - higher means keep more files
+    
+    # JavaScript codebases use a higher coefficient to keep more files
+    if language_type == 'javascript':
+        coefficient = 0.9  # Higher coefficient means keep more files
     
     # Use the median as base and adjust by coefficient * standard deviation
     threshold = max(0.01, median_score - coefficient * std_score)
@@ -1871,9 +1934,18 @@ if __name__ == "__main__":
         num_files = len(clusterer.reduced_embeddings)
         print(f"\nClustering {num_files} files with adaptive hierarchical approach...")
         
-        # Adjust number of base clusters based on file count
+        # Get language type for language-aware clustering
+        language_type = clusterer._detect_graph_type()
+        print(f"Detected language type: {language_type}")
+        
+        # Adjust number of base clusters based on file count and language
         desired_base_clusters = min(10, max(3, num_files // 30))
-        print(f"Using {desired_base_clusters} base clusters for the initial clustering")
+        if language_type == 'javascript':
+            # JavaScript codebases typically have more smaller components
+            desired_base_clusters = min(15, max(5, int(desired_base_clusters * 1.3)))
+            print(f"Using JavaScript-specific cluster count: {desired_base_clusters} base clusters")
+        else:
+            print(f"Using {desired_base_clusters} base clusters for the initial clustering")
         
         # Use hierarchical clustering with dynamic subclustering
         clusters = clusterer.smart_hierarchical_clustering(base_clusters=desired_base_clusters)

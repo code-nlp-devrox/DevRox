@@ -77,6 +77,9 @@ def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50,
     This implementation replaces the previous topological ordering approach and instead
     focuses on clustering semantically similar files and identifying key modules in each cluster.
     
+    JavaScript codebases will select more files than Python codebases due to their typically
+    different file structure patterns (more smaller files).
+    
     Args:
         driver: Neo4j driver connection
         eps: DBSCAN epsilon parameter (clustering distance threshold)
@@ -91,6 +94,23 @@ def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50,
     """
     try:
         logger.info("Clustering code files based on semantic similarity...")
+        
+        # Get language type to adjust parameters
+        language_type = get_language_type()
+        
+        # Apply language-specific adjustments to parameters
+        if language_type == 'javascript':
+            # JavaScript codebases typically have more smaller files
+            # Use more fine-grained clustering with more total files selected
+            n_base = max(5, n_base)  # At least 5 files per cluster
+            scaling_factor = scaling_factor * 1.5  # 50% higher scaling factor
+            eps = eps * 0.9  # Reduce epsilon for tighter clusters
+            min_samples = max(2, int(min_samples * 0.8))  # Fewer samples per cluster
+            logger.info(f"Using JavaScript-specific parameters: n_base={n_base}, scaling_factor={scaling_factor}, "
+                       f"eps={eps}, min_samples={min_samples}")
+        else:
+            logger.info(f"Using Python-specific parameters: n_base={n_base}, scaling_factor={scaling_factor}, "
+                       f"eps={eps}, min_samples={min_samples}")
         
         # Initialize the clusterer
         clusterer = CodeEmbeddingClusterer(
@@ -134,13 +154,23 @@ def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50,
                                  for file_path in noise_files]
             scored_noise_files.sort(key=lambda x: x[1], reverse=True)
             
-            # Take top 20% of noise files
-            top_n_noise = max(3, int(len(scored_noise_files) * 0.2))
+            # Take top percentage of noise files, with language-specific adjustments
+            if language_type == 'javascript':
+                # JavaScript codebases get more noise files
+                percentage = 0.3  # 30% of noise files
+                logger.info(f"Using JavaScript-specific noise file percentage: {percentage*100}%")
+            else:
+                percentage = 0.2  # 20% of noise files
+                logger.info(f"Using Python-specific noise file percentage: {percentage*100}%")
+                
+            top_n_noise = max(3, int(len(scored_noise_files) * percentage))
             top_noise_files = [file_path for file_path, _ in scored_noise_files[:top_n_noise]]
             
             # Add noise files as a special "cluster"
             key_files_dict[-1] = [(file_path, relevance_scores.get(file_path, 0)) 
                                  for file_path in top_noise_files]
+            
+            logger.info(f"Selected {len(top_noise_files)} noise files out of {len(noise_files)} total")
         
         # Convert to layers format - each cluster becomes a layer
         layers = []
@@ -183,6 +213,9 @@ def fallback_relevance_based_modules(driver):
     Fallback method that selects important modules based solely on FileRelevanceScorer.
     Used when clustering fails or returns no results.
     
+    JavaScript codebases will have more files selected than Python codebases due to their typically
+    different file structure patterns (more, smaller files).
+    
     Args:
         driver: Neo4j driver connection
         
@@ -211,8 +244,25 @@ def fallback_relevance_based_modules(driver):
                        if is_relevant_file(file_path)]
         scored_files.sort(key=lambda x: x[1], reverse=True)
         
-        # Take the top 20% most relevant files, or at least 10 files
-        top_n = max(10, int(len(scored_files) * 0.2))
+        # Get the language type to adjust selection parameters
+        language_type = get_language_type()
+        
+        # Take the top 20% most relevant files for Python, or top 30% for JavaScript
+        # with a minimum number of files regardless of codebase size
+        if language_type == 'javascript':
+            # JavaScript codebases get more files
+            percentage = 0.3  # 30% of files
+            min_files = 15    # At least 15 files
+            logger.info(f"Using JavaScript-specific parameters: selecting top {percentage*100}% of files "
+                       f"(minimum {min_files} files)")
+        else:
+            # Python uses more conservative selection
+            percentage = 0.2  # 20% of files
+            min_files = 10    # At least 10 files
+            logger.info(f"Using Python-specific parameters: selecting top {percentage*100}% of files "
+                       f"(minimum {min_files} files)")
+            
+        top_n = max(min_files, int(len(scored_files) * percentage))
         top_files = [file_path for file_path, _ in scored_files[:top_n]]
         
         # Convert to (file_path, node_id) format
