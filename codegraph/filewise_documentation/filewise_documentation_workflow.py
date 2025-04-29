@@ -298,6 +298,13 @@ def main():
     neo4j_user = os.getenv("NEO4J_USER")
     neo4j_pass = os.getenv("NEO4J_PASSWORD")
 
+    # S3 parameters
+    s3_bucket = os.getenv("S3_BUCKET")
+    s3_prefix = os.getenv("S3_PREFIX")
+    
+    # Initialize S3 client
+    s3_client = boto3.client('s3')
+
     driver = GraphDatabase.driver(neo4j_uri, auth=(neo4j_user, neo4j_pass), max_connection_lifetime=200)
 
     logger.info("Beginning parallel documentation generation with file clustering...")
@@ -357,6 +364,10 @@ def main():
     index_module_documentation()
     logger.info("Indexing Filewise Documentation")
 
+    # Get repository information from environment
+    repo_name = os.getenv("REPO_NAME", "unknown")
+    repo_owner = os.getenv("REPO_OWNER", "unknown")
+
     # ----- Trigger Fargate Task (asynchronous) -----
     ecs_client = boto3.client('ecs')
     try:
@@ -371,8 +382,8 @@ def main():
                     {
                         'name': 'highlevel_documentation',
                         'environment': [
-                            {'name': 'repo_name', 'value': REPO_NAME},
-                            {'name': 'repo_owner', 'value': REPO_OWNER},
+                            {'name': 'repo_name', 'value': repo_name},
+                            {'name': 'repo_owner', 'value': repo_owner},
                             {'name': 'repo_description', 'value': os.getenv("REPO_DESCRIPTION")}
                         ]
                     }
