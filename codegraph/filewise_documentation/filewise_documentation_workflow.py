@@ -438,8 +438,13 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
         
         # Extract both types of reports depending on run() output format
         if isinstance(reports, dict):
+            # Standard dictionary return format from STORMWorkflow.run()
             comprehensive_report_raw = reports.get("comprehensive_report", "")
             concise_report_raw = reports.get("concise_report", "")
+        elif hasattr(reports, 'values') and isinstance(reports.values, dict):
+            # LangGraph checkpoint format - values dictionary contains the actual data
+            comprehensive_report_raw = reports.values.get("comprehensive_report", "")
+            concise_report_raw = reports.values.get("concise_report", "")
         else:
             # Fallback: assume the whole output is a comprehensive report string
             comprehensive_report_raw = reports
