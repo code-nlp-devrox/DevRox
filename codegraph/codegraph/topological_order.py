@@ -1144,7 +1144,7 @@ class CodeEmbeddingClusterer:
         
         return best_n
     
-    def get_key_files_per_cluster(self, n_base=3, scaling_factor=0.2, min_total_files=40, 
+    def get_key_files_per_cluster(self, n_base=3, scaling_factor=0.2, min_total_files=20, 
                                 relevance_threshold=0.8, low_score_threshold=0.05) -> Dict[int, List[Tuple[str, float]]]:
         """
         Identify key files in each cluster based on relevance scores.
@@ -2131,7 +2131,7 @@ if __name__ == "__main__":
         smart_file_selection = clusterer.get_key_files_per_cluster(
             n_base=3,              # At least 3 files per cluster 
             scaling_factor=0.2,    # Scale based on relevance weight
-            min_total_files=40,    # Ensure at least 40 files total
+            min_total_files=20,    # Ensure at least 20 files total
             relevance_threshold=0.8, # Select all files from clusters with score >= 80% of top score
             low_score_threshold=0.05
         )

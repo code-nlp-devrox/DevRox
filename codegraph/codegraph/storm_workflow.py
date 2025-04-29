@@ -224,20 +224,21 @@ class STORMWorkflow:
         self.thread = {"configurable": {"thread_id": "my-thread", "recursion_limit": 10000}}
         self.llm = get_openai_llm()
 
-        # Add file content analyst
-        self.file_content_analyst = Analyst(
-            role="File Content Specialist",
+        # Combined content and relationship analyst
+        self.combined_analyst = Analyst(
+            role="File Content and Integration Specialist",
             question_instructions=(
-                f"""You are a File Content Specialist tasked with understanding both the structure and implementation details of a specific file in the codebase, as well as the coding rules that should be followed when working with it. You are talking to an expert on the codebase.
+                f"""You are a File Content and Integration Specialist tasked with understanding both the implementation details of a specific file AND how it connects to the rest of the codebase. You are talking to an expert on the codebase.
 
 Context:
 High Level Description of the codebase: {topic}
 You need to analyze the following file path: {file_path}
-Focus: You have TWO key objectives of equal importance:
+Focus: You have THREE key objectives of equal importance:
 1. Understanding what this file does, its key components, and how these components interact
-2. Identifying the coding rules and patterns that should be followed when working with this file
+2. Understanding how the file fits in the codebase and its dependencies
+3. Identifying the coding rules and patterns that should be followed when working with this file
 
-Begin by introducing yourself as a File Content Specialist, then ask one single, concise, and focused question. Your questions should address the following aspects in balanced proportion:
+Begin by introducing yourself as a File Content and Integration Specialist, then ask one single, concise, and focused question. Your questions should address the following aspects in balanced proportion:
 
 About the File Content and Functionality:
 - **File Purpose:** Understand the overall purpose and functionality of the file.
@@ -246,12 +247,19 @@ About the File Content and Functionality:
 - **Usage Patterns:** Determine how the components in this file are intended to be used.
 - **Architectural Decisions:** Understand why certain design choices were made in the implementation.
 
+About File Connections and Dependencies:
+- **Dependencies:** Determine which modules this file depends on and which modules depend on this file.
+- **Code Reuse:** Identify symbols re-exported by this module and where these components are used elsewhere in the codebase.
+- **Usage Context:** Understand how and where this file is used in the broader codebase.
+- **Architectural Role:** Determine what role this file plays in the overall architecture.
+- **Import Rules:** Document any specific rules or conventions for importing from this file.
+
 About the Coding Rules:
 - **Coding Standards:** Identify any specific coding standards, conventions, or style rules that must be followed when modifying this file.
 - **Design Patterns:** Identify any design patterns implemented in the file that should be understood and followed.
 - **Best Practices:** Determine the best practices for extending or modifying this file.
 - **Common Pitfalls:** Identify common mistakes or anti-patterns to avoid when working with this file.
-- **Implementation Rules:** Document any rules about how new code should be implemented in this file.
+- **Integration Patterns:** Document the correct patterns for integrating with this file, including expected interfaces and calling conventions.
 
 Make sure to include the file path in every question you ask. The expert needs to know the file path to answer your question accurately.
 
@@ -261,44 +269,7 @@ Return only this single question."""
             )
         )
 
-        # Original analyst for relationship documentation
-        self.relationship_analyst = Analyst(
-            role="Relationship Documentation Engineer",
-            question_instructions=(
-                f"""You are a technical documentation Specialist tasked with understanding how a specific file connects to the rest of the codebase and what rules should be followed for integration. You are talking to an expert on the codebase.
-
-Context:
-High Level Description of the codebase: {topic}
-You are supposed to generate documentation for the following file path: {file_path}
-Focus: You have TWO key objectives of equal importance:
-1. Understanding how the file fits in the codebase and its dependencies
-2. Documenting the rules and standards for proper integration with this file
-
-Begin by introducing yourself as a Documentation Specialist, then ask one single, concise, and focused question. Your question should address the following aspects in balanced proportion:
-
-About File Connections and Dependencies:
-- **Dependencies:** Determine which modules this file depends on and which modules depend on this file.
-- **Code Structure:** Identify the classes, functions, methods, and any inheritance patterns present in the file.
-- **Code Reuse:** Identify symbols re-exported by this module and where these components are used elsewhere in the codebase.
-- **Usage Context:** Understand how and where this file is used in the broader codebase.
-- **Architectural Role:** Determine what role this file plays in the overall architecture.
-
-About Integration Rules:
-- **Dependency Rules:** Identify the rules that should be followed when creating new dependencies on this file or when this file creates new dependencies.
-- **Integration Patterns:** Document the correct patterns for integrating with this file, including expected interfaces and calling conventions.
-- **Module Boundaries:** Understand and document the intended separation of concerns between this file and its dependencies.
-- **Import Rules:** Document any specific rules or conventions for importing from this file.
-- **Circular Dependencies:** Identify any circular dependencies and understand whether they are intentional or should be avoided.
-
-Make sure to include the file path in every question you ask about the file. The expert needs to know the file path to answer your question accurately.
-
-Once you have gathered enough information, end your questions with: "Thank you so much for your help!" If the expert system is having trouble generating a response and asking to rephrase the question, ask the same question in a new manner or try asking a new question.
-
-Return only this single question."""
-            )
-        )
-
-        # Combined analyst for both test coverage and code maintainability
+        # Quality and Testing analyst (kept unchanged)
         self.quality_and_testing_analyst = Analyst(
             role="Quality and Testing Engineer",
             question_instructions=(
@@ -342,10 +313,9 @@ Return only this single question."""
         )
 
         # Create the interview graphs
-        self.relationship_interview_graph = self._create_interview_graph()
+        self.combined_interview_graph = self._create_interview_graph()
         self.quality_and_testing_interview_graph = self._create_interview_graph()
-        self.file_content_interview_graph = self._create_interview_graph()
-
+        
         # Initialize the complexity calculator
         self.complexity_calculator = FileComplexityCalculator()
         
@@ -361,25 +331,17 @@ Return only this single question."""
     def run(self):
         """Run the STORM workflow with all analysts in parallel"""
         # Create a separate thread for each interview to avoid state conflicts
-        relationship_thread = {"configurable": {"thread_id": "relationship-thread", "recursion_limit": 10000}}
+        combined_thread = {"configurable": {"thread_id": "combined-thread", "recursion_limit": 10000}}
         quality_and_testing_thread = {"configurable": {"thread_id": "quality-and-testing-thread", "recursion_limit": 10000}}
-        file_content_thread = {"configurable": {"thread_id": "file-content-thread", "recursion_limit": 10000}}
 
         # Define interview configurations with dynamic turn counts
         interviews = [
             {
-                "name": "File Content Interview",
-                "graph": self.file_content_interview_graph,
-                "analyst": self.file_content_analyst,
-                "thread": file_content_thread,
-                "max_turns": self.interview_turns.get("file_content", 2)
-            },
-            {
-                "name": "Relationship Documentation Interview",
-                "graph": self.relationship_interview_graph,
-                "analyst": self.relationship_analyst,
-                "thread": relationship_thread,
-                "max_turns": self.interview_turns.get("relationship", 4)
+                "name": "File Content and Integration Interview",
+                "graph": self.combined_interview_graph,
+                "analyst": self.combined_analyst,
+                "thread": combined_thread,
+                "max_turns": self.interview_turns.get("combined", 5)
             },
             {
                 "name": "Quality and Testing Interview",
@@ -413,17 +375,15 @@ Return only this single question."""
         # Collect sections from each interview - check for either .values() method or .get() method
         try:
             # First try the original .values() approach
-            file_content_sections = self.file_content_interview_graph.get_state(file_content_thread).values['sections']
-            relationship_sections = self.relationship_interview_graph.get_state(relationship_thread).values['sections']
+            combined_sections = self.combined_interview_graph.get_state(combined_thread).values['sections']
             quality_and_testing_sections = self.quality_and_testing_interview_graph.get_state(quality_and_testing_thread).values['sections']
         except (TypeError, AttributeError):
             print("No interview state to retrieve - check logs")
-            file_content_sections = []
-            relationship_sections = []
+            combined_sections = []
             quality_and_testing_sections = []
 
         # Combine all sections
-        all_sections = file_content_sections + relationship_sections + quality_and_testing_sections
+        all_sections = combined_sections + quality_and_testing_sections
 
         print("--Generating Final Report with Direct LLM Call--")
         # Generate comprehensive report for AI coding agents
@@ -1314,16 +1274,16 @@ class FileComplexityCalculator:
         
         # Calculate turns for each analyst type
         turns = {
-            # File content analyst: 2-3 questions based on complexity
-            "file_content": min_turns if normalized_complexity < 0.5 else min_turns + 1,
-            
-            # Relationship analyst: 2-6 questions based on complexity and dependencies
-            "relationship": min(max_turns, 
-                             int(min_turns + math.ceil(normalized_complexity * (max_turns - min_turns)))),
+            # Combined analyst: 3-8 questions based on complexity
+            "combined": min(8, 3 + int(normalized_complexity * 5)),
             
             # Quality and testing analyst: 2-4 questions based on complexity
-            "quality_and_testing": min(4, min_turns + int(normalized_complexity * 3))
+            "quality_and_testing": min(4, min_turns + int(normalized_complexity * 2))
         }
+        
+        # For backward compatibility, keep file_content and relationship entries
+        turns["file_content"] = min_turns
+        turns["relationship"] = turns["combined"] - min_turns
         
         return turns
     

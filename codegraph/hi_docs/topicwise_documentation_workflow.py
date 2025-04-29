@@ -329,7 +329,7 @@ class TopicDocumentationWorkflow:
         # Technical analyst template - will be populated with context for each topic/subtopic
         self.technical_analyst_template = """You are a Technical Architecture Analyst tasking with documenting a component of a software system.
 
-Your goal is to thoroughly understand how this component is implemented, its technical design, and how it fits within the larger system architecture.
+Your goal is to thoroughly understand how this component is implemented, its technical design, how it fits within the larger system architecture, and the technical requirements and rules for working with it.
 
 Context:
 Overall Codebase: {overall_summary}
@@ -343,16 +343,20 @@ Begin by introducing yourself as a Technical Architecture Analyst, then ask focu
 - Any technical debt or architectural challenges
 - Design decisions and their rationales
 - Performance considerations and optimizations
+- Implementation rules and coding patterns that MUST be followed
+- Constraints or limitations developers should be aware of
+- Common technical mistakes or anti-patterns to avoid
+- Testing requirements and validation approaches for this component
 
-Ask one clear, specific question at a time. Once you have gathered sufficient information about the technical implementation 
-and architecture (after about 4-6 questions), end with: "Thank you so much for your help!"
+Ask one clear, specific question at a time. Once you have gathered sufficient information about the technical implementation, 
+architecture, and technical requirements (after about 4-6 questions), end with: "Thank you so much for your help!"
 
 Return only your single question."""
 
         # Product analyst template - will be populated with context for each topic/subtopic
         self.product_analyst_template = """You are a Product Features Analyst tasking with documenting a component of a software system.
 
-Your goal is to thoroughly understand what functionality this component provides, its features, and how it fulfills business requirements.
+Your goal is to thoroughly understand what functionality this component provides, its features, how it fulfills business requirements, and the product requirements and rules for working with it.
 
 Context:
 Overall Codebase: {overall_summary}
@@ -366,33 +370,13 @@ Begin by introducing yourself as a Product Features Analyst, then ask focused qu
 - Any limitations or constraints from a product perspective
 - Recent or planned feature additions and enhancements
 - How this component aligns with product goals and roadmap
-
-Ask one clear, specific question at a time. Once you have gathered sufficient information about the features and
-product requirements (after about 4-6 questions), end with: "Thank you so much for your help!"
-
-Return only your single question."""
-
-        # Requirements analyst template - focused on usage rules and development guidelines
-        self.requirements_analyst_template = """You are a Development Requirements Analyst tasked with documenting the rules and guidelines for working with a component of a software system.
-
-Your goal is to thoroughly understand the specific requirements, constraints, and rules that developers (and AI coding tools) must follow when working with this component.
-
-Context:
-Overall Codebase: {overall_summary}
-Component: {component_title} - {component_summary}
-Related Files: {files}
-
-Begin by introducing yourself as a Development Requirements Analyst, then ask focused questions about:
-- Implementation rules and coding patterns that MUST be followed
-- Constraints or limitations developers should be aware of
-- Common mistakes or anti-patterns to avoid
 - Important edge cases that must be handled
-- Testing requirements and validation approaches
-- Integration requirements with other components
 - Critical business rules that must be preserved
+- User requirements and acceptance criteria
+- Product constraints that influence implementation
 
-Ask one clear, specific question at a time. Once you have gathered sufficient information about the development requirements
-and usage guidelines (after about 4-6 questions), end with: "Thank you so much for your help!"
+Ask one clear, specific question at a time. Once you have gathered sufficient information about the features,
+product requirements, and product usage rules (after about 4-6 questions), end with: "Thank you so much for your help!"
 
 Return only your single question."""
 
@@ -626,165 +610,31 @@ Return only your single question."""
 
     def _format_documentation(self, title: str, summary: str, files: List[str], sections: List[str]) -> str:
         """
-        Format the documentation in markdown with enhanced structure for AI agents.
-        Creates a well-structured, navigable document that makes it easy for AI coding tools 
-        to understand the topic and its role in the codebase.
+        Format the documentation in a way that's optimized for AI coding tools.
         """
-        markdown = []
+        formatted_text = f"# {title} Documentation\n\n"
+        formatted_text += self._generate_product_requirements_section(title)
+        formatted_text += self._generate_usage_rules_section(title)
+        formatted_text += self._generate_file_listing(files)
         
-        # Title and metadata
-        markdown.append(f"# {title}\n")
-        
-        # Table of contents for better navigation
-        markdown.append("## Table of Contents\n")
-        markdown.append("1. [Overview](#overview)\n")
-        markdown.append("2. [Related Files](#related-files)\n")
-        markdown.append("3. [Codebase Integration](#codebase-integration)\n")
-        markdown.append("4. [Functional Requirements & Features](#functional-requirements--features)\n")
-        markdown.append("5. [Development Guidelines & Usage Rules](#development-guidelines--usage-rules)\n")
-        markdown.append("6. [Technical Analysis](#technical-analysis)\n")
-        markdown.append("7. [Guidance for AI Tools](#guidance-for-ai-tools)\n")
-        markdown.append("\n")
-        
-        # Overview section with topic summary
-        markdown.append("## Overview\n\n")
-        markdown.append(f"{summary}\n\n")
-        
-        # Related files section with organized table
-        if files:
-            markdown.append("## Related Files\n\n")
-            markdown.append("This component includes the following files:\n\n")
-            markdown.append("| File | Purpose | Type |\n")
-            markdown.append("| ---- | ------- | ---- |\n")
-            
-            for file in files:
-                file_name = file.split("/")[-1]
-                file_ext = file_name.split(".")[-1] if "." in file_name else ""
-                
-                # Try to infer the file's purpose
-                purpose = "Component file"
-                if title.lower().replace(" ", "_") in file_name.lower():
-                    purpose = "Core implementation"
-                elif "test" in file_name.lower():
-                    purpose = "Test file"
-                elif "interface" in file_name.lower() or "api" in file_name.lower():
-                    purpose = "API/Interface definition"
-                elif "model" in file_name.lower() or "schema" in file_name.lower() or "type" in file_name.lower():
-                    purpose = "Data model/schema"
-                elif "util" in file_name.lower() or "helper" in file_name.lower():
-                    purpose = "Utility/Helper" 
-                elif "config" in file_name.lower():
-                    purpose = "Configuration"
-                
-                # Determine file type
-                file_type = "Unknown"
-                if file_ext in ["py", "python"]:
-                    file_type = "Python"
-                elif file_ext in ["js", "jsx", "ts", "tsx"]:
-                    file_type = "JavaScript/TypeScript"
-                elif file_ext in ["java", "kt", "scala"]:
-                    file_type = "JVM"
-                elif file_ext in ["c", "cpp", "h", "hpp"]:
-                    file_type = "C/C++"
-                elif file_ext in ["go"]:
-                    file_type = "Go"
-                elif file_ext in ["rb"]:
-                    file_type = "Ruby"
-                elif file_ext in ["php"]:
-                    file_type = "PHP"
-                elif file_ext in ["rs"]:
-                    file_type = "Rust"
-                elif file_ext in ["swift"]:
-                    file_type = "Swift"
-                elif file_ext in ["md", "txt", "rst"]:
-                    file_type = "Documentation"
-                
-                markdown.append(f"| `{file}` | {purpose} | {file_type} |\n")
-            
-            markdown.append("\n")
-        
-        # Process all sections from the analysts by type
-        functional_sections = []
-        requirements_sections = []
-        technical_sections = []
-        
-        # Sort sections into appropriate categories
-        for section in sections:
-            if "Functional Requirements & Features" in section:
-                functional_sections.append(section)
-            elif "Development Guidelines & Usage Rules" in section:
-                requirements_sections.append(section)
-            elif "Technical Analysis" in section:
-                technical_sections.append(section)
-            else:
-                # If it doesn't match a specific category, try to infer
-                if "requirement" in section.lower() or "feature" in section.lower():
-                    functional_sections.append(section)
-                elif "guideline" in section.lower() or "rule" in section.lower() or "constraint" in section.lower():
-                    requirements_sections.append(section)
-                else:
-                    technical_sections.append(section)
-        
-        # Add Functional Requirements section
-        markdown.append("## Functional Requirements & Features\n\n")
-        if functional_sections:
-            for section in functional_sections:
-                markdown.append(f"{section}\n\n")
+        # Add sections content if available
+        if sections and len(sections) > 0:
+            formatted_text += sections[0]
         else:
-            markdown.append("*No functional requirements information available for this component.*\n\n")
+            # Add fallback content if no sections are available
+            formatted_text += "## Additional Information\n\n"
+            formatted_text += "No additional information available for this component.\n\n"
         
-        # Add Development Guidelines section
-        markdown.append("## Development Guidelines & Usage Rules\n\n")
-        if requirements_sections:
-            for section in requirements_sections:
-                markdown.append(f"{section}\n\n")
-        else:
-            markdown.append("### Implementation Rules\n\n")
-            markdown.append("When working with this component:\n\n")
-            markdown.append("1. Follow the established patterns in the existing code\n")
-            markdown.append("2. Ensure proper error handling\n")
-            markdown.append("3. Maintain backward compatibility when making changes\n\n")
-            
-            markdown.append("### Common Pitfalls\n\n")
-            markdown.append("- Avoid modifying the component's public interface without updating all consumers\n")
-            markdown.append("- Ensure all dependencies are properly managed\n\n")
+        # Replace simple file listings with enhanced version
+        if "## Files\n" in formatted_text:
+            file_section_match = re.search(r"## Files\n\n(.*?)(?=\n##|\Z)", formatted_text, re.DOTALL)
+            if file_section_match:
+                file_list = file_section_match.group(1).strip().split("\n")
+                files = [f.strip("* -") for f in file_list if f.strip()]
+                enhanced_listing = self._generate_file_listing(files)
+                formatted_text = formatted_text.replace(file_section_match.group(0), enhanced_listing)
         
-        # Add Technical Analysis section
-        markdown.append("## Technical Analysis\n\n")
-        if technical_sections:
-            for section in technical_sections:
-                markdown.append(f"{section}\n\n")
-        else:
-            markdown.append("*No technical analysis information available for this component.*\n\n")
-        
-        # Add AI Tools Guidance section
-        markdown.append("## Guidance for AI Tools\n\n")
-        markdown.append("When working with this component, AI coding tools should:\n\n")
-        
-        markdown.append("### Key Considerations\n\n")
-        markdown.append("1. **Preserve Core Functionality**: Maintain the component's primary functionality and interfaces\n")
-        markdown.append("2. **Follow Existing Patterns**: Use the same code organization, naming conventions, and design patterns\n")
-        markdown.append("3. **Respect File Boundaries**: Understand which files belong to this component and their roles\n")
-        markdown.append("4. **Check Dependencies**: Be aware of how other components depend on this code\n")
-        markdown.append("5. **Handle Edge Cases**: Ensure all error conditions and edge cases are properly handled\n\n")
-        
-        markdown.append("### Files Relationships\n\n")
-        if len(files) > 1:
-            markdown.append("This component consists of multiple files that work together. When making changes:\n\n")
-            markdown.append("- Changes to core files may require coordinated changes in related files\n")
-            markdown.append("- Respect the separation of concerns between files\n")
-            markdown.append("- Verify that changes maintain consistency across the component\n\n")
-        else:
-            markdown.append("This component is contained in a single file. When making changes:\n\n")
-            markdown.append("- Maintain the existing structure and organization\n")
-            markdown.append("- Ensure changes are consistent with the file's overall purpose\n\n")
-        
-        markdown.append("### Documentation Resources\n\n")
-        markdown.append("- **File-level docs**: Available in the module documentation\n")
-        markdown.append("- **High-level overview**: See the codebase documentation\n")
-        markdown.append(f"- **Related components**: Check other topic-wise documentation for related functionality\n\n")
-        
-        return "\n".join(markdown)
+        return formatted_text
 
     def _generate_topic_documentation(self, topic_title: str, topic_summary: str,
                                       files: List[str], overall_summary: str) -> List[str]:
@@ -792,12 +642,10 @@ Return only your single question."""
         # Create interview graphs for each analyst
         technical_graph = InterviewGraphBuilder().compile()
         product_graph = InterviewGraphBuilder().compile()
-        requirements_graph = InterviewGraphBuilder().compile()  # Add requirements graph
 
         # Create separate threads for each interview
         technical_thread = {"configurable": {"thread_id": f"tech-{topic_title}", "recursion_limit": 10000}}
         product_thread = {"configurable": {"thread_id": f"product-{topic_title}", "recursion_limit": 10000}}
-        requirements_thread = {"configurable": {"thread_id": f"req-{topic_title}", "recursion_limit": 10000}}  # Add requirements thread
 
         # Format the files list for inclusion in the instructions
         files_str = ", ".join(files)
@@ -816,17 +664,6 @@ Return only your single question."""
         product_analyst = Analyst(
             role="Product Features Analyst",
             question_instructions=self.product_analyst_template.format(
-                overall_summary=overall_summary,
-                component_title=topic_title,
-                component_summary=topic_summary,
-                files=files_str
-            )
-        )
-        
-        # Add Requirements Analyst
-        requirements_analyst = Analyst(
-            role="Requirements Analyst",
-            question_instructions=self.requirements_analyst_template.format(
                 overall_summary=overall_summary,
                 component_title=topic_title,
                 component_summary=topic_summary,
@@ -864,22 +701,6 @@ Return only your single question."""
             "interview": "",
             "sections": []
         }
-        
-        # Add Requirements State
-        requirements_state = {
-            "analyst": requirements_analyst,
-            "topic_title": topic_title,
-            "topic_summary": topic_summary,
-            "files": files,
-            "overall_summary": overall_summary,
-            "is_subtopic": False,
-            "max_num_turns": 6,
-            "messages": [],
-            "references": {},
-            "context": [],
-            "interview": "",
-            "sections": []
-        }
 
         # Run interviews in parallel
         logger.info(f"Running parallel interviews for topic: {topic_title}")
@@ -887,8 +708,7 @@ Return only your single question."""
             # Submit each interview to the executor
             future_to_interview = {
                 executor.submit(self._run_interview, technical_graph, technical_state, technical_thread): "technical",
-                executor.submit(self._run_interview, product_graph, product_state, product_thread): "product",
-                executor.submit(self._run_interview, requirements_graph, requirements_state, requirements_thread): "requirements"  # Add requirements
+                executor.submit(self._run_interview, product_graph, product_state, product_thread): "product"
             }
 
             # Wait for all to complete
@@ -897,17 +717,15 @@ Return only your single question."""
         # Collect sections from each interview
         technical_sections = []
         product_sections = []
-        requirements_sections = []  # Add requirements sections
 
         try:
             technical_sections = technical_graph.get_state(technical_thread).values['sections']
             product_sections = product_graph.get_state(product_thread).values['sections']
-            requirements_sections = requirements_graph.get_state(requirements_thread).values['sections']  # Get requirements sections
         except (TypeError, AttributeError) as e:
             logger.error(f"Error retrieving sections: {e}")
 
         # Return all sections
-        return technical_sections + product_sections + requirements_sections
+        return technical_sections + product_sections
 
     def _generate_subtopic_documentation(self, topic_title: str, topic_summary: str,
                                          subtopic_title: str, subtopic_summary: str,
@@ -916,15 +734,12 @@ Return only your single question."""
         # Create interview graphs for each analyst
         technical_graph = InterviewGraphBuilder().compile()
         product_graph = InterviewGraphBuilder().compile()
-        requirements_graph = InterviewGraphBuilder().compile()  # Add requirements graph
 
         # Create separate threads for each interview
         technical_thread = {
             "configurable": {"thread_id": f"tech-{topic_title}-{subtopic_title}", "recursion_limit": 10000}}
         product_thread = {
             "configurable": {"thread_id": f"product-{topic_title}-{subtopic_title}", "recursion_limit": 10000}}
-        requirements_thread = {
-            "configurable": {"thread_id": f"req-{topic_title}-{subtopic_title}", "recursion_limit": 10000}}  # Add requirements thread
 
         # Format the files list for inclusion in the instructions
         files_str = ", ".join(files)
@@ -953,17 +768,6 @@ Return only your single question."""
                 files=files_str
             )
         )
-        
-        # Add Requirements Analyst
-        requirements_analyst = Analyst(
-            role="Requirements Analyst",
-            question_instructions=self.requirements_analyst_template.format(
-                overall_summary=overall_summary,
-                component_title=component_title,
-                component_summary=component_summary,
-                files=files_str
-            )
-        )
 
         # Define initial states
         technical_state = {
@@ -999,24 +803,6 @@ Return only your single question."""
             "interview": "",
             "sections": []
         }
-        
-        # Add Requirements State
-        requirements_state = {
-            "analyst": requirements_analyst,
-            "topic_title": topic_title,
-            "topic_summary": topic_summary,
-            "subtopic_title": subtopic_title,
-            "subtopic_summary": subtopic_summary,
-            "files": files,
-            "overall_summary": overall_summary,
-            "is_subtopic": True,
-            "max_num_turns": 6,
-            "messages": [],
-            "references": {},
-            "context": [],
-            "interview": "",
-            "sections": []
-        }
 
         # Run interviews in parallel
         logger.info(f"Running parallel interviews for subtopic: {subtopic_title}")
@@ -1024,8 +810,7 @@ Return only your single question."""
             # Submit each interview to the executor
             future_to_interview = {
                 executor.submit(self._run_interview, technical_graph, technical_state, technical_thread): "technical",
-                executor.submit(self._run_interview, product_graph, product_state, product_thread): "product",
-                executor.submit(self._run_interview, requirements_graph, requirements_state, requirements_thread): "requirements"  # Add requirements
+                executor.submit(self._run_interview, product_graph, product_state, product_thread): "product"
             }
 
             # Wait for all to complete
@@ -1034,17 +819,15 @@ Return only your single question."""
         # Collect sections from each interview
         technical_sections = []
         product_sections = []
-        requirements_sections = []  # Add requirements sections
 
         try:
             technical_sections = technical_graph.get_state(technical_thread).values['sections']
             product_sections = product_graph.get_state(product_thread).values['sections']
-            requirements_sections = requirements_graph.get_state(requirements_thread).values['sections']  # Get requirements sections
         except (TypeError, AttributeError) as e:
             logger.error(f"Error retrieving sections: {e}")
 
         # Return all sections
-        return technical_sections + product_sections + requirements_sections
+        return technical_sections + product_sections
 
     def _run_interview(self, graph, initial_state, thread):
         """Run a single interview with the specified analyst and state"""
@@ -1066,7 +849,7 @@ Return only your single question."""
 
     def upload_overview(self, overall_summary: str, topic_connections: List[str]) -> None:
         """Generate and upload the overview documentation"""
-        overall_markdown = "#Codebase Documentation\n\n"
+        overall_markdown = "# Codebase Documentation\n\n"
         overall_markdown += f"{overall_summary}\n\n"
 
         if topic_connections:
@@ -1204,27 +987,6 @@ Return only your single question."""
                 listing += f"| `{file_basename}` | Implementation file | - |\n"
                 
         return listing + "\n"
-
-    def _format_documentation(self, topic, content, subtopics_content):
-        """
-        Format the documentation in a way that's optimized for AI coding tools.
-        """
-        formatted_text = f"# {topic} Documentation\n\n"
-        formatted_text += self._generate_product_requirements_section(topic)
-        formatted_text += self._generate_usage_rules_section(topic)
-        formatted_text += self._generate_file_listing(subtopics_content)
-        formatted_text += content
-        
-        # Replace simple file listings with enhanced version
-        if "## Files\n" in formatted_text:
-            file_section_match = re.search(r"## Files\n\n(.*?)(?=\n##|\Z)", formatted_text, re.DOTALL)
-            if file_section_match:
-                file_list = file_section_match.group(1).strip().split("\n")
-                files = [f.strip("* -") for f in file_list if f.strip()]
-                enhanced_listing = self._generate_file_listing(files)
-                formatted_text = formatted_text.replace(file_section_match.group(0), enhanced_listing)
-        
-        return formatted_text
 
 
 if __name__ == "__main__":
