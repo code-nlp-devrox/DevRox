@@ -18,8 +18,7 @@ COPY . .
 ENV NEO4J_URI=neo4j+ssc://c6bb245b.databases.neo4j.io
 ENV NEO4J_USER=neo4j
 ENV NEO4J_PASSWORD="placeholder"
-ENV S3_BUCKET_NAME=devrox.ai
-ENV S3_PREFIX=root/
+ENV S3_BUCKET_NAME="devrox.ai"
 ENV PYTHONPATH=/app/DevRox
 ENV OPENAI_API_KEY="placeholder"
 ENV LANGCHAIN_API_KEY="placeholder"

@@ -300,7 +300,9 @@ def main():
 
     # S3 parameters
     s3_bucket = os.getenv("S3_BUCKET")
-    s3_prefix = os.getenv("S3_PREFIX")
+    repo_name = os.getenv("REPO_NAME")
+    repo_owner = os.getenv("REPO_OWNER")
+    s3_prefix = f"{repo_owner}/{repo_name}/module"
     
     # Initialize S3 client
     s3_client = boto3.client('s3')
@@ -363,10 +365,6 @@ def main():
     
     index_module_documentation()
     logger.info("Indexing Filewise Documentation")
-
-    # Get repository information from environment
-    repo_name = os.getenv("REPO_NAME", "unknown")
-    repo_owner = os.getenv("REPO_OWNER", "unknown")
 
     # ----- Trigger Fargate Task (asynchronous) -----
     ecs_client = boto3.client('ecs')
