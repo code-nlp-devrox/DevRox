@@ -1238,19 +1238,40 @@ class FileComplexityCalculator:
         # Normalize complexity to 0-1 range
         normalized_complexity = min(1.0, complexity_score / 100)
         
-        # Calculate turns for each analyst type
-        turns = {
-            # Combined analyst: 3-8 questions based on complexity
-            "combined": min(8, 3 + int(normalized_complexity * 5)),
+        # Classify complexity into three categories - only truly complex files should get more questions
+        # Low complexity: 0-0.6
+        # Medium complexity: 0.6-0.8
+        # High complexity: 0.8-1.0
+        complexity_category = "low"
+        if normalized_complexity > 0.8:
+            complexity_category = "high"
+        elif normalized_complexity > 0.6:
+            complexity_category = "medium"
             
-            # Quality and testing analyst: 2-4 questions based on complexity
-            "quality_and_testing": min(4, min_turns + int(normalized_complexity * 2))
-        }
+        logger.info(f"File complexity: {complexity_score}/100 (normalized: {normalized_complexity:.2f}, category: {complexity_category})")
+        
+        # Calculate turns for each analyst type based on complexity category
+        turns = {}
+        
+        # File Content and Integration Specialist (2-4 questions)
+        if complexity_category == "high":
+            turns["combined"] = 4  # Maximum questions for high complexity
+        elif complexity_category == "medium":
+            turns["combined"] = 3  # Medium number for medium complexity
+        else:
+            turns["combined"] = 2  # Minimum questions for low complexity
+            
+        # Quality and Testing Engineer (1-2 questions)
+        if complexity_category == "high":
+            turns["quality_and_testing"] = 2  # Maximum questions for high complexity
+        else:
+            turns["quality_and_testing"] = 1  # Minimum questions for low/medium complexity
         
         # For backward compatibility, keep file_content and relationship entries
-        turns["file_content"] = min_turns
-        turns["relationship"] = turns["combined"] - min_turns
+        turns["file_content"] = 1
+        turns["relationship"] = turns["combined"] - 1
         
+        logger.info(f"Interview turns: Content & Integration={turns['combined']}, Quality & Testing={turns['quality_and_testing']}")
         return turns
     
     def close(self):

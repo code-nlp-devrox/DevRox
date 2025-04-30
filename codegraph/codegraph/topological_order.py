@@ -1080,7 +1080,7 @@ class CodeEmbeddingClusterer:
         
         return best_n
     
-    def get_key_files_per_cluster(self, n_base=3, scaling_factor=0.2, min_total_files=20, 
+    def get_key_files_per_cluster(self, n_base=3, scaling_factor=0.2, min_total_files=35, 
                                 relevance_threshold=0.8, low_score_threshold=0.05) -> Dict[int, List[Tuple[str, float]]]:
         """
         Identify key files in each cluster based on relevance scores.
@@ -1111,6 +1111,21 @@ class CodeEmbeddingClusterer:
         if not clusters:
             logger.warning("No valid clusters found for key file selection")
             return {}
+            
+        # Check total number of files in the codebase
+        total_files_in_clusters = sum(len(files) for files in clusters.values())
+        
+        # If the codebase has fewer files than min_total_files, select all files
+        if total_files_in_clusters <= min_total_files:
+            logger.info(f"Small codebase detected ({total_files_in_clusters} files < {min_total_files}). "
+                        f"Selecting all files instead of applying selection algorithm.")
+            
+            # Create a selection with all files from all clusters
+            all_files_selection = {}
+            for cluster_id, files in clusters.items():
+                all_files_selection[cluster_id] = [(fp, file_scores.get(fp, 0)) for fp in files]
+            
+            return all_files_selection
             
         # Apply language-specific scaling parameters
         language_type = self._detect_graph_type()
@@ -2115,10 +2130,24 @@ if __name__ == "__main__":
         smart_file_selection = clusterer.get_key_files_per_cluster(
             n_base=3,              # At least 3 files per cluster 
             scaling_factor=0.2,    # Scale based on relevance weight
-            min_total_files=20,    # Ensure at least 20 files total
+            min_total_files=35,    # Ensure at least 35 files total
             relevance_threshold=0.8, # Select all files from clusters with score >= 80% of top score
             low_score_threshold=0.05
         )
+        
+        # If the codebase has fewer than 35 files total, select all of them
+        total_codebase_files = len(clusterer.file_paths)
+        if total_codebase_files < 35:
+            logger.info(f"Small codebase detected ({total_codebase_files} files). Selecting all files.")
+            
+            # Create a selection with all files from all clusters
+            all_files_selection = {}
+            for cluster_id, files in clusters.items():
+                if cluster_id != -1:  # Skip noise cluster
+                    all_files_selection[cluster_id] = [(fp, file_scores.get(fp, 0)) for fp in files]
+            
+            # Replace the original selection with all files
+            smart_file_selection = all_files_selection
         
         # Count total files selected
         total_key_files = sum(len(files) for files in smart_file_selection.values())

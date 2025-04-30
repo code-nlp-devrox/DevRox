@@ -10,29 +10,11 @@ from langchain_anthropic import ChatAnthropic
 
 from codegraph.codegraph.config import SCHEMA_INFO, JS_TS_SCHEMA_INFO, NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD, get_schema_info
 from codegraph.codegraph.text_to_cypher import text_to_cypher
+from codegraph.chatbot.vector_index import get_embeddings
 
 from pinecone import Pinecone, ServerlessSpec
 from neo4j import GraphDatabase
-from openai import OpenAI
 from .summarizer import SearchResult
-
-
-client = OpenAI()
-
-def get_embeddings_openai(texts: List[str], model: str = "text-embedding-3-small") -> List[List[float]]:
-    """
-    Get embeddings for a list of texts using OpenAI's embeddings API.
-    Uses the new OpenAI client interface.
-    """
-    try:
-        response = client.embeddings.create(input=texts, model=model)
-        embeddings = [item.embedding for item in response.data]
-        return embeddings
-    except Exception as e:
-        logger.error(f"Error getting embeddings: {e}")
-        # Return empty embeddings as fallback
-        return [[0.0] * 1536 for _ in range(len(texts))]
-
 
 
 logger = logging.getLogger(__name__)
@@ -204,7 +186,7 @@ class VectorSearchEngine:
 
         try:
             logger.info(f"Generating embedding for query: {query}")
-            query_embedding = get_embeddings_openai([query])[0]
+            query_embedding = get_embeddings([query])[0]
 
             logger.info("Querying Pinecone index...")
             results = self.index.query(

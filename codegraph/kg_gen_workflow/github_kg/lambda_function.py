@@ -18,7 +18,6 @@ logger.info(f"Lambda function starting with Python version: {sys.version}")
 # Import project modules - using GitHub API directly (no GitPython dependency)
 from .github_py_graph import GitHubRepoProcessor
 from .github_js_kg import GitHubJsRepoProcessor
-from codegraph.chatbot.vector_index import index_module_code
 
 # GitHub App credentials from environment variables
 GITHUB_APP_ID = os.environ.get('GITHUB_APP_ID')
@@ -310,14 +309,6 @@ def lambda_handler(event, context):
             logger.info("Fargate task triggered successfully.")
         except Exception as task_error:
             logger.error("Error triggering Fargate task: %s", task_error, exc_info=True)
-
-        # Generate vector index
-        try:
-            index_module_code()
-            logger.info("Vector index generated successfully")
-        except Exception as index_error:
-            logger.error(f"Error generating vector index: {str(index_error)}", exc_info=True)
-            # Continue anyway since the knowledge graph was created
 
         # Include JS-specific validation results if applicable
         if language == 'javascript' and 'validation' in result:

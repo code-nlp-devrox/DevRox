@@ -361,6 +361,8 @@ Begin by introducing yourself as a Technical Architecture Analyst, then ask focu
 - Common technical mistakes or anti-patterns to avoid
 - Testing requirements and validation approaches for this component
 
+IMPORTANT: Always reference specific file paths in your questions. For example, instead of asking "What design patterns are used in this component?", ask "What design patterns are used in the files {files}?" or reference individual files from this list when asking about specific implementation details.
+
 Ask one clear, specific question at a time. Once you have gathered sufficient information about the technical implementation, 
 architecture, and technical requirements (after about 4-6 questions), end with: "Thank you so much for your help!"
 
@@ -387,6 +389,8 @@ Begin by introducing yourself as a Product Features Analyst, then ask focused qu
 - Critical business rules that must be preserved
 - User requirements and acceptance criteria
 - Product constraints that influence implementation
+
+IMPORTANT: Always reference specific file paths in your questions. For example, instead of asking "What features does this component provide?", ask "What features are implemented in the files {files}?" or reference individual files from this list when asking about specific functionality.
 
 Ask one clear, specific question at a time. Once you have gathered sufficient information about the features,
 product requirements, and product usage rules (after about 4-6 questions), end with: "Thank you so much for your help!"
@@ -792,7 +796,7 @@ Return only your single question."""
             "files": files,
             "overall_summary": overall_summary,
             "is_subtopic": True,
-            "max_num_turns": 6,
+            "max_num_turns": 4,
             "messages": [],
             "references": {},
             "context": [],
@@ -809,7 +813,7 @@ Return only your single question."""
             "files": files,
             "overall_summary": overall_summary,
             "is_subtopic": True,
-            "max_num_turns": 6,
+            "max_num_turns": 4,
             "messages": [],
             "references": {},
             "context": [],

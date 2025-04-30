@@ -1,3 +1,6 @@
+# Required dependencies:
+# pip install sentence-transformers numpy pinecone-client tiktoken neo4j
+
 import os
 import time
 import logging
@@ -7,14 +10,14 @@ import json
 from dotenv import load_dotenv
 from neo4j import GraphDatabase
 from pinecone import Pinecone, ServerlessSpec
-from openai import OpenAI
+import numpy as np
 import tiktoken
+
+# Import SentenceTransformers for open source embeddings
+from sentence_transformers import SentenceTransformer
 
 # Load environment variables early on
 load_dotenv()
-
-# Initialize OpenAI client (new interface)
-client = OpenAI()
 
 # Set up logging
 logging.basicConfig(
@@ -24,60 +27,111 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+# Initialize the SentenceTransformer model (only once at module level)
+# all-MiniLM-L6-v2 is a good balance of speed, size, and quality
+# BGE models are also excellent alternatives (bge-small-en-v1.5)
+EMBEDDING_MODEL = None
 
-def get_embeddings_openai(texts: List[str], model: str = "text-embedding-3-small") -> List[List[float]]:
+def get_embedding_model():
     """
-    Get embeddings for a list of texts using OpenAI's new embeddings API.
+    Lazy-load the embedding model to avoid unnecessary initialization
+    """
+    global EMBEDDING_MODEL
+    if EMBEDDING_MODEL is None:
+        # Choose a model from these high-quality options:
+        # - 'all-MiniLM-L6-v2': Small, fast, good quality (384 dimensions)
+        # - 'all-mpnet-base-v2': Higher quality, larger (768 dimensions)
+        # - 'paraphrase-multilingual-MiniLM-L12-v2': Good for multiple languages
+        # - 'BAAI/bge-small-en-v1.5': Very high quality, optimized for retrieval
+        model_name = os.environ.get("EMBEDDING_MODEL", "all-MiniLM-L6-v2")
+        logger.info(f"Loading embedding model: {model_name}")
+        EMBEDDING_MODEL = SentenceTransformer(model_name)
+    return EMBEDDING_MODEL
+
+
+def get_embeddings(texts: List[str]) -> List[List[float]]:
+    """
+    Get embeddings for a list of texts using SentenceTransformers.
     Automatically handles chunking for texts that exceed the token limit.
-    """
-    # Initialize the tokenizer
-    try:
-        encoding = tiktoken.encoding_for_model(model)
-    except KeyError:
-        # Fallback to cl100k_base for embedding models
-        encoding = tiktoken.get_encoding("cl100k_base")
     
-    # OpenAI embedding models have an 8192 token limit for text-embedding-3-small
-    # Set a safe limit with some buffer
+    Args:
+        texts: List of text strings to embed
+        
+    Returns:
+        List of embedding vectors (each as a list of floats)
+    """
+    # Initialize the tokenizer (using cl100k_base which is a safe default for most models)
+    try:
+        encoding = tiktoken.get_encoding("cl100k_base")
+    except KeyError:
+        logger.warning("Could not load cl100k_base tokenizer, falling back to character count estimation")
+        encoding = None
+    
+    # Set a safe token limit with some buffer
     MAX_TOKENS = 8000
     
     # Process each text
     all_embeddings = []
+    model = get_embedding_model()
+    
+    # Process texts in batches for efficiency
+    processed_texts = []
     for text in texts:
         # Count tokens
-        token_count = len(encoding.encode(text))
+        if encoding:
+            token_count = len(encoding.encode(text))
+        else:
+            # Fallback to character-based estimation (rough approximation: 4 chars ≈ 1 token)
+            token_count = len(text) // 4
         
         if token_count <= MAX_TOKENS:
             # Text is within token limit, process normally
-            response = client.embeddings.create(input=[text], model=model)
-            all_embeddings.append(response.data[0].embedding)
+            processed_texts.append(text)
         else:
             # Text exceeds token limit, need to chunk
             logger.info(f"Text exceeds token limit ({token_count} tokens). Chunking and averaging embeddings.")
             
             # Strategy: Split into roughly equal chunks that fit within the token limit
             num_chunks = (token_count // MAX_TOKENS) + 1
-            chunk_size = len(text) // num_chunks
             
-            # Create chunks with some overlap for better coherence
-            chunks = []
-            for i in range(num_chunks):
-                start = max(0, i * chunk_size - 100)  # 100 char overlap
-                end = min(len(text), (i + 1) * chunk_size + 100)
-                chunks.append(text[start:end])
+            if encoding:
+                # Token-based chunking (more accurate)
+                tokens = encoding.encode(text)
+                chunks = []
+                
+                for i in range(num_chunks):
+                    # Calculate chunk boundaries with slight overlap
+                    start_token = max(0, i * MAX_TOKENS - 100)
+                    end_token = min(len(tokens), (i + 1) * MAX_TOKENS + 100)
+                    
+                    # Convert token indices back to text
+                    chunk = encoding.decode(tokens[start_token:end_token])
+                    chunks.append(chunk)
+            else:
+                # Character-based chunking (fallback)
+                chunk_size = len(text) // num_chunks
+                chunks = []
+                
+                for i in range(num_chunks):
+                    start = max(0, i * chunk_size - 100)  # 100 char overlap
+                    end = min(len(text), (i + 1) * chunk_size + 100)
+                    chunks.append(text[start:end])
             
             # Get embeddings for each chunk
-            chunk_embeddings = []
-            for chunk in chunks:
-                response = client.embeddings.create(input=[chunk], model=model)
-                chunk_embeddings.append(response.data[0].embedding)
+            chunk_embeddings = model.encode(chunks, convert_to_numpy=True)
             
             # Average the embeddings
-            if chunk_embeddings:
-                avg_embedding = [sum(values) / len(values) for values in zip(*chunk_embeddings)]
+            if len(chunk_embeddings) > 0:
+                avg_embedding = np.mean(chunk_embeddings, axis=0).tolist()
                 all_embeddings.append(avg_embedding)
             else:
                 raise ValueError("Failed to generate embeddings for chunked text")
+    
+    # Batch encode all normally processed texts
+    if processed_texts:
+        batch_embeddings = model.encode(processed_texts, convert_to_numpy=True)
+        for emb in batch_embeddings:
+            all_embeddings.append(emb.tolist())
     
     return all_embeddings
 
@@ -133,12 +187,11 @@ def truncate_text_for_embedding(text: str, max_tokens: int = 7500) -> str:
     Returns:
         Truncated text that fits within token limits
     """
-    import tiktoken
-    
-    # Initialize the tokenizer using cl100k_base (used by text-embedding-3-small)
+    # Initialize the tokenizer
     try:
         encoding = tiktoken.get_encoding("cl100k_base")
-    except Exception:
+    except Exception as e:
+        logger.warning(f"Error loading tokenizer: {e}. Falling back to character-based estimation.")
         # If tiktoken fails, use a simpler approximation (assuming ~4 chars per token)
         if len(text) <= max_tokens * 4:
             return text
@@ -272,7 +325,7 @@ def index_module_code(index_name: str = "codegraph-code") -> None:
             logger.info(f"Batch metrics - Max text length: {max_text_length}, Avg text length: {avg_text_length:.1f}")
 
             try:
-                embeddings = get_embeddings_openai(texts)
+                embeddings = get_embeddings(texts)
                 
                 # Create vectors for upsert
                 vectors = []
@@ -352,7 +405,7 @@ def index_module_documentation(index_name: str = "codegraph-code") -> None:
             logger.info(f"Batch metrics - Max text length: {max_text_length}, Avg text length: {avg_text_length:.1f}")
 
             try:
-                embeddings = get_embeddings_openai(texts)
+                embeddings = get_embeddings(texts)
 
                 # Create vectors for upsert
                 vectors = []
@@ -389,7 +442,7 @@ def index_module_documentation(index_name: str = "codegraph-code") -> None:
 
 if __name__ == "__main__":
     # First, index code (this clears the index and indexes all code)
-    index_module_code(index_name="codegraph-code")
+    # index_module_code(index_name="codegraph-code")
 
     # Then, index documentation (reuses the same index without clearing)
     index_module_documentation(index_name="codegraph-code")

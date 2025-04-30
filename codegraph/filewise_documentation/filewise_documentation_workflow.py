@@ -14,7 +14,7 @@ from codegraph.codegraph.utils.logger import logger
 from codegraph.codegraph.storm_workflow import STORMWorkflow
 from codegraph.codegraph.config import get_language_type
 from neo4j import GraphDatabase
-from codegraph.chatbot.vector_index import index_module_documentation
+from codegraph.chatbot.vector_index import index_module_documentation, index_module_code
 
 
 # Define file extension sets for different language categories
@@ -311,6 +311,15 @@ def main():
     s3_client = boto3.client('s3')
 
     driver = GraphDatabase.driver(neo4j_uri, auth=(neo4j_user, neo4j_pass), max_connection_lifetime=200)
+
+
+    # Generate vector index
+    try:
+        index_module_code()
+        logger.info("Vector index generated successfully")
+    except Exception as index_error:
+        logger.error(f"Error generating vector index: {str(index_error)}", exc_info=True)
+        # Continue anyway since the knowledge graph was created
 
     logger.info("Beginning parallel documentation generation with file clustering...")
 

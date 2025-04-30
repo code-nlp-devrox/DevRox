@@ -13,32 +13,18 @@ from langgraph.graph import START, END, StateGraph
 # Import your KG schema and cypher conversion function
 from codegraph.codegraph.config import SCHEMA_INFO, JS_TS_SCHEMA_INFO, NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD, get_openai_llm, get_schema_info, get_llm, get_provider_llm
 from codegraph.codegraph.text_to_cypher import text_to_cypher
+from codegraph.chatbot.vector_index import get_embeddings
 
 from pinecone import Pinecone, ServerlessSpec
 from neo4j import GraphDatabase
-from openai import OpenAI
 from .result_fusion import ResultFusion
 from .search_engines import CypherSearchEngine, CodeVectorSearchEngine, BM25SearchEngine
+import dotenv
 
-client = OpenAI()  # Initialize OpenAI client
+dotenv.load_dotenv()
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
-
-
-def get_embeddings_openai(texts: List[str], model: str = "text-embedding-3-small") -> List[List[float]]:
-    """
-    Get embeddings for a list of texts using OpenAI's embeddings API.
-    Uses the new OpenAI client interface.
-    """
-    try:
-        response = client.embeddings.create(input=texts, model=model)
-        embeddings = [item.embedding for item in response.data]
-        return embeddings
-    except Exception as e:
-        logger.error(f"Error getting embeddings: {e}")
-        # Return empty embeddings as fallback
-        return [[0.0] * 1536 for _ in range(len(texts))]
 
 
 def keep_first_nonempty_str(a: str, b: str) -> str:
@@ -638,7 +624,7 @@ Provide an outline in bullet points of the key aspects of the code that need to 
             logger.info(f"Executing vector search with query: {enhanced_query}")
 
             try:
-                query_embedding = get_embeddings_openai([enhanced_query])[0]
+                query_embedding = get_embeddings([enhanced_query])[0]
             except Exception as e:
                 logger.error(f"Failed to get embeddings: {e}")
                 new_state = state.copy()
@@ -929,11 +915,12 @@ Provide an outline in bullet points of the key aspects of the code that need to 
             schema_info = get_schema_info()
             
             # Check if we need to chunk the context due to large size
-            MAX_CONTEXT_SIZE = 15000  # Characters, not tokens, but a good approximation
+            # Increased to 100k tokens (approximately characters for simplicity)
+            MAX_CONTEXT_SIZE = 100000
             total_context_size = sum(len(ctx) for ctx in code_contexts)
             
             if total_context_size > MAX_CONTEXT_SIZE:
-                logger.info(f"Context size ({total_context_size} chars) exceeds limit, chunking and summarizing")
+                logger.info(f"Context size ({total_context_size} chars) exceeds 100k limit, chunking and summarizing")
                 summarized_context = self._summarize_chunked_context(code_contexts, query, schema_info)
             else:
                 # No need to chunk, just join
@@ -957,11 +944,29 @@ Provide an outline in bullet points of the key aspects of the code that need to 
         if not code_contexts:
             return ""
             
-        # Split contexts into manageable chunks
-        MAX_CHUNK_SIZE = 3  # Process 3 context blocks at a time
-        chunks = [code_contexts[i:i+MAX_CHUNK_SIZE] for i in range(0, len(code_contexts), MAX_CHUNK_SIZE)]
+        # Create chunks that are approximately 20k tokens (roughly 20k characters for simplicity)
+        TARGET_CHUNK_SIZE = 20000
+        chunks = []
+        current_chunk = []
+        current_size = 0
         
-        logger.info(f"Summarizing {len(code_contexts)} context blocks in {len(chunks)} chunks")
+        for context in code_contexts:
+            context_size = len(context)
+            
+            # If adding this context would exceed the target size, start a new chunk
+            if current_size + context_size > TARGET_CHUNK_SIZE and current_chunk:
+                chunks.append(current_chunk)
+                current_chunk = [context]
+                current_size = context_size
+            else:
+                current_chunk.append(context)
+                current_size += context_size
+                
+        # Add the last chunk if it's not empty
+        if current_chunk:
+            chunks.append(current_chunk)
+        
+        logger.info(f"Summarizing {len(code_contexts)} context blocks in {len(chunks)} chunks (20k tokens per chunk)")
         chunk_summaries = []
         
         for i, chunk in enumerate(chunks):
@@ -999,7 +1004,7 @@ Be concise but precise. Keep code snippets intact when they're directly relevant
         combined_summary = "\n\n".join(chunk_summaries)
         
         # If combined summary is still too large, do a final condensation
-        if len(combined_summary) > 25000:  # Still too large
+        if len(combined_summary) > 50000:  # Increased limit for final condensation
             logger.info("Combined summaries still too large, performing final condensation")
             final_prompt = f"""You are consolidating multiple code summaries to answer this query:
 
@@ -1007,7 +1012,7 @@ Query: {query}
 
 The following are summaries of different parts of the codebase:
 
-{combined_summary[:20000]}
+{combined_summary[:40000]}
 
 Create a final consolidated summary that captures the most important information to answer the query.
 Focus on concrete code details, keeping the most relevant code snippets intact.
@@ -1018,7 +1023,7 @@ Focus on concrete code details, keeping the most relevant code snippets intact.
             except Exception as e:
                 logger.error(f"Error in final summary condensation: {e}")
                 # Fall back to truncation
-                return combined_summary[:25000] + "... [content truncated]"
+                return combined_summary[:50000] + "... [content truncated]"
         
         return combined_summary
 
@@ -1042,7 +1047,8 @@ Focus on concrete code details, keeping the most relevant code snippets intact.
     Filtered Search Results:
     {context}
     """
-            response = self.big_llm.invoke(reflection_prompt)
+            # Use small_llm for potentially large inputs instead of big_llm
+            response = self.small_llm.invoke(reflection_prompt)
 
             # Create a new state with the response message
             new_state = state.copy()
