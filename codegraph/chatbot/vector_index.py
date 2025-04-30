@@ -311,19 +311,22 @@ def fetch_modules_from_neo4j() -> List[Dict]:
     return modules
 
 
-def index_module_code(index_name: str = "codegraph-code") -> None:
+def index_module_code(index_name: str = "codegraph-code", clear_if_exists: bool = False) -> None:
     """
     Create vector embeddings for code in each MODULE node and
     upsert them into Pinecone. Skips modules with empty code.
 
-    This function also clears (deletes) the entire index before indexing.
+    Args:
+        index_name: Name of the Pinecone index to use
+        clear_if_exists: If True, deletes the entire index before indexing. 
+                         Set to False to add to existing index without clearing.
     """
     start_time = time.time()
     logger.info("Starting code-only vector index generation...")
 
     try:
-        # Clear the index before code indexing (clear_if_exists=True)
-        index = create_or_get_pinecone_index(index_name=index_name, clear_if_exists=True)
+        # Create or get the index with the clear_if_exists parameter
+        index = create_or_get_pinecone_index(index_name=index_name, clear_if_exists=clear_if_exists)
 
         # Fetch modules from Neo4j
         modules = fetch_modules_from_neo4j()
@@ -470,8 +473,17 @@ def index_module_documentation(index_name: str = "codegraph-code") -> None:
 
 
 if __name__ == "__main__":
-    # First, index code (this clears the index and indexes all code)
-    index_module_code(index_name="codegraph-code")
+    # Check if we should clear existing indexes (takes command line arg)
+    import sys
+    should_clear = "--clear" in sys.argv
+    
+    if should_clear:
+        print("WARNING: Will clear existing Pinecone indexes before indexing!")
+    else:
+        print("Will add to existing Pinecone indexes without clearing them.")
+    
+    # First, index code with the specified clear_if_exists parameter
+    index_module_code(index_name="codegraph-code", clear_if_exists=should_clear)
 
     # Then, index documentation (reuses the same index without clearing)
     index_module_documentation(index_name="codegraph-code")

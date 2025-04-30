@@ -1,4 +1,6 @@
 import concurrent.futures
+import os
+import logging
 from langchain_anthropic import ChatAnthropic
 from typing import List, Annotated, Optional, Dict
 from pydantic import BaseModel, Field
@@ -9,15 +11,12 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, AnyM
 from langgraph.graph import MessagesState
 from langchain_core.messages import merge_message_runs
 from codegraph.chatbot.src.bot.reflection_bot import get_bot
-from codegraph.codegraph.config import get_openai_llm, get_language_type, get_llm, get_provider_llm
+from codegraph.codegraph.config import get_openai_llm, get_language_type, get_llm, get_provider_llm, DEFAULT_LLM_PROVIDER
 from neo4j import GraphDatabase
-import os
 import re
 import math
-import logging
 
-# Setup logging
-logging.basicConfig(level=logging.INFO)
+# Set up logger
 logger = logging.getLogger(__name__)
 
 
@@ -231,9 +230,24 @@ class STORMWorkflow:
         self.file_path = file_path
         self.language_category = language_category
         self.thread = {"configurable": {"thread_id": "my-thread", "recursion_limit": 10000}}
-        # Initialize both small and large LLMs for different complexity tasks
-        self.small_llm = get_provider_llm(use_large_model=False, provider=provider)
-        self.large_llm = get_provider_llm(use_large_model=True, provider=provider)
+        
+        # If provider is specified, temporarily set it in environment
+        original_provider = os.environ.get("PROVIDER")
+        if provider:
+            os.environ["PROVIDER"] = provider
+            logger.info(f"Using specified provider: {provider}")
+            
+        try:
+            # Initialize both small and large LLMs for different complexity tasks
+            self.small_llm = get_provider_llm(use_large_model=False)
+            self.large_llm = get_provider_llm(use_large_model=True)
+        finally:
+            # Restore original environment variable
+            if provider:
+                if original_provider:
+                    os.environ["PROVIDER"] = original_provider
+                else:
+                    del os.environ["PROVIDER"]
 
         # Combined content and relationship analyst
         self.combined_analyst = Analyst(

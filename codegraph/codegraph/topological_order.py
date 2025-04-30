@@ -9,7 +9,7 @@ from sklearn.decomposition import PCA
 from dotenv import load_dotenv
 from neo4j import GraphDatabase
 from pinecone import Pinecone
-from config import get_language_type
+from codegraph.codegraph.config import get_language_type
 
 # Set up logging
 logging.basicConfig(
@@ -705,100 +705,210 @@ class CodeEmbeddingClusterer:
             if not api_key:
                 logger.error("PINECONE_API_KEY environment variable not found")
                 raise ValueError("PINECONE_API_KEY environment variable not found")
+            
+            pc = Pinecone(api_key=api_key)
+            
+            # Check if index exists
+            try:
+                indexes = pc.list_indexes()
+                index_names = [idx.name for idx in indexes]
+                logger.info(f"Available Pinecone indexes: {index_names}")
                 
-            # Add more details to help debug Pinecone connection
-            index_name = self.pinecone_index_name
-            logger.info(f"Connecting to Pinecone with index name '{index_name}'")
-            
-            try:
-                pc = Pinecone(api_key=api_key)
-                # Check if index exists first
-                try:
-                    indexes = pc.list_indexes()
-                    logger.info(f"Available Pinecone indexes: {indexes}")
-                    
-                    if index_name not in [idx.name for idx in indexes]:
-                        logger.error(f"Pinecone index '{index_name}' not found. Available indexes: {[idx.name for idx in indexes]}")
-                        return {}
-                except Exception as e:
-                    logger.error(f"Failed to list Pinecone indexes: {str(e)}")
-                    
-                index = pc.Index(index_name)
+                if self.pinecone_index_name not in index_names:
+                    logger.error(f"Pinecone index '{self.pinecone_index_name}' not found in available indexes: {index_names}")
+                    return {}
             except Exception as e:
-                logger.error(f"Failed to connect to Pinecone: {str(e)}")
-                return {}
+                logger.error(f"Failed to list Pinecone indexes: {str(e)}")
+                raise
             
-            # Query all vectors (limit to code type only)
+            # Connect to the index
+            index = pc.Index(self.pinecone_index_name)
+            
+            # Get index stats to check if it has any vectors
             try:
-                logger.info("Querying Pinecone for code embeddings...")
+                stats = index.describe_index_stats()
+                total_vectors = stats.total_vector_count
+                logger.info(f"Pinecone index '{self.pinecone_index_name}' contains {total_vectors} total vectors")
+                
+                if total_vectors == 0:
+                    logger.warning("Pinecone index is empty - no vectors to retrieve")
+                    return {}
+            except Exception as e:
+                logger.error(f"Failed to get index stats: {str(e)}")
+                # Continue anyway since some older Pinecone indexes might not support this API
+            
+            # Query all vectors - NO filter to ensure we get everything
+            logger.info("Querying Pinecone for code embeddings without filters...")
+            
+            try:
                 query_response = index.query(
                     vector=[0] * 1536,  # Dummy vector to fetch all
-                    filter={"type": "code"},
-                    top_k=10000,  # Adjust based on your codebase size
+                    top_k=10000,        # Adjust based on your codebase size
                     include_metadata=True,
                     include_values=True
                 )
+                
+                match_count = len(query_response.matches)
+                logger.info(f"Query returned {match_count} total matches")
+                
+                if match_count == 0:
+                    logger.warning("No matches found in Pinecone index")
+                    return {}
+                
+                # Process embeddings, keeping only code embeddings (not documentation)
+                self.original_embeddings = {}
+                
+                for match in query_response.matches:
+                    # Handle different ID formats
+                    file_path = match.id
+                    entry_type = None
+                    
+                    # Parse ID to extract file path and entry type
+                    if "::" in file_path:
+                        parts = file_path.split("::")
+                        file_path = parts[0]
+                        entry_type = parts[1] if len(parts) > 1 else None
+                    
+                    # Skip documentation entries
+                    if entry_type == "docs":
+                        continue
+                        
+                    # Also check metadata if available
+                    metadata = match.metadata if hasattr(match, 'metadata') else {}
+                    if metadata and metadata.get("type") == "documentation":
+                        continue
+                    
+                    # Only include entries with values
+                    if hasattr(match, 'values') and match.values:
+                        self.original_embeddings[file_path] = np.array(match.values)
+                
+                logger.info(f"Extracted {len(self.original_embeddings)} code embeddings from {match_count} total matches")
+                
+                # If we have at least some embeddings, perform dimensionality reduction
+                if self.original_embeddings:
+                    # Extract embeddings as a matrix
+                    self.file_paths = list(self.original_embeddings.keys())
+                    embedding_matrix = np.array([self.original_embeddings[fp] for fp in self.file_paths])
+                    
+                    # Check for NaN values
+                    if np.isnan(embedding_matrix).any():
+                        logger.warning("NaN values detected in embeddings. Replacing with zeros.")
+                        embedding_matrix = np.nan_to_num(embedding_matrix)
+                    
+                    # Apply PCA for dimensionality reduction
+                    try:
+                        self.pca = PCA(n_components=self.reduced_dimensions, random_state=self.random_state)
+                        reduced_embeddings_matrix = self.pca.fit_transform(embedding_matrix)
+                        
+                        # Convert back to dictionary
+                        self.reduced_embeddings = {}
+                        for i, file_path in enumerate(self.file_paths):
+                            self.reduced_embeddings[file_path] = reduced_embeddings_matrix[i]
+                            
+                        # Report explained variance
+                        explained_variance = sum(self.pca.explained_variance_ratio_) * 100
+                        logger.info(f"Dimensionality reduction complete. Explained variance: {explained_variance:.2f}%")
+                        
+                        return self.reduced_embeddings
+                    except Exception as e:
+                        logger.error(f"Failed during PCA dimensionality reduction: {str(e)}")
+                        # If PCA fails, return original embeddings
+                        logger.info("Falling back to original embeddings without dimensionality reduction")
+                        return self.original_embeddings
+                else:
+                    logger.warning("No code embeddings found in Pinecone (found only documentation)")
+                    return {}
+                    
             except Exception as e:
                 logger.error(f"Failed to query Pinecone: {str(e)}")
-                return {}
-            
-            # Process original embeddings
-            self.original_embeddings = {}
-            for match in query_response.matches:
-                # Extract file path from ID (removing the "::code" suffix)
-                file_path = match.id.replace("::code", "")
-                self.original_embeddings[file_path] = np.array(match.values)
+                raise
                 
-            logger.info(f"Retrieved {len(self.original_embeddings)} code embeddings from Pinecone.")
-            
-            # Return early if no embeddings found
-            if not self.original_embeddings:
-                logger.warning("No embeddings found in Pinecone index.")
-                return {}
-                
-            # Perform dimensionality reduction with PCA
-            logger.info(f"Reducing embedding dimensions from 1536 to {self.reduced_dimensions} using PCA...")
-            
-            # Extract embeddings as a matrix
-            self.file_paths = list(self.original_embeddings.keys())
-            embedding_matrix = np.array([self.original_embeddings[fp] for fp in self.file_paths])
-            
-            # Check for NaN values in embeddings
-            if np.isnan(embedding_matrix).any():
-                logger.warning("NaN values detected in embeddings. Replacing with zeros.")
-                embedding_matrix = np.nan_to_num(embedding_matrix)
-            
-            # Apply PCA for dimensionality reduction
-            try:
-                self.pca = PCA(n_components=self.reduced_dimensions, random_state=self.random_state)
-                reduced_embeddings_matrix = self.pca.fit_transform(embedding_matrix)
-                
-                # Log variance explained to evaluate reduction quality
-                explained_variance = sum(self.pca.explained_variance_ratio_)*100
-                logger.info(f"Dimensionality reduction complete. Explained variance: {explained_variance:.2f}%")
-                
-                if explained_variance < 60:
-                    logger.warning(f"Low explained variance ({explained_variance:.2f}%). "
-                                  f"Consider using more dimensions than {self.reduced_dimensions}.")
-            except Exception as e:
-                logger.error(f"Failed during PCA dimensionality reduction: {str(e)}")
-                # Return original embeddings if PCA fails
-                logger.info("Returning original embeddings without dimensionality reduction")
-                self.reduced_embeddings = self.original_embeddings
-                return self.reduced_embeddings
-            
-            # Convert back to dictionary
-            self.reduced_embeddings = {}
-            for i, file_path in enumerate(self.file_paths):
-                self.reduced_embeddings[file_path] = reduced_embeddings_matrix[i]
-            
-            return self.reduced_embeddings
-            
         except Exception as e:
             logger.error(f"Error retrieving embeddings from Pinecone: {str(e)}")
-            import traceback
-            logger.error(f"Full stack trace: {traceback.format_exc()}")
-            # Return empty dict instead of raising to allow fallbacks
+            logger.debug(f"Stack trace:", exc_info=True)
+            # Return empty dict to allow fallbacks defined in the caller
+            return {}
+    
+    def _generate_synthetic_embeddings(self) -> Dict[str, np.ndarray]:
+        """
+        Create synthetic embeddings based on file contents in Neo4j when Pinecone has no embeddings.
+        This is a fallback method when Pinecone indexing has failed or not completed.
+        
+        Returns:
+            Dictionary mapping file paths to synthetic embeddings
+        """
+        logger.info("Generating synthetic embeddings from Neo4j data...")
+        synthetic_embeddings = {}
+        
+        try:
+            # Connect to Neo4j to get file data
+            with self.driver.session() as session:
+                # Query to get all MODULE nodes with code
+                query = """
+                MATCH (m:MODULE) 
+                WHERE m.file_path IS NOT NULL AND m.code IS NOT NULL
+                RETURN m.file_path AS file_path, m.code AS code
+                LIMIT 500  // Safety limit
+                """
+                result = session.run(query)
+                modules = list(result)
+                logger.info(f"Found {len(modules)} modules with code in Neo4j")
+                
+                if not modules:
+                    logger.error("No modules found in Neo4j for synthetic embeddings")
+                    return {}
+                
+                # Create a random number generator with fixed seed for reproducibility
+                rng = np.random.RandomState(42)
+                
+                # First, create random base embeddings for each file extension type
+                extensions = {}
+                for record in modules:
+                    file_path = record["file_path"]
+                    ext = os.path.splitext(file_path)[1].lower() or ".unknown"
+                    
+                    if ext not in extensions:
+                        # Create a random base embedding for this extension
+                        extensions[ext] = rng.normal(0, 1, self.reduced_dimensions)
+                        # Normalize to unit length
+                        extensions[ext] = extensions[ext] / np.linalg.norm(extensions[ext])
+                
+                # Now create synthetic embeddings for each file
+                for record in modules:
+                    file_path = record["file_path"]
+                    code = record["code"]
+                    ext = os.path.splitext(file_path)[1].lower() or ".unknown"
+                    
+                    # Start with the base embedding for this file type
+                    base = extensions[ext].copy()
+                    
+                    # Add some randomness based on file path and code length
+                    path_seed = sum(ord(c) for c in file_path) % 10000
+                    code_length = len(code) if code else 0
+                    
+                    # Create a file-specific random component
+                    file_rng = np.random.RandomState(path_seed)
+                    random_component = file_rng.normal(0, 0.5, self.reduced_dimensions)
+                    
+                    # Mix base and random component
+                    embedding = base + random_component
+                    
+                    # Add a length factor (longer files are slightly different)
+                    length_factor = np.log1p(code_length) / 10
+                    length_component = file_rng.normal(0, length_factor, self.reduced_dimensions)
+                    embedding += length_component
+                    
+                    # Normalize to unit length
+                    embedding = embedding / np.linalg.norm(embedding)
+                    
+                    # Store the synthetic embedding
+                    synthetic_embeddings[file_path] = embedding
+                
+                logger.info(f"Generated {len(synthetic_embeddings)} synthetic embeddings")
+                return synthetic_embeddings
+                
+        except Exception as e:
+            logger.error(f"Error generating synthetic embeddings: {str(e)}")
             return {}
     
     def _assign_noise_to_nearest_clusters(self, clusters: Dict[int, List[str]], X: np.ndarray) -> Dict[int, List[str]]:

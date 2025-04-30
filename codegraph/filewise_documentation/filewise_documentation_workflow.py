@@ -7,7 +7,7 @@ import sys
 import numpy as np
 from collections import defaultdict
 from typing import List, Dict, Tuple, Any
-sys.path.append("/Users/arjungathwala/DevRox/DevRox")
+#sys.path.append("/Users/arjungathwala/DevRox/DevRox")
 
 from codegraph.codegraph.topological_order import FileRelevanceScorer, CodeEmbeddingClusterer
 from codegraph.codegraph.utils.logger import logger
@@ -131,14 +131,31 @@ def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50,
             file_to_node_id = {r["file_path"]: r["node_id"] for r in node_id_results}
             logger.info(f"Found {len(file_to_node_id)} module node IDs")
         
+        # Verify we have embeddings first by fetching them
+        embeddings = clusterer.get_embeddings_from_pinecone()
+        if not embeddings:
+            logger.warning("No embeddings available for clustering. Falling back to relevance-based approach.")
+            return fallback_relevance_based_modules(driver)
+            
         # Get key files per cluster
         key_files_dict = clusterer.get_key_files_per_cluster(
             n_base=n_base,
             scaling_factor=scaling_factor
         )
         
+        # If key_files_dict is empty, it means clustering either failed or had no results
+        if not key_files_dict:
+            logger.warning("No clusters or key files found. Falling back to relevance-based approach.")
+            return fallback_relevance_based_modules(driver)
+        
         # Also get files that weren't assigned to clusters (noise points)
         clusters = clusterer.cluster_files()
+        
+        # If clusters is empty, it means clustering failed
+        if not clusters:
+            logger.warning("Clustering returned no results. Falling back to relevance-based approach.")
+            return fallback_relevance_based_modules(driver)
+            
         noise_files = clusters.get(-1, [])
         
         if noise_files:
@@ -305,7 +322,13 @@ def main():
     s3_prefix = f"{repo_owner}/{repo_name}/module"
     
     # Get LLM provider from environment variables
-    provider = os.getenv("PROVIDER")
+    provider = os.getenv("PROVIDER", "openai")
+    # Validate provider (common values are "openai", "anthropic", etc.)
+    allowed_providers = {"openai", "anthropic", "azure"}
+    if provider.lower() not in allowed_providers:
+        logger.warning(f"Unsupported provider '{provider}'. Falling back to 'openai'.")
+        provider = "openai"
+    logger.info(f"Using LLM provider: {provider}")
     
     # Initialize S3 client
     s3_client = boto3.client('s3')
@@ -315,8 +338,39 @@ def main():
 
     # Generate vector index
     try:
-        index_module_code()
-        logger.info("Vector index generated successfully")
+        logger.info("Starting vector index generation for code...")
+        
+        # Verify that Pinecone is accessible and properly configured
+        try:
+            # Check Pinecone connection
+            pinecone_api_key = os.getenv("PINECONE_API_KEY")
+            if not pinecone_api_key:
+                logger.error("PINECONE_API_KEY environment variable is not set")
+                raise ValueError("PINECONE_API_KEY environment variable is not set")
+                
+            from pinecone import Pinecone
+            pc = Pinecone(api_key=pinecone_api_key)
+            
+            # Check available indexes
+            indexes = pc.list_indexes()
+            index_names = [idx.name for idx in indexes]
+            logger.info(f"Available Pinecone indexes: {index_names}")
+            
+            # Check for codegraph-code index
+            if "codegraph-code" not in index_names:
+                logger.warning("'codegraph-code' index not found in Pinecone. It will be created during indexing.")
+                should_clear = False  # Don't need to clear if index doesn't exist
+            else:
+                logger.info("'codegraph-code' index found in Pinecone. Will add to existing index without clearing.")
+                should_clear = False  # Don't clear existing index
+        except Exception as e:
+            logger.error(f"Error checking Pinecone configuration: {str(e)}")
+            logger.warning("Continuing with indexing, but Pinecone operations may fail")
+            should_clear = False  # Default to not clearing in case of error
+        
+        # Proceed with indexing, explicitly setting clear_if_exists=False to preserve existing content
+        index_module_code(clear_if_exists=should_clear)
+        logger.info("Vector index for code generated successfully")
     except Exception as index_error:
         logger.error(f"Error generating vector index: {str(index_error)}", exc_info=True)
         # Continue anyway since the knowledge graph was created
@@ -380,38 +434,63 @@ def main():
     logger.info("Indexing Filewise Documentation")
 
     # ----- Trigger Fargate Task (asynchronous) -----
-    ecs_client = boto3.client('ecs')
+    # This is optional - the task will only be triggered if the cluster exists
     try:
-        # Trigger the task without needing to capture its output
-        ecs_client.run_task(
-            cluster='overall_workflow_cluster',
-            launchType='FARGATE',
-            taskDefinition='overall_workflow:1',
-            count=1,
-            overrides={
-                'containerOverrides': [
-                    {
-                        'name': 'overall_workflow',
-                        'environment': [
-                            {'name': 'repo_name', 'value': repo_name},
-                            {'name': 'repo_owner', 'value': repo_owner},
-                            {'name': 'repo_description', 'value': os.getenv("REPO_DESCRIPTION")},
-                            {'name': 'provider', 'value': provider}
-                        ]
-                    }
-                ]
-            },
-            networkConfiguration={
-                'awsvpcConfiguration': {
-                    'subnets': ['subnet-05cd1403c6634fc9b'],
-                    'securityGroups': ['sg-0a6053ef4e73fef20'],
-                    'assignPublicIp': 'ENABLED'
-                }
-            }
-        )
-        logger.info("Fargate task triggered successfully for high-level documentation generation.")
+        # Check if we should skip Fargate task
+        skip_fargate = os.getenv("SKIP_FARGATE_TASK", "false").lower() in ["true", "1", "yes"]
+        
+        if skip_fargate:
+            logger.info("Skipping Fargate task as SKIP_FARGATE_TASK is set")
+        else:
+            logger.info("Attempting to trigger Fargate task for high-level documentation")
+            
+            # Create ECS client
+            ecs_client = boto3.client('ecs')
+            
+            # Check if the cluster exists first
+            try:
+                cluster_name = 'overall_workflow_cluster'
+                clusters = ecs_client.describe_clusters(clusters=[cluster_name])
+                cluster_exists = len(clusters.get('clusters', [])) > 0
+                
+                if not cluster_exists:
+                    logger.warning(f"Fargate cluster '{cluster_name}' not found. Skipping high-level documentation task.")
+                else:
+                    # Proceed with triggering the task
+                    ecs_client.run_task(
+                        cluster=cluster_name,
+                        launchType='FARGATE',
+                        taskDefinition='overall_workflow:1',
+                        count=1,
+                        overrides={
+                            'containerOverrides': [
+                                {
+                                    'name': 'overall_workflow',
+                                    'environment': [
+                                        {'name': 'repo_name', 'value': repo_name},
+                                        {'name': 'repo_owner', 'value': repo_owner},
+                                        {'name': 'repo_description', 'value': os.getenv("REPO_DESCRIPTION")},
+                                        {'name': 'provider', 'value': provider}
+                                    ]
+                                }
+                            ]
+                        },
+                        networkConfiguration={
+                            'awsvpcConfiguration': {
+                                'subnets': ['subnet-05cd1403c6634fc9b'],
+                                'securityGroups': ['sg-0a6053ef4e73fef20'],
+                                'assignPublicIp': 'ENABLED'
+                            }
+                        }
+                    )
+                    logger.info("Fargate task triggered successfully for high-level documentation generation.")
+            except ecs_client.exceptions.ClusterNotFoundException:
+                logger.warning(f"Fargate cluster '{cluster_name}' not found. Skipping high-level documentation task.")
+            except Exception as e:
+                logger.error(f"Error checking cluster existence: {e}")
     except Exception as task_error:
-        logger.error("Error triggering Fargate task for high-level documentation: %s", task_error, exc_info=True)
+        logger.error("Error handling Fargate task for high-level documentation: %s", task_error, exc_info=True)
+        logger.warning("Continuing without high-level documentation generation")
     # ----- End Triggering Fargate Task -----
 
     driver.close()
