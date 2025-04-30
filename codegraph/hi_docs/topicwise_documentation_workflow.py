@@ -17,13 +17,14 @@ from langgraph.graph import MessagesState
 from langchain_core.messages import merge_message_runs
 from dotenv import load_dotenv
 from codegraph.chatbot.src.bot.reflection_bot import get_bot
-from codegraph.codegraph.config import get_openai_llm, NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD
+from codegraph.codegraph.config import get_openai_llm, NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD, get_llm, get_provider_llm
 from neo4j import GraphDatabase
 
 load_dotenv()
 # Configure logging.
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
+
 
 # S3 config
 s3_bucket = os.getenv("S3_BUCKET_NAME")
@@ -77,7 +78,13 @@ class InterviewGraphBuilder:
     """Builds and manages the interview graph for topic analysis"""
 
     def __init__(self):
-        self.llm = get_openai_llm(max_tokens=4000)
+        # Get provider from environment variables
+        provider = os.getenv("PROVIDER")
+        
+        # Use small model for the interview questions/flow - simpler task
+        self.small_llm = get_provider_llm(use_large_model=False, provider=provider)
+        # Large model for complex documentation generation
+        self.large_llm = get_provider_llm(use_large_model=True, provider=provider)
         self.builder = StateGraph(InterviewState)
         self.memory = MemorySaver()
         self._setup_nodes()
@@ -122,7 +129,7 @@ class InterviewGraphBuilder:
         message_list.append(HumanMessage(content="Please ask your next question."))
 
         try:
-            question = self.llm.invoke(message_list)
+            question = self.small_llm.invoke(message_list)
 
             # Validate response
             if not question or not question.content or question.content.strip() == "":
@@ -278,7 +285,8 @@ Use markdown formatting to organize the content for easy scanning.
             HumanMessage(content=f"Use this interview transcript to write comprehensive documentation specifically optimized for AI coding tools like Cursor: {interview}")
         ]
 
-        section = self.llm.invoke(message_list)
+        # Use large model for content generation - complex reasoning task
+        section = self.large_llm.invoke(message_list)
         return {"sections": [section.content]}
 
     def _route_messages(self, state: InterviewState):
@@ -310,7 +318,12 @@ Use markdown formatting to organize the content for easy scanning.
 class TopicDocumentationWorkflow:
     def __init__(self):
         """Initialize the documentation workflow"""
-        self.llm = get_openai_llm()
+        # Get provider from environment variables
+        provider = os.getenv("PROVIDER")
+        
+        # Initialize both small and large LLMs for different complexity tasks
+        self.small_llm = get_provider_llm(use_large_model=False, provider=provider)
+        self.large_llm = get_provider_llm(use_large_model=True, provider=provider)
         self.s3_client = boto3.client("s3")
         
         # Initialize Neo4j driver
@@ -891,70 +904,61 @@ Return only your single question."""
         return formatted_text
 
     def _generate_product_requirements_section(self, topic):
-        """
-        Generate a product requirements section for the given topic in PRD style.
-        """
-        prompt = f"""
-        Based on the codebase information about topic '{topic}', generate a concise product requirements section 
-        that outlines:
+        """Generate a product requirements section for a topic using an LLM"""
+        prompt = f"""Create a section titled "Product Requirements" for the topic "{topic}".
+        The section should include:
+        1. The main purpose of this component
+        2. Key features and functionalities
+        3. Critical business rules that must be preserved
+        4. User requirements and constraints
+        5. Important edge cases that must be handled
         
-        1. Purpose: What problem does this component/module solve?
-        2. User Needs: What user needs does this address?
-        3. Functional Requirements: Key features and capabilities
-        4. Technical Requirements: Implementation constraints and dependencies
-        5. Performance Requirements: Expected performance characteristics
-        
-        Format this as a clear, structured section using markdown headings and bullet points.
+        Format the section as markdown with clear headings, bullet points, and numbered lists where appropriate.
+        Keep it concise but comprehensive, focusing on information developers need to know.
+        If you don't have specific information about this topic, create a brief placeholder section.
         """
         
-        llm_response = self.llm.invoke([HumanMessage(content=prompt)])
-        section_content = llm_response.content
+        # Use large model for final documentation output
+        llm_response = self.large_llm.invoke([HumanMessage(content=prompt)])
+        return llm_response.content
         
-        return f"## Product Requirements\n\n{section_content}\n\n"
-
     def _generate_usage_rules_section(self, topic):
-        """
-        Generate a section outlining rules and best practices for working with the topic.
-        """
-        prompt = f"""
-        Based on the codebase information about topic '{topic}', generate a clear set of rules to follow when
-        working with this component/module. Include:
+        """Generate a usage rules section for a topic using an LLM"""
+        prompt = f"""Create a section titled "Usage Rules and Guidelines" for the topic "{topic}".
+        The section should include:
+        1. How to correctly use this component in the codebase
+        2. Specific patterns or conventions that must be followed
+        3. Common pitfalls or anti-patterns to avoid
+        4. Best practices for extending or modifying this component
+        5. Any constraints or limitations developers should be aware of
         
-        1. Architectural patterns to maintain
-        2. Naming conventions
-        3. Integration points and interfaces
-        4. Common pitfalls to avoid
-        5. Testing requirements
-        
-        Format this as a clear, structured section using markdown headings and bullet points, optimized for AI coding tools.
+        Format the section as markdown with clear headings, bullet points, and numbered lists where appropriate.
+        Focus on practical guidance that would be useful to developers working with this code.
+        If you don't have specific information about this topic, create a brief placeholder section.
         """
         
-        llm_response = self.llm.invoke([HumanMessage(content=prompt)])
-        section_content = llm_response.content
+        # Use large model for final documentation output
+        llm_response = self.large_llm.invoke([HumanMessage(content=prompt)])
+        return llm_response.content
         
-        return f"## Usage Guidelines\n\n{section_content}\n\n"
-
     def _generate_codebase_integration_section(self, topic):
-        """
-        Generate a section describing how this topic fits into the overall codebase architecture.
-        """
-        prompt = f"""
-        Based on the codebase information about topic '{topic}', generate a detailed section that explains:
+        """Generate a codebase integration section for a topic using an LLM"""
+        prompt = f"""Create a section titled "Codebase Integration" for the topic "{topic}".
+        The section should include:
+        1. How this component fits into the overall system architecture
+        2. Dependencies and relationships with other components
+        3. Key interfaces and interaction points
+        4. Initialization and lifecycle information
+        5. Import/export patterns and module relationships
         
-        1. System Context: Where this component sits in the overall system architecture
-        2. Dependencies: What other components this depends on and why
-        3. Dependents: What other components depend on this and how they use it
-        4. Data Flow: How data flows to and from this component
-        5. Integration Points: Key APIs, events, or interfaces this component exposes or consumes
-        
-        Format this as a clear, structured section using markdown headings, bullet points, and if possible, 
-        describe any important architectural patterns or principles employed.
+        Format the section as markdown with clear headings, bullet points, and numbered lists where appropriate.
+        Focus on architecture and relationships rather than implementation details.
+        If you don't have specific information about this topic, create a brief placeholder section.
         """
         
-        llm_response = self.llm.invoke([HumanMessage(content=prompt)])
-        section_content = llm_response.content
-        
-        return f"## Codebase Integration\n\n{section_content}\n\n"
+        # Use large model for final documentation output
+        llm_response = self.large_llm.invoke([HumanMessage(content=prompt)])
+        return llm_response.content
 
     def _generate_file_listing(self, files):
         """
@@ -972,7 +976,8 @@ Return only your single question."""
             prompt = f"Briefly summarize the purpose and key components of {file_basename} in 20 words or less for each column."
             
             try:
-                llm_response = self.llm.invoke([HumanMessage(content=prompt)])
+                # Use small model for simple file description - less complex task
+                llm_response = self.small_llm.invoke([HumanMessage(content=prompt)])
                 file_info = llm_response.content.split("|", 1)
                 
                 if len(file_info) > 1:

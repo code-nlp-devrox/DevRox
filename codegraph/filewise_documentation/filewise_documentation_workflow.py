@@ -304,6 +304,9 @@ def main():
     repo_owner = os.getenv("REPO_OWNER")
     s3_prefix = f"{repo_owner}/{repo_name}/module"
     
+    # Get LLM provider from environment variables
+    provider = os.getenv("PROVIDER")
+    
     # Initialize S3 client
     s3_client = boto3.client('s3')
 
@@ -345,7 +348,8 @@ def main():
                         s3_client,
                         s3_bucket,
                         s3_prefix,
-                        codebase_path
+                        codebase_path,
+                        provider
                     )
                 )
 
@@ -382,7 +386,8 @@ def main():
                         'environment': [
                             {'name': 'repo_name', 'value': repo_name},
                             {'name': 'repo_owner', 'value': repo_owner},
-                            {'name': 'repo_description', 'value': os.getenv("REPO_DESCRIPTION")}
+                            {'name': 'repo_description', 'value': os.getenv("REPO_DESCRIPTION")},
+                            {'name': 'provider', 'value': provider}
                         ]
                     }
                 ]
@@ -403,7 +408,7 @@ def main():
     driver.close()
 
 
-def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codebase_path):
+def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codebase_path, provider):
     """
     Generates docs for a single file (in a worker thread), then saves them
     in Neo4j and uploads to S3.
@@ -416,6 +421,7 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
         bucket: S3 bucket name
         s3_prefix: S3 prefix for storage
         codebase_path: Path to the codebase root
+        provider: LLM provider
     """
     logger.info(f"Starting documentation generation for {file_path}")
     
@@ -433,7 +439,7 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
 
     try:
         # Run STORM workflow with language category information
-        workflow = STORMWorkflow(topic, file_path, language_category=language_category)
+        workflow = STORMWorkflow(topic, file_path, language_category=language_category, provider=provider)
         reports = workflow.run()
         
         # Extract both types of reports depending on run() output format

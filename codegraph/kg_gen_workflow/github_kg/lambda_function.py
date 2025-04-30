@@ -116,6 +116,9 @@ def lambda_handler(event, context):
     # Get language parameter - default to 'python' if not specified
     language = user_data.get('language', 'python').lower()
     
+    # Get LLM provider parameter - default to the system default if not specified
+    provider = user_data.get('provider', None)
+    
     # JavaScript specific parameters
     max_workers = user_data.get('max_workers', 10)
     debug_imports = user_data.get('debug_imports', False)
@@ -290,7 +293,8 @@ def lambda_handler(event, context):
                                 {'name': 'REPO_NAME', 'value': repo_name},
                                 {'name': 'REPO_OWNER', 'value': repo_owner},
                                 {'name': 'REPO_DESCRIPTION', 'value': repo_description},
-                                {'name': 'LANGUAGE', 'value': language}
+                                {'name': 'LANGUAGE', 'value': language},
+                                {'name': 'PROVIDER', 'value': provider}
                             ]
                         }
                     ]

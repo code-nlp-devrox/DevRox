@@ -30,11 +30,15 @@ DEFAULT_LLM_PROVIDER = os.getenv("DEFAULT_LLM_PROVIDER", "anthropic").lower()
 
 # Default LLM configuration for Anthropic Claude
 DEFAULT_CLAUDE_MODEL = "claude-3-5-sonnet-20240620"
+CLAUDE_SMALL_MODEL = "claude-3-7-sonnet-20250219"
+CLAUDE_LARGE_MODEL = "claude-3-7-sonnet-20250219"
 DEFAULT_CLAUDE_TEMPERATURE = 0
 DEFAULT_CLAUDE_MAX_TOKENS = 8000
 
 # Default LLM configuration for OpenAI
 DEFAULT_OPENAI_MODEL = "gpt-4.1-mini"
+OPENAI_SMALL_MODEL = "gpt-4.1-mini"
+OPENAI_LARGE_MODEL = "gpt-4.1"
 DEFAULT_OPENAI_TEMPERATURE = 0
 DEFAULT_OPENAI_MAX_TOKENS = None
 DEFAULT_OPENAI_TIMEOUT = None
@@ -42,6 +46,8 @@ DEFAULT_OPENAI_MAX_RETRIES = 2
 
 # Default LLM configuration for Google Gemini
 DEFAULT_GEMINI_MODEL = "gemini-2.0-flash-001"
+GEMINI_SMALL_MODEL = "gemini-2.5-pro-preview-03-25"
+GEMINI_LARGE_MODEL = "gemini-2.5-flash-preview-04-17"
 DEFAULT_GEMINI_TEMPERATURE = 0
 DEFAULT_GEMINI_MAX_TOKENS = None
 DEFAULT_GEMINI_TIMEOUT = None
@@ -188,7 +194,7 @@ def get_model_name(llm):
     else:
         return "Unknown model"
 
-def get_llm(model_name=None, temperature=None, max_tokens=None, provider=None, **kwargs):
+def get_llm(model_name=None, temperature=None, max_tokens=None, provider=None, use_large_model=False, **kwargs):
     """
     Unified LLM factory function that creates and returns an LLM instance based on the specified
     provider or the default provider from environment variables.
@@ -198,6 +204,7 @@ def get_llm(model_name=None, temperature=None, max_tokens=None, provider=None, *
         temperature (float): The temperature parameter for generation (0-1)
         max_tokens (int): The maximum number of tokens to generate
         provider (str): 'anthropic', 'openai', or 'google' to specify which provider to use
+        use_large_model (bool): Whether to use the large model variant
         **kwargs: Additional keyword arguments to pass to the specific provider's function
         
     Returns:
@@ -208,29 +215,32 @@ def get_llm(model_name=None, temperature=None, max_tokens=None, provider=None, *
     
     if provider == "anthropic":
         return get_claude_llm(
-            model_name=model_name or DEFAULT_CLAUDE_MODEL,
+            model_name=model_name,
             temperature=temperature if temperature is not None else DEFAULT_CLAUDE_TEMPERATURE,
             max_tokens=max_tokens or DEFAULT_CLAUDE_MAX_TOKENS,
+            use_large_model=use_large_model,
             **kwargs
         )
     elif provider == "openai":
         return get_openai_llm(
-            model_name=model_name or DEFAULT_OPENAI_MODEL,
+            model_name=model_name,
             temperature=temperature if temperature is not None else DEFAULT_OPENAI_TEMPERATURE,
             max_tokens=max_tokens,  # allow None as valid value
+            use_large_model=use_large_model,
             **kwargs
         )
     elif provider == "google":
         return get_gemini_llm(
-            model_name=model_name or DEFAULT_GEMINI_MODEL,
+            model_name=model_name,
             temperature=temperature if temperature is not None else DEFAULT_GEMINI_TEMPERATURE,
             max_tokens=max_tokens,  # allow None as valid value
+            use_large_model=use_large_model,
             **kwargs
         )
     else:
         raise ValueError(f"Unsupported LLM provider: {provider}. Use 'anthropic', 'openai', or 'google'.")
 
-def get_claude_llm(model_name=DEFAULT_CLAUDE_MODEL, temperature=DEFAULT_CLAUDE_TEMPERATURE, max_tokens=DEFAULT_CLAUDE_MAX_TOKENS):
+def get_claude_llm(model_name=None, temperature=DEFAULT_CLAUDE_TEMPERATURE, max_tokens=DEFAULT_CLAUDE_MAX_TOKENS, use_large_model=False):
     """
     Creates and returns a configured ChatAnthropic instance with the specified parameters.
     
@@ -238,10 +248,16 @@ def get_claude_llm(model_name=DEFAULT_CLAUDE_MODEL, temperature=DEFAULT_CLAUDE_T
         model_name (str): The name of the Claude model to use
         temperature (float): The temperature parameter for generation (0-1)
         max_tokens (int): The maximum number of tokens to generate
+        use_large_model (bool): Whether to use the large model variant
         
     Returns:
         ChatAnthropic: A configured ChatAnthropic instance
     """
+    # If model_name is explicitly provided, use it
+    # Otherwise, select based on use_large_model parameter
+    if model_name is None:
+        model_name = CLAUDE_LARGE_MODEL if use_large_model else CLAUDE_SMALL_MODEL
+    
     return ChatAnthropic(
         model=model_name,
         temperature=temperature,
@@ -249,14 +265,15 @@ def get_claude_llm(model_name=DEFAULT_CLAUDE_MODEL, temperature=DEFAULT_CLAUDE_T
     )
 
 def get_openai_llm(
-    model_name=DEFAULT_OPENAI_MODEL, 
+    model_name=None, 
     temperature=DEFAULT_OPENAI_TEMPERATURE, 
     max_tokens=DEFAULT_OPENAI_MAX_TOKENS,
     timeout=DEFAULT_OPENAI_TIMEOUT,
     max_retries=DEFAULT_OPENAI_MAX_RETRIES,
     api_key=None,
     base_url=None,
-    organization=None
+    organization=None,
+    use_large_model=False
 ):
     """
     Creates and returns a configured ChatOpenAI instance with the specified parameters.
@@ -270,10 +287,16 @@ def get_openai_llm(
         api_key (str): OpenAI API key (defaults to environment variable if None)
         base_url (str): Custom base URL for API calls
         organization (str): OpenAI organization ID
+        use_large_model (bool): Whether to use the large model variant
         
     Returns:
         ChatOpenAI: A configured ChatOpenAI instance
     """
+    # If model_name is explicitly provided, use it
+    # Otherwise, select based on use_large_model parameter
+    if model_name is None:
+        model_name = OPENAI_LARGE_MODEL if use_large_model else OPENAI_SMALL_MODEL
+    
     kwargs = {
         "model": model_name,
         "temperature": temperature,
@@ -293,12 +316,13 @@ def get_openai_llm(
     return ChatOpenAI(**kwargs)
 
 def get_gemini_llm(
-    model_name=DEFAULT_GEMINI_MODEL, 
+    model_name=None, 
     temperature=DEFAULT_GEMINI_TEMPERATURE, 
     max_tokens=DEFAULT_GEMINI_MAX_TOKENS,
     timeout=DEFAULT_GEMINI_TIMEOUT,
     max_retries=DEFAULT_GEMINI_MAX_RETRIES,
-    api_key=None
+    api_key=None,
+    use_large_model=False
 ):
     """
     Creates and returns a configured ChatGoogleGenerativeAI instance with the specified parameters.
@@ -310,10 +334,16 @@ def get_gemini_llm(
         timeout (int): Timeout in seconds for the API call
         max_retries (int): Maximum number of retries for failed API calls
         api_key (str): Google API key (defaults to environment variable if None)
+        use_large_model (bool): Whether to use the large model variant
         
     Returns:
         ChatGoogleGenerativeAI: A configured ChatGoogleGenerativeAI instance
     """
+    # If model_name is explicitly provided, use it
+    # Otherwise, select based on use_large_model parameter
+    if model_name is None:
+        model_name = GEMINI_LARGE_MODEL if use_large_model else GEMINI_SMALL_MODEL
+    
     kwargs = {
         "model": model_name,
         "temperature": temperature,
@@ -330,6 +360,47 @@ def get_gemini_llm(
         kwargs["google_api_key"] = api_key
     
     return ChatGoogleGenerativeAI(**kwargs)
+
+def get_provider_llm(use_large_model=False, temperature=0, max_tokens=8000):
+    """
+    Get the appropriate LLM based on the PROVIDER environment variable.
+    A centralized function that can be used throughout the codebase.
+    
+    Note on usage pattern:
+    For applications that make frequent LLM calls, it's recommended to initialize
+    both small and large models at startup and use them appropriately:
+    
+    ```python
+    # Initialize both models
+    small_llm = get_provider_llm(use_large_model=False)
+    large_llm = get_provider_llm(use_large_model=True)
+    
+    # Use small LLM for simple tasks
+    simple_response = small_llm.invoke(simple_prompt)
+    
+    # Use large LLM for complex reasoning
+    complex_response = large_llm.invoke(complex_prompt)
+    ```
+    
+    Args:
+        use_large_model (bool): Whether to use the large model variant. 
+                               Use small models for routine tasks and large models
+                               when complex reasoning is required, such as for final 
+                               documentation output or complex chatbot responses.
+        temperature (float): Temperature for generation (0-1)
+        max_tokens (int): Maximum tokens to generate
+        
+    Returns:
+        A configured LLM instance (ChatAnthropic, ChatOpenAI, or ChatGoogleGenerativeAI)
+    """
+    provider = os.getenv("PROVIDER", DEFAULT_LLM_PROVIDER).lower()
+    
+    return get_llm(
+        provider=provider,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        use_large_model=use_large_model
+    )
 
 # A detailed schema of the KG
 SCHEMA_INFO = """

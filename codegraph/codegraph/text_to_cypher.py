@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from neo4j import GraphDatabase
 from neo4j.exceptions import Neo4jError
 from langchain_core.messages import AIMessage, SystemMessage, HumanMessage
-from .config import get_openai_llm, get_schema_info
+from .config import get_openai_llm, get_schema_info, get_llm, get_provider_llm
 from langchain_core.tools import tool
 
 logging.basicConfig(level=logging.INFO)
@@ -39,7 +39,9 @@ class CypherQueryGenerator:
             logger.error(f"Failed to initialize Neo4j connection: {e}")
             raise
 
-        self.llm = get_openai_llm(max_tokens=4000)
+        # Initialize both small and large LLMs for different complexity tasks
+        self.small_llm = get_provider_llm(use_large_model=False)
+        self.large_llm = get_provider_llm(use_large_model=True)
 
         # Set the maximum token limit for results
         self.max_tokens = max_tokens
@@ -76,7 +78,7 @@ Generate a Cypher query that:
 Return only the Cypher query, no explanations."""
 
         try:
-            response = self.llm.invoke([
+            response = self.small_llm.invoke([
                 SystemMessage(content=system_prompt),
                 HumanMessage(content=query)
             ])

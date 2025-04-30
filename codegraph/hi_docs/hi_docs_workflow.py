@@ -4,7 +4,7 @@ import boto3
 import os
 from langgraph.graph import START, END, StateGraph
 from langchain_anthropic import ChatAnthropic
-from codegraph.codegraph.config import get_openai_llm
+from codegraph.codegraph.config import get_openai_llm, get_llm, get_provider_llm
 from dotenv import load_dotenv
 
 # Import the node functions and the DocumentationState
@@ -58,7 +58,7 @@ def load_language_info():
 
 
 class DocumentationWorkflow:
-    def __init__(self, repo_description: str = "", batch_token_limit: int = 100000, language_info: dict = None):
+    def __init__(self, repo_description: str = "", batch_token_limit: int = 100000, language_info: dict = None, provider: str = None):
         """
         Initialize the high-level documentation workflow.
         
@@ -78,9 +78,12 @@ class DocumentationWorkflow:
             repo_description: Description of the repository
             batch_token_limit: Token limit for processing batches
             language_info: Optional language information dict. If None, will be loaded from environment
+            provider: LLM provider to use (anthropic, openai, google, or None to use default)
         """
         # Set up the LLM and driver
-        self.llm = get_openai_llm()
+        # Initialize both small and large LLMs for different complexity tasks
+        self.small_llm = get_provider_llm(use_large_model=False, provider=provider)
+        self.large_llm = get_provider_llm(use_large_model=True, provider=provider)
         from neo4j import GraphDatabase
         from codegraph.codegraph.config import NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD
         self.driver = GraphDatabase.driver(
@@ -153,7 +156,7 @@ class DocumentationWorkflow:
 
         initial_state: DocumentationState = {
             "driver": self.driver,
-            "llm": self.llm,
+            "llm": self.small_llm,
             "batch_token_limit": self.batch_token_limit,
             "repo_description": self.repo_description,
             "timestamp": self.timestamp,
@@ -203,18 +206,29 @@ class DocumentationWorkflow:
         self.driver.close()
 
 
-def trigger_topicwise_documentation(repo_name, repo_owner):
+def trigger_topicwise_documentation(repo_name, repo_owner, provider=None):
     """
     Trigger the topicwise documentation Fargate task.
     
     Args:
         repo_name: Name of the repository
         repo_owner: Owner of the repository
+        provider: LLM provider to use
     """
     logger.info("Triggering topicwise documentation Fargate task")
     
     ecs_client = boto3.client('ecs')
     try:
+        # Setup environment variables for the Fargate task
+        env_vars = [
+            {'name': 'REPO_NAME', 'value': repo_name},
+            {'name': 'REPO_OWNER', 'value': repo_owner}
+        ]
+        
+        # Add provider if it's specified
+        if provider:
+            env_vars.append({'name': 'PROVIDER', 'value': provider})
+            
         # Trigger the task without needing to capture its output
         ecs_client.run_task(
             cluster='topicwise-documentation-cluster',
@@ -225,10 +239,7 @@ def trigger_topicwise_documentation(repo_name, repo_owner):
                 'containerOverrides': [
                     {
                         'name': 'topicwise_documentation',
-                        'environment': [
-                            {'name': 'REPO_NAME', 'value': repo_name},
-                            {'name': 'REPO_OWNER', 'value': repo_owner}
-                        ]
+                        'environment': env_vars
                     }
                 ]
             },
@@ -253,19 +264,20 @@ if __name__ == "__main__":
     repo_name = os.getenv("REPO_NAME", "")
     repo_owner = os.getenv("REPO_OWNER", "")
     repo_description = os.getenv("REPO_DESCRIPTION", "")
+    provider = os.getenv("PROVIDER")
     
     if not repo_name or not repo_owner:
         logger.error("REPO_NAME and REPO_OWNER environment variables must be set")
         exit(1)
     
     # Create and run the documentation workflow
-    workflow = DocumentationWorkflow(repo_description=repo_description)
+    workflow = DocumentationWorkflow(repo_description=repo_description, provider=provider)
     try:
         final_state = workflow.run()
         print("Documentation workflow completed successfully!")
         
         # After high-level documentation is complete, trigger topicwise documentation
-        trigger_topicwise_documentation(repo_name, repo_owner)
+        trigger_topicwise_documentation(repo_name, repo_owner, provider)
     except Exception as e:
         print(f"Error during documentation workflow: {e}")
     finally:

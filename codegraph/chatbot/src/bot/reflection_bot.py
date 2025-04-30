@@ -11,7 +11,7 @@ from langchain_core.messages import BaseMessage, HumanMessage, AIMessage
 from langgraph.graph import START, END, StateGraph
 
 # Import your KG schema and cypher conversion function
-from codegraph.codegraph.config import SCHEMA_INFO, JS_TS_SCHEMA_INFO, NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD, get_openai_llm, get_schema_info
+from codegraph.codegraph.config import SCHEMA_INFO, JS_TS_SCHEMA_INFO, NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD, get_openai_llm, get_schema_info, get_llm, get_provider_llm
 from codegraph.codegraph.text_to_cypher import text_to_cypher
 
 from pinecone import Pinecone, ServerlessSpec
@@ -78,15 +78,13 @@ def trim_state(state: AgentState) -> AgentState:
 class ReflectionBot:
     def __init__(
             self,
-            big_model_name: str = "gpt-4.1",
-            small_model_name: str = "gpt-4.1-mini",
             temperature: float = 0,
             max_tokens: int = 8000,
             timeout_seconds: int = 30
     ):
-        self.big_llm = get_openai_llm(model_name=big_model_name, temperature=temperature, max_tokens=max_tokens)
-        self.small_llm = get_openai_llm(model_name=small_model_name, temperature=temperature, max_tokens=max_tokens)
-        self.cypher_engine = CypherSearchEngine(self.big_llm)
+        self.big_llm = get_provider_llm(use_large_model=True)
+        self.small_llm = get_provider_llm(use_large_model=False)
+        self.cypher_engine = CypherSearchEngine(self.small_llm)
         self.vector_engine = CodeVectorSearchEngine()
         self.bm25_engine = BM25SearchEngine()  # Initialize the BM25 search engine
         self.timeout_seconds = timeout_seconds
@@ -160,6 +158,7 @@ class ReflectionBot:
         """
         After deduplication, filter results to keep only those necessary to answer the query.
         Uses an LLM to evaluate relevance and importance of each result and rank them accordingly.
+        Optimizes token usage by chunking large result sets.
         """
         try:
             # Get the last message which should contain the fused search results
@@ -212,139 +211,61 @@ class ReflectionBot:
                 logger.info("Too few results to filter, keeping all")
                 return state
 
-            # Use LLM to evaluate the relevance of each result to the query
-            relevance_prompt = f"""
-    You are an expert code analyst helping filter search results for code analysis.
+            # Process result chunks to avoid token limits
+            max_chunk_size = 5  # Process at most 5 results at a time
+            chunks = [results[i:i+max_chunk_size] for i in range(0, len(results), max_chunk_size)]
+            all_scored_results = []
+            
+            logger.info(f"Processing {len(chunks)} chunks of results")
+            
+            for chunk_idx, chunk in enumerate(chunks):
+                # Prepare a relevance prompt for just this chunk
+                relevance_prompt = f"""
+You are an expert code analyst helping filter search results for code analysis.
 
-    Original query: {original_query}
+Original query: {original_query}
 
-    I have {len(results)} code search results. For each result, evaluate its relevance and 
-    necessity for answering the query on a scale of 0-10:
-    - 10: Essential, directly answers the query
-    - 7-9: Very relevant, provides important context
-    - 4-6: Somewhat relevant, provides supplementary information
-    - 0-3: Not relevant or redundant
+I have {len(chunk)} code search results. For each result, evaluate its relevance and 
+necessity for answering the query on a scale of 0-10:
+- 10: Essential, directly answers the query
+- 7-9: Very relevant, provides important context
+- 4-6: Somewhat relevant, provides supplementary information
+- 0-3: Not relevant or redundant
 
-    For each result, respond with ONLY a number (0-10) followed by a one-sentence explanation.
-    Use EXACTLY this format for each result, one per line:
-    RESULT #: SCORE - EXPLANATION
+For each result, respond with ONLY a number (0-10) followed by a one-sentence explanation.
+Use EXACTLY this format for each result, one per line:
+RESULT #: SCORE - EXPLANATION
 
-    For example:
-    RESULT 1: 8 - Contains the main implementation that answers the query.
-    RESULT 2: 3 - Tangentially related but not necessary for answering.
+For example:
+RESULT 1: 8 - Contains the main implementation that answers the query.
+RESULT 2: 3 - Tangentially related but not necessary for answering.
 
-    Here are the results to evaluate:
+Here are the results to evaluate:
 
-    """
-            # Add each result with a separator to make it clear
-            for i, result in enumerate(results):
-                # Truncate very long results to avoid token limits
-                content = result["content"]
-                if len(content) > 1500:
-                    content = content[:1500] + "... [content truncated]"
-                relevance_prompt += f"\n--- RESULT {i + 1} ---\n{content}\n--- END RESULT {i + 1} ---\n"
+"""
+                # Add each result in this chunk with a separator
+                for i, result in enumerate(chunk):
+                    # Truncate very long results more aggressively to avoid token limits
+                    content = result["content"]
+                    if len(content) > 1000:  # Reduced from 1500
+                        content = content[:1000] + "... [content truncated]"
+                    relevance_prompt += f"\n--- RESULT {i + 1} ---\n{content}\n--- END RESULT {i + 1} ---\n"
 
-            logger.info("Sending results to LLM for relevance evaluation")
-            relevance_response = self.big_llm.invoke(relevance_prompt)
-            logger.info(f"LLM relevance response: {relevance_response.content}")
-
-            # Parse the response to get relevance scores
-            scored_results = []
-
-            # Multiple regex patterns to catch different formats
-            patterns = [
-                r'RESULT\s+(\d+):\s*(\d+(?:\.\d+)?)\s*-\s*(.*)',  # RESULT #: SCORE - EXPLANATION
-                r'Result\s+(\d+):\s*(\d+(?:\.\d+)?)\s*-\s*(.*)',  # Result #: SCORE - EXPLANATION
-                r'\[?(\d+)\]?:\s*(\d+(?:\.\d+)?)\s*-\s*(.*)',  # [#]: SCORE - EXPLANATION or #: SCORE - EXPLANATION
-                r'(\d+)[\.:\)]\s*(\d+(?:\.\d+)?)\s*-\s*(.*)'  # #. SCORE - EXPLANATION or #: SCORE - EXPLANATION
-            ]
-
-            # Try to parse results with any of the patterns
-            found_scores = False
-            for pattern in patterns:
-                score_pattern = re.compile(pattern, re.IGNORECASE)
-                matches = score_pattern.findall(relevance_response.content)
-
-                if matches:
-                    found_scores = True
-                    logger.info(f"Found {len(matches)} scores using pattern: {pattern}")
-
-                    for match in matches:
-                        try:
-                            result_id = int(match[0]) - 1  # Convert to 0-based index
-                            score = float(match[1])
-                            explanation = match[2].strip()
-
-                            if 0 <= result_id < len(results):
-                                scored_results.append({
-                                    "original_id": result_id,
-                                    "result": results[result_id],
-                                    "score": score,
-                                    "explanation": explanation
-                                })
-                                logger.info(f"Scored Result {result_id + 1}: {score}/10 - {explanation}")
-                            else:
-                                logger.warning(f"Invalid result ID {result_id + 1} in relevance scoring")
-                        except (ValueError, IndexError) as e:
-                            logger.error(f"Error parsing relevance score: {e}")
-
-                    # If we found scores with this pattern, no need to try others
-                    break
-
-            # If structured approach fails, attempt to extract scores line by line
-            if not found_scores:
-                logger.warning("Could not parse scores using regex patterns, trying line-by-line")
-                for line in relevance_response.content.strip().split('\n'):
-                    # Try to find lines with result numbers and scores
-                    if 'result' in line.lower() and ':' in line and '-' in line:
-                        try:
-                            # Extract result number
-                            result_part = line.lower().split('result')[1].split(':')[0].strip()
-                            result_id = int(''.join(filter(str.isdigit, result_part))) - 1
-
-                            # Extract score
-                            score_part = line.split(':')[1].split('-')[0].strip()
-                            score = float(''.join(filter(lambda x: x.isdigit() or x == '.', score_part)))
-
-                            # Extract explanation
-                            explanation = line.split('-', 1)[1].strip() if '-' in line else ""
-
-                            if 0 <= result_id < len(results):
-                                scored_results.append({
-                                    "original_id": result_id,
-                                    "result": results[result_id],
-                                    "score": score,
-                                    "explanation": explanation
-                                })
-                                logger.info(f"Scored Result {result_id + 1}: {score}/10 - {explanation}")
-                                found_scores = True
-                            else:
-                                logger.warning(f"Invalid result ID {result_id + 1} in relevance scoring")
-                        except (ValueError, IndexError) as e:
-                            logger.error(f"Error parsing line '{line}': {e}")
-
-            # If we still couldn't parse any scores, use a backup approach
-            if not scored_results:
-                logger.warning("Could not parse relevance scores using any method, using fallback approach")
-                # Assign decreasing scores based on original order
-                for i, result in enumerate(results):
-                    score = max(10 - i, 3)  # Score from 10 down to 3
-                    scored_results.append({
-                        "original_id": i,
-                        "result": result,
-                        "score": score,
-                        "explanation": "Score assigned by fallback method"
-                    })
-
-                logger.info("Applied fallback scoring to all results")
-
-            # Sort by relevance score (descending)
-            scored_results.sort(key=lambda x: x["score"], reverse=True)
+                logger.info(f"Evaluating relevance for chunk {chunk_idx+1}/{len(chunks)}")
+                # Use small LLM to evaluate relevance - this is a high token usage operation
+                relevance_response = self.small_llm.invoke(relevance_prompt)
+                
+                # Parse the response
+                scored_chunk = self._parse_relevance_scores(relevance_response.content, chunk)
+                all_scored_results.extend(scored_chunk)
+            
+            # Sort all results by relevance score
+            all_scored_results.sort(key=lambda x: x["score"], reverse=True)
 
             # Keep only results with score >= 4, or at least top 3 results if all scores are low
-            filtered_results = [r for r in scored_results if r["score"] >= 4]
-            if len(filtered_results) < 3 and scored_results:
-                filtered_results = scored_results[:min(3, len(scored_results))]
+            filtered_results = [r for r in all_scored_results if r["score"] >= 4]
+            if len(filtered_results) < 3 and all_scored_results:
+                filtered_results = all_scored_results[:min(3, len(all_scored_results))]
 
             logger.info(f"Filtered to {len(filtered_results)} relevant results from {len(results)} total")
 
@@ -380,6 +301,99 @@ class ReflectionBot:
             logger.error(f"Error filtering relevant results: {e}", exc_info=True)
             # On error, just return the original state
             return state
+
+    def _parse_relevance_scores(self, response_content, results):
+        """Helper method to parse relevance scores from LLM response"""
+        scored_results = []
+        
+        # Multiple regex patterns to catch different formats
+        patterns = [
+            r'RESULT\s+(\d+):\s*(\d+(?:\.\d+)?)\s*-\s*(.*)',  # RESULT #: SCORE - EXPLANATION
+            r'Result\s+(\d+):\s*(\d+(?:\.\d+)?)\s*-\s*(.*)',  # Result #: SCORE - EXPLANATION
+            r'\[?(\d+)\]?:\s*(\d+(?:\.\d+)?)\s*-\s*(.*)',     # [#]: SCORE - EXPLANATION or #: SCORE - EXPLANATION
+            r'(\d+)[\.:\)]\s*(\d+(?:\.\d+)?)\s*-\s*(.*)'      # #. SCORE - EXPLANATION or #: SCORE - EXPLANATION
+        ]
+
+        # Try to parse results with any of the patterns
+        found_scores = False
+        for pattern in patterns:
+            score_pattern = re.compile(pattern, re.IGNORECASE)
+            matches = score_pattern.findall(response_content)
+
+            if matches:
+                found_scores = True
+                logger.info(f"Found {len(matches)} scores using pattern: {pattern}")
+
+                for match in matches:
+                    try:
+                        result_id = int(match[0]) - 1  # Convert to 0-based index
+                        score = float(match[1])
+                        explanation = match[2].strip()
+
+                        if 0 <= result_id < len(results):
+                            scored_results.append({
+                                "original_id": result_id,
+                                "result": results[result_id],
+                                "score": score,
+                                "explanation": explanation
+                            })
+                            logger.debug(f"Scored Result {result_id + 1}: {score}/10 - {explanation}")
+                        else:
+                            logger.warning(f"Invalid result ID {result_id + 1} in relevance scoring")
+                    except (ValueError, IndexError) as e:
+                        logger.error(f"Error parsing relevance score: {e}")
+
+                # If we found scores with this pattern, no need to try others
+                break
+
+        # If structured approach fails, attempt to extract scores line by line
+        if not found_scores:
+            logger.warning("Could not parse scores using regex patterns, trying line-by-line")
+            for line in response_content.strip().split('\n'):
+                # Try to find lines with result numbers and scores
+                if 'result' in line.lower() and ':' in line and '-' in line:
+                    try:
+                        # Extract result number
+                        result_part = line.lower().split('result')[1].split(':')[0].strip()
+                        result_id = int(''.join(filter(str.isdigit, result_part))) - 1
+
+                        # Extract score
+                        score_part = line.split(':')[1].split('-')[0].strip()
+                        score = float(''.join(filter(lambda x: x.isdigit() or x == '.', score_part)))
+
+                        # Extract explanation
+                        explanation = line.split('-', 1)[1].strip() if '-' in line else ""
+
+                        if 0 <= result_id < len(results):
+                            scored_results.append({
+                                "original_id": result_id,
+                                "result": results[result_id],
+                                "score": score,
+                                "explanation": explanation
+                            })
+                            logger.debug(f"Scored Result {result_id + 1}: {score}/10 - {explanation}")
+                            found_scores = True
+                        else:
+                            logger.warning(f"Invalid result ID {result_id + 1} in relevance scoring")
+                    except (ValueError, IndexError) as e:
+                        logger.error(f"Error parsing line '{line}': {e}")
+
+        # If we still couldn't parse any scores, use a backup approach
+        if not scored_results:
+            logger.warning("Could not parse relevance scores using any method, using fallback approach")
+            # Assign decreasing scores based on original order
+            for i, result in enumerate(results):
+                score = max(10 - i, 3)  # Score from 10 down to 3
+                scored_results.append({
+                    "original_id": i,
+                    "result": result,
+                    "score": score,
+                    "explanation": "Score assigned by fallback method"
+                })
+
+            logger.info("Applied fallback scoring to all results")
+            
+        return scored_results
 
     def _should_continue(self, state: AgentState) -> Union[
         Literal["initial"], Literal["refine_response"], Literal["error_fallback"]]:
@@ -877,43 +891,136 @@ Provide an outline in bullet points of the key aspects of the code that need to 
             return new_state
 
     def _refine_response(self, state: AgentState) -> AgentState:
-        trimmed_state = trim_state(state)  # Use the trimmed state for refining
-
+        """
+        Refine the results into a final answer, possibly using multiple results and reasoning.
+        This is a preparation step before generating the final response.
+        Uses small LLM to process and summarize code contexts before the final response generation.
+        """
         try:
-            query = trimmed_state["original_query"]
-            messages = trimmed_state["messages"]
+            query = state["original_query"]
+            search_results = state["search_results"]
 
-            # Find the most recent AI message for context
-            ai_messages = [m for m in messages if isinstance(m, AIMessage)]
-            context = ai_messages[-1].content if ai_messages else "No previous response available."
+            # Prepare context including both Cypher and Vector search results
+            code_contexts = []
+            sources = []
+            
+            # Group results by type to avoid repetition
+            for result in search_results:
+                result_type = result.get("type", "unknown")
+                result_data = result.get("data", {})
+                
+                # Skip error results
+                if "error" in result_type:
+                    continue
+                    
+                content = result_data.get("content", "")
+                source = result_data.get("source", "unknown")
+                
+                if content and len(content.strip()) > 0:
+                    # Avoid duplicates by checking if source is already included
+                    if source not in sources:
+                        # Truncate very long contents
+                        if len(content) > 3000:
+                            content = content[:3000] + "... [content truncated]"
+                        code_contexts.append(f"From {source}:\n{content}")
+                        sources.append(source)
 
-            refinement_prompt = f"""
-Extract and refine the comprehensive answer about the codebase from the previous response.
-Remove all self-reflection, commentary, or evaluation details. Only keep information that helps answer the user query: {query}
-Return only the answer to the user query formatted in markdown format.
-
-Previous response:
-{context}
-"""
-            response = self.small_llm.invoke(refinement_prompt)
-
-            # Create a new state with the refined response
-            new_state = state.copy()
-            new_state["messages"] = [HumanMessage(content=query), AIMessage(content=response.content)]
-            return new_state
-
-        except Exception as e:
-            logger.error(f"Error refining response: {e}")
-            new_state = state.copy()
-            # Use the latest AI message if available, otherwise create a generic response
-            ai_messages = [m for m in state["messages"] if isinstance(m, AIMessage)]
-            if ai_messages:
-                content = ai_messages[-1].content
+            # Get the appropriate schema using the centralized function
+            schema_info = get_schema_info()
+            
+            # Check if we need to chunk the context due to large size
+            MAX_CONTEXT_SIZE = 15000  # Characters, not tokens, but a good approximation
+            total_context_size = sum(len(ctx) for ctx in code_contexts)
+            
+            if total_context_size > MAX_CONTEXT_SIZE:
+                logger.info(f"Context size ({total_context_size} chars) exceeds limit, chunking and summarizing")
+                summarized_context = self._summarize_chunked_context(code_contexts, query, schema_info)
             else:
-                content = f"Error refining response: {str(e)}. Please try a more specific query."
-
-            new_state["messages"] = [HumanMessage(content=query), AIMessage(content=content)]
+                # No need to chunk, just join
+                summarized_context = "\n\n".join(code_contexts)
+            
+            # Create a new state with the prepared context
+            new_state = state.copy()
+            new_state["prepared_context"] = summarized_context
+            new_state["schema_info"] = schema_info  # Store schema info for generate_response
             return new_state
+            
+        except Exception as e:
+            logger.error(f"Error in response refinement: {e}", exc_info=True)
+            return state
+            
+    def _summarize_chunked_context(self, code_contexts, query, schema_info):
+        """
+        Summarize large context by processing it in chunks.
+        Returns a consolidated context that fits within token limits.
+        """
+        if not code_contexts:
+            return ""
+            
+        # Split contexts into manageable chunks
+        MAX_CHUNK_SIZE = 3  # Process 3 context blocks at a time
+        chunks = [code_contexts[i:i+MAX_CHUNK_SIZE] for i in range(0, len(code_contexts), MAX_CHUNK_SIZE)]
+        
+        logger.info(f"Summarizing {len(code_contexts)} context blocks in {len(chunks)} chunks")
+        chunk_summaries = []
+        
+        for i, chunk in enumerate(chunks):
+            joined_chunk = "\n\n".join(chunk)
+            
+            # Prepare prompt for summarizing this chunk
+            prompt = f"""You are analyzing code for a query and need to extract the most relevant information.
+
+Query: {query}
+
+Code context (chunk {i+1}/{len(chunks)}):
+{joined_chunk}
+
+Extract and summarize the most important information from this code context that helps answer the query.
+Focus on:
+1. Key functions, classes, or code snippets directly related to the query
+2. Important variable definitions or data structures
+3. Logic flows or algorithms that address the query
+
+Be concise but precise. Keep code snippets intact when they're directly relevant.
+"""
+            
+            # Process this chunk with the small LLM
+            try:
+                summary_response = self.small_llm.invoke(prompt)
+                chunk_summaries.append(summary_response.content)
+                logger.info(f"Successfully summarized chunk {i+1}/{len(chunks)}")
+            except Exception as e:
+                logger.error(f"Error summarizing chunk {i+1}: {e}")
+                # Fall back to using a portion of the original chunk
+                fallback_summary = joined_chunk[:2000] + "... [truncated]"
+                chunk_summaries.append(fallback_summary)
+        
+        # Combine all summarized chunks
+        combined_summary = "\n\n".join(chunk_summaries)
+        
+        # If combined summary is still too large, do a final condensation
+        if len(combined_summary) > 25000:  # Still too large
+            logger.info("Combined summaries still too large, performing final condensation")
+            final_prompt = f"""You are consolidating multiple code summaries to answer this query:
+
+Query: {query}
+
+The following are summaries of different parts of the codebase:
+
+{combined_summary[:20000]}
+
+Create a final consolidated summary that captures the most important information to answer the query.
+Focus on concrete code details, keeping the most relevant code snippets intact.
+"""
+            try:
+                final_response = self.small_llm.invoke(final_prompt)
+                return final_response.content
+            except Exception as e:
+                logger.error(f"Error in final summary condensation: {e}")
+                # Fall back to truncation
+                return combined_summary[:25000] + "... [content truncated]"
+        
+        return combined_summary
 
     def _generate_response(self, state: AgentState) -> AgentState:
         trimmed_state = trim_state(state)  # Use the trimmed state for generating response

@@ -9,7 +9,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, AnyM
 from langgraph.graph import MessagesState
 from langchain_core.messages import merge_message_runs
 from codegraph.chatbot.src.bot.reflection_bot import get_bot
-from codegraph.codegraph.config import get_openai_llm, get_language_type
+from codegraph.codegraph.config import get_openai_llm, get_language_type, get_llm, get_provider_llm
 from neo4j import GraphDatabase
 import os
 import re
@@ -217,7 +217,7 @@ Use markdown formatting with headings, lists, and code blocks where appropriate.
 
 
 class STORMWorkflow:
-    def __init__(self, topic, file_path, language_category=None):
+    def __init__(self, topic, file_path, language_category=None, provider=None):
         """
         Initialize the STORM workflow.
         
@@ -225,12 +225,15 @@ class STORMWorkflow:
             topic: The topic to focus on
             file_path: Path to the file to analyze
             language_category: Language category of the file (python, javascript, or unknown)
+            provider: LLM provider to use (anthropic, openai, google, or None to use default)
         """
         self.topic = topic
         self.file_path = file_path
         self.language_category = language_category
         self.thread = {"configurable": {"thread_id": "my-thread", "recursion_limit": 10000}}
-        self.llm = get_openai_llm()
+        # Initialize both small and large LLMs for different complexity tasks
+        self.small_llm = get_provider_llm(use_large_model=False, provider=provider)
+        self.large_llm = get_provider_llm(use_large_model=True, provider=provider)
 
         # Combined content and relationship analyst
         self.combined_analyst = Analyst(
@@ -489,8 +492,8 @@ Return only this single question."""
                 content="Create comprehensive documentation that primarily explains how this file integrates with the rest of the codebase, including its architectural role, dependencies, and relationships with other components. Then cover file-specific implementation details and any unique coding patterns.")
         ]
 
-        # Invoke the LLM to create the final report
-        final_report = self.llm.invoke(message_list)
+        # Invoke the large LLM to create the final report - complex reasoning required here
+        final_report = self.large_llm.invoke(message_list)
         print(final_report)
 
         return final_report.content
@@ -862,7 +865,7 @@ graph TD
            - How this file fits into the overall architecture
            - Which components depend on this file and which components it depends on
            - The primary interfaces and APIs it provides
-           - How other parts of the codebase interact with this file
+           - How other parts of the codebase interacts with this file
 
         3. "File Contents":
            - Key classes, functions, and data structures
@@ -882,7 +885,7 @@ graph TD
         ]
 
         # Invoke the LLM to create the report
-        integration_report = self.llm.invoke(message_list)
+        integration_report = self.small_llm.invoke(message_list)
         
         return integration_report.content
     
