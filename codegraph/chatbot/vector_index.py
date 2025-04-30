@@ -38,27 +38,29 @@ def get_embedding_model():
     """
     global EMBEDDING_MODEL
     if EMBEDDING_MODEL is None:
-        # Choose a model from these high-quality options:
-        # - 'all-MiniLM-L6-v2': Small, fast, good quality (384 dimensions)
-        # - 'all-mpnet-base-v2': Higher quality, larger (768 dimensions)
-        # - 'paraphrase-multilingual-MiniLM-L12-v2': Good for multiple languages
-        # - 'BAAI/bge-small-en-v1.5': Very high quality, optimized for retrieval
-        model_name = os.environ.get("EMBEDDING_MODEL", "all-MiniLM-L6-v2")
+        # Use the infly/inf-retriever-v1-1.5b model
+        # This model outputs 1536-dimensional embeddings and requires special handling for queries
+        model_name = os.environ.get("EMBEDDING_MODEL", "infly/inf-retriever-v1-1.5b")
         logger.info(f"Loading embedding model: {model_name}")
-        EMBEDDING_MODEL = SentenceTransformer(model_name)
+        EMBEDDING_MODEL = SentenceTransformer(model_name, trust_remote_code=True)
     return EMBEDDING_MODEL
 
 
-def get_embeddings(texts: List[str]) -> List[List[float]]:
+def get_embeddings(texts: List[str], is_query: bool = False) -> List[List[float]]:
     """
     Get embeddings for a list of texts using SentenceTransformers.
     Automatically handles chunking for texts that exceed the token limit.
     
+    This function is specifically optimized for the infly/inf-retriever-v1-1.5b model,
+    which requires different prompting for queries vs documents. For queries, it uses
+    the 'prompt_name="query"' parameter, while for documents it uses the standard encoding.
+    
     Args:
         texts: List of text strings to embed
+        is_query: Whether the texts are queries (affects prompt format for some models)
         
     Returns:
-        List of embedding vectors (each as a list of floats)
+        List of embedding vectors (each as a list of floats, with 1536 dimensions for infly model)
     """
     # Initialize the tokenizer (using cl100k_base which is a safe default for most models)
     try:
@@ -73,6 +75,17 @@ def get_embeddings(texts: List[str]) -> List[List[float]]:
     # Process each text
     all_embeddings = []
     model = get_embedding_model()
+    
+    # Handle query specially for infly model - short queries don't need chunking
+    if is_query and all(len(text) < 1000 for text in texts):
+        try:
+            # For shorter queries, use the specialized query encoding directly
+            logger.info(f"Processing {len(texts)} queries with specialized query encoding")
+            batch_embeddings = model.encode(texts, prompt_name="query", convert_to_numpy=True)
+            return [emb.tolist() for emb in batch_embeddings]
+        except Exception as e:
+            logger.warning(f"Error using specialized query encoding: {e}. Falling back to standard processing.")
+            # Continue with standard processing if specialized encoding fails
     
     # Process texts in batches for efficiency
     processed_texts = []
@@ -117,8 +130,17 @@ def get_embeddings(texts: List[str]) -> List[List[float]]:
                     end = min(len(text), (i + 1) * chunk_size + 100)
                     chunks.append(text[start:end])
             
-            # Get embeddings for each chunk
-            chunk_embeddings = model.encode(chunks, convert_to_numpy=True)
+            # Get embeddings for each chunk - infly model doesn't support batching for large chunks
+            chunk_embeddings = []
+            for chunk in chunks:
+                # Use appropriate encoding method based on whether it's a query
+                if is_query:
+                    # For queries, use the special prompt format
+                    embed = model.encode([chunk], prompt_name="query", convert_to_numpy=True)
+                else:
+                    # For documents, use the standard encoding
+                    embed = model.encode([chunk], convert_to_numpy=True)
+                chunk_embeddings.append(embed[0])
             
             # Average the embeddings
             if len(chunk_embeddings) > 0:
@@ -129,7 +151,13 @@ def get_embeddings(texts: List[str]) -> List[List[float]]:
     
     # Batch encode all normally processed texts
     if processed_texts:
-        batch_embeddings = model.encode(processed_texts, convert_to_numpy=True)
+        if is_query:
+            # For queries, use the special prompt format
+            batch_embeddings = model.encode(processed_texts, prompt_name="query", convert_to_numpy=True)
+        else:
+            # For documents, use the standard encoding
+            batch_embeddings = model.encode(processed_texts, convert_to_numpy=True)
+            
         for emb in batch_embeddings:
             all_embeddings.append(emb.tolist())
     
@@ -325,7 +353,7 @@ def index_module_code(index_name: str = "codegraph-code") -> None:
             logger.info(f"Batch metrics - Max text length: {max_text_length}, Avg text length: {avg_text_length:.1f}")
 
             try:
-                embeddings = get_embeddings(texts)
+                embeddings = get_embeddings(texts, is_query=False)
                 
                 # Create vectors for upsert
                 vectors = []
@@ -405,7 +433,7 @@ def index_module_documentation(index_name: str = "codegraph-code") -> None:
             logger.info(f"Batch metrics - Max text length: {max_text_length}, Avg text length: {avg_text_length:.1f}")
 
             try:
-                embeddings = get_embeddings(texts)
+                embeddings = get_embeddings(texts, is_query=False)
 
                 # Create vectors for upsert
                 vectors = []
