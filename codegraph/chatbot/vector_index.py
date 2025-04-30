@@ -1,5 +1,5 @@
 # Required dependencies:
-# pip install sentence-transformers numpy pinecone-client tiktoken neo4j
+# pip install openai numpy pinecone-client tiktoken neo4j
 
 import os
 import time
@@ -12,9 +12,7 @@ from neo4j import GraphDatabase
 from pinecone import Pinecone, ServerlessSpec
 import numpy as np
 import tiktoken
-
-# Import SentenceTransformers for open source embeddings
-from sentence_transformers import SentenceTransformer
+from openai import OpenAI
 
 # Load environment variables early on
 load_dotenv()
@@ -27,69 +25,60 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# Initialize the SentenceTransformer model (only once at module level)
-# all-MiniLM-L6-v2 is a good balance of speed, size, and quality
-# BGE models are also excellent alternatives (bge-small-en-v1.5)
-EMBEDDING_MODEL = None
+# Initialize OpenAI client
+OPENAI_CLIENT = None
 
-def get_embedding_model():
+def get_openai_client():
     """
-    Lazy-load the embedding model to avoid unnecessary initialization
+    Lazy-load the OpenAI client to avoid unnecessary initialization
     """
-    global EMBEDDING_MODEL
-    if EMBEDDING_MODEL is None:
-        # Use the infly/inf-retriever-v1-1.5b model
-        # This model outputs 1536-dimensional embeddings and requires special handling for queries
-        model_name = os.environ.get("EMBEDDING_MODEL", "infly/inf-retriever-v1-1.5b")
-        logger.info(f"Loading embedding model: {model_name}")
-        EMBEDDING_MODEL = SentenceTransformer(model_name, trust_remote_code=True)
-    return EMBEDDING_MODEL
+    global OPENAI_CLIENT
+    if OPENAI_CLIENT is None:
+        api_key = os.environ.get("OPENAI_API_KEY")
+        if not api_key:
+            raise ValueError("OPENAI_API_KEY environment variable is not set")
+        OPENAI_CLIENT = OpenAI(api_key=api_key)
+    return OPENAI_CLIENT
 
 
 def get_embeddings(texts: List[str], is_query: bool = False) -> List[List[float]]:
     """
-    Get embeddings for a list of texts using SentenceTransformers.
+    Get embeddings for a list of texts using OpenAI's text-embedding-3-small model.
     Automatically handles chunking for texts that exceed the token limit.
-    
-    This function is specifically optimized for the infly/inf-retriever-v1-1.5b model,
-    which requires different prompting for queries vs documents. For queries, it uses
-    the 'prompt_name="query"' parameter, while for documents it uses the standard encoding.
     
     Args:
         texts: List of text strings to embed
-        is_query: Whether the texts are queries (affects prompt format for some models)
+        is_query: Whether the texts are queries (not used with OpenAI embeddings,
+                 but kept for API compatibility)
         
     Returns:
-        List of embedding vectors (each as a list of floats, with 1536 dimensions for infly model)
+        List of embedding vectors (each as a list of floats, with 1536 dimensions for text-embedding-3-small)
     """
-    # Initialize the tokenizer (using cl100k_base which is a safe default for most models)
+    # Initialize the tokenizer for counting tokens
     try:
-        encoding = tiktoken.get_encoding("cl100k_base")
-    except KeyError:
-        logger.warning("Could not load cl100k_base tokenizer, falling back to character count estimation")
-        encoding = None
+        encoding = tiktoken.encoding_for_model("text-embedding-3-small")
+    except Exception:
+        logger.warning("Could not load text-embedding-3-small tokenizer, falling back to cl100k_base")
+        try:
+            encoding = tiktoken.get_encoding("cl100k_base")
+        except Exception:
+            logger.warning("Could not load cl100k_base tokenizer, falling back to character count estimation")
+            encoding = None
     
-    # Set a safe token limit with some buffer
-    MAX_TOKENS = 8000
+    # OpenAI embedding models have a token limit of 8191 tokens
+    MAX_TOKENS = 8000  # Leaving some buffer
+    
+    client = get_openai_client()
+    model_name = os.environ.get("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small")
     
     # Process each text
     all_embeddings = []
-    model = get_embedding_model()
+    processed_chunks = []
     
-    # Handle query specially for infly model - short queries don't need chunking
-    if is_query and all(len(text) < 1000 for text in texts):
-        try:
-            # For shorter queries, use the specialized query encoding directly
-            logger.info(f"Processing {len(texts)} queries with specialized query encoding")
-            batch_embeddings = model.encode(texts, prompt_name="query", convert_to_numpy=True)
-            return [emb.tolist() for emb in batch_embeddings]
-        except Exception as e:
-            logger.warning(f"Error using specialized query encoding: {e}. Falling back to standard processing.")
-            # Continue with standard processing if specialized encoding fails
-    
-    # Process texts in batches for efficiency
-    processed_texts = []
     for text in texts:
+        # Replace newlines with spaces as per OpenAI's recommendation
+        text = text.replace("\n", " ")
+        
         # Count tokens
         if encoding:
             token_count = len(encoding.encode(text))
@@ -99,7 +88,7 @@ def get_embeddings(texts: List[str], is_query: bool = False) -> List[List[float]
         
         if token_count <= MAX_TOKENS:
             # Text is within token limit, process normally
-            processed_texts.append(text)
+            processed_chunks.append(text)
         else:
             # Text exceeds token limit, need to chunk
             logger.info(f"Text exceeds token limit ({token_count} tokens). Chunking and averaging embeddings.")
@@ -119,6 +108,8 @@ def get_embeddings(texts: List[str], is_query: bool = False) -> List[List[float]
                     
                     # Convert token indices back to text
                     chunk = encoding.decode(tokens[start_token:end_token])
+                    # Replace newlines with spaces as per OpenAI's recommendation
+                    chunk = chunk.replace("\n", " ")
                     chunks.append(chunk)
             else:
                 # Character-based chunking (fallback)
@@ -128,19 +119,24 @@ def get_embeddings(texts: List[str], is_query: bool = False) -> List[List[float]
                 for i in range(num_chunks):
                     start = max(0, i * chunk_size - 100)  # 100 char overlap
                     end = min(len(text), (i + 1) * chunk_size + 100)
-                    chunks.append(text[start:end])
+                    # Replace newlines with spaces as per OpenAI's recommendation
+                    chunk = text[start:end].replace("\n", " ")
+                    chunks.append(chunk)
             
-            # Get embeddings for each chunk - infly model doesn't support batching for large chunks
+            # Get embeddings for each chunk in batches to reduce API calls
             chunk_embeddings = []
-            for chunk in chunks:
-                # Use appropriate encoding method based on whether it's a query
-                if is_query:
-                    # For queries, use the special prompt format
-                    embed = model.encode([chunk], prompt_name="query", convert_to_numpy=True)
-                else:
-                    # For documents, use the standard encoding
-                    embed = model.encode([chunk], convert_to_numpy=True)
-                chunk_embeddings.append(embed[0])
+            for i in range(0, len(chunks), 20):  # Process 20 chunks at a time
+                batch = chunks[i:i+20]
+                try:
+                    response = client.embeddings.create(
+                        input=batch,
+                        model=model_name
+                    )
+                    batch_embeddings = [item.embedding for item in response.data]
+                    chunk_embeddings.extend(batch_embeddings)
+                except Exception as e:
+                    logger.error(f"Error getting embeddings from OpenAI: {e}")
+                    raise
             
             # Average the embeddings
             if len(chunk_embeddings) > 0:
@@ -149,17 +145,20 @@ def get_embeddings(texts: List[str], is_query: bool = False) -> List[List[float]
             else:
                 raise ValueError("Failed to generate embeddings for chunked text")
     
-    # Batch encode all normally processed texts
-    if processed_texts:
-        if is_query:
-            # For queries, use the special prompt format
-            batch_embeddings = model.encode(processed_texts, prompt_name="query", convert_to_numpy=True)
-        else:
-            # For documents, use the standard encoding
-            batch_embeddings = model.encode(processed_texts, convert_to_numpy=True)
-            
-        for emb in batch_embeddings:
-            all_embeddings.append(emb.tolist())
+    # Process all regular texts in batches to reduce API calls
+    if processed_chunks:
+        for i in range(0, len(processed_chunks), 20):  # Process 20 texts at a time
+            batch = processed_chunks[i:i+20]
+            try:
+                response = client.embeddings.create(
+                    input=batch,
+                    model=model_name
+                )
+                batch_embeddings = [item.embedding for item in response.data]
+                all_embeddings.extend(batch_embeddings)
+            except Exception as e:
+                logger.error(f"Error getting embeddings from OpenAI: {e}")
+                raise
     
     return all_embeddings
 
@@ -170,6 +169,8 @@ def create_or_get_pinecone_index(index_name: str, dimension: int = 1536,
     Initialize a Pinecone index with the given name and dimension.
     If clear_if_exists=True and the index already exists, delete it first.
     Otherwise, just use/create the index as is.
+    
+    Uses a dimension of 1536 by default, which matches the OpenAI text-embedding-3-small model.
     """
     logger.info(f"Initializing Pinecone connection for index '{index_name}'...")
 
@@ -470,7 +471,7 @@ def index_module_documentation(index_name: str = "codegraph-code") -> None:
 
 if __name__ == "__main__":
     # First, index code (this clears the index and indexes all code)
-    # index_module_code(index_name="codegraph-code")
+    index_module_code(index_name="codegraph-code")
 
     # Then, index documentation (reuses the same index without clearing)
     index_module_documentation(index_name="codegraph-code")
