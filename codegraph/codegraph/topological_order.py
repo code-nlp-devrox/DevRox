@@ -9,7 +9,7 @@ from sklearn.decomposition import PCA
 from dotenv import load_dotenv
 from neo4j import GraphDatabase
 from pinecone import Pinecone
-from codegraph.codegraph.config import get_language_type
+from config import get_language_type
 
 # Set up logging
 logging.basicConfig(

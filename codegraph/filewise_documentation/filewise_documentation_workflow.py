@@ -7,7 +7,7 @@ import sys
 import numpy as np
 from collections import defaultdict
 from typing import List, Dict, Tuple, Any
-#sys.path.append("/Users/arjungathwala/DevRox/DevRox")
+sys.path.append("/Users/arjungathwala/DevRox/DevRox")
 
 from codegraph.codegraph.topological_order import FileRelevanceScorer, CodeEmbeddingClusterer
 from codegraph.codegraph.utils.logger import logger
@@ -391,7 +391,7 @@ def main():
             overrides={
                 'containerOverrides': [
                     {
-                        'name': 'highlevel_documentation',
+                        'name': 'overall_workflow',
                         'environment': [
                             {'name': 'repo_name', 'value': repo_name},
                             {'name': 'repo_owner', 'value': repo_owner},
