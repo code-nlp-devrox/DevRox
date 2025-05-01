@@ -793,8 +793,8 @@ alwaysApply: false
         Returns:
             String containing the integration report
         """
-        # Generate the Mermaid diagram for this file
-        mermaid_diagram = self._generate_mermaid_diagram(self.file_path)
+        # Generate the dependency text for this file instead of a Mermaid diagram
+        dependency_text = self._generate_dependency_text(self.file_path)
         
         # Create system content for generating the integration report
         system_content = f"""You are an expert technical documentation writer tasked with creating an informative overview of a code file.
@@ -819,10 +819,10 @@ alwaysApply: false
            - Explanation of what each main component does and how they relate to each other
 
         Format your output in Markdown using clear headings and bullet points.
-        Include the provided Mermaid diagram in a section called "Dependency Graph".
+        Include the provided dependency information in a section called "Dependency Information".
 
-        Dependency Graph (Include this exact diagram):
-        {mermaid_diagram}"""
+        Dependency Information:
+        {dependency_text}"""
 
         # Generate the integration report
         message_list = [
