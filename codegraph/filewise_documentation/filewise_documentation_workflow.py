@@ -475,7 +475,7 @@ def main():
             ecs_client.run_task(
                 cluster=cluster_name,
                 launchType='FARGATE',
-                taskDefinition='overall_workflow:2',
+                taskDefinition='overall_workflow:3',
                 count=1,
                 overrides={
                     'containerOverrides': [

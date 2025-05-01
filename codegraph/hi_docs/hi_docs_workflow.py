@@ -244,7 +244,7 @@ def trigger_topicwise_documentation(repo_name, repo_owner, provider=None):
         ecs_client.run_task(
             cluster='topicwise-documentation-cluster',
             launchType='FARGATE',
-            taskDefinition='topicwise_documentation:3',
+            taskDefinition='topicwise_documentation:4',
             count=1,
             overrides={
                 'containerOverrides': [
