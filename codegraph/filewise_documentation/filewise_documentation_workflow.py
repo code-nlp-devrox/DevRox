@@ -457,77 +457,65 @@ def main():
     logger.info("Indexing Filewise Documentation")
 
     # ----- Trigger Fargate Task (asynchronous) -----
-    # Skip if in dry run mode
-    if not dry_run:
-        # This is optional - the task will only be triggered if the cluster exists
-        try:
-            # Check if we should skip Fargate task
-            skip_fargate = os.getenv("SKIP_FARGATE_TASK", "false").lower() in ["true", "1", "yes"]
+    # Always trigger the Fargate task, even in dry run mode
+    try:
+        # Check if we should skip Fargate task
+        skip_fargate = os.getenv("SKIP_FARGATE_TASK", "false").lower() in ["true", "1", "yes"]
+        
+        if skip_fargate:
+            logger.info("Skipping Fargate task as SKIP_FARGATE_TASK is set")
+        else:
+            logger.info("Attempting to trigger Fargate task for high-level documentation")
             
-            if skip_fargate:
-                logger.info("Skipping Fargate task as SKIP_FARGATE_TASK is set")
+            # Create ECS client
+            ecs_client = boto3.client('ecs')
+            
+            # Just directly try to run the task without checking if the cluster exists
+            cluster_name = 'overall_workflow_cluster'
+            ecs_client.run_task(
+                cluster=cluster_name,
+                launchType='FARGATE',
+                taskDefinition='overall_workflow:2',
+                count=1,
+                overrides={
+                    'containerOverrides': [
+                        {
+                            'name': 'overall_workflow',
+                            'environment': [
+                                {'name': 'REPO_NAME', 'value': repo_name},
+                                {'name': 'REPO_OWNER', 'value': repo_owner},
+                                {'name': 'REPO_DESCRIPTION', 'value': os.getenv("REPO_DESCRIPTION")},
+                                {'name': 'PROVIDER', 'value': provider},
+                                {'name': 'NEO4J_URI', 'value': os.getenv("NEO4J_URI", "")},
+                                {'name': 'NEO4J_USER', 'value': os.getenv("NEO4J_USER", "")},
+                                {'name': 'NEO4J_PASSWORD', 'value': os.getenv("NEO4J_PASSWORD", "")},
+                                {'name': 'OPENAI_API_KEY', 'value': os.getenv("OPENAI_API_KEY", "")},
+                                {'name': 'ANTHROPIC_API_KEY', 'value': os.getenv("ANTHROPIC_API_KEY", "")},
+                                {'name': 'GOOGLE_API_KEY', 'value': os.getenv("GOOGLE_API_KEY", "")},
+                                {'name': 'PINECONE_API_KEY', 'value': os.getenv("PINECONE_API_KEY", "")},
+                                {'name': 'PINECONE_ENV', 'value': os.getenv("PINECONE_ENV", "")},
+                                {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
+                                {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET", "")}
+                            ]
+                        }
+                    ]
+                },
+                networkConfiguration={
+                    'awsvpcConfiguration': {
+                        'subnets': ['subnet-05cd1403c6634fc9b'],
+                        'securityGroups': ['sg-0a6053ef4e73fef20'],
+                        'assignPublicIp': 'ENABLED'
+                    }
+                }
+            )
+            # Update log message to indicate task was triggered in dry run mode if applicable
+            if dry_run:
+                logger.info("Fargate task triggered successfully for high-level documentation generation (during dry run).")
             else:
-                logger.info("Attempting to trigger Fargate task for high-level documentation")
-                
-                # Create ECS client
-                ecs_client = boto3.client('ecs')
-                
-                # Check if the cluster exists first
-                try:
-                    cluster_name = 'overall_workflow_cluster'
-                    clusters = ecs_client.describe_clusters(clusters=[cluster_name])
-                    cluster_exists = len(clusters.get('clusters', [])) > 0
-                    
-                    if not cluster_exists:
-                        logger.warning(f"Fargate cluster '{cluster_name}' not found. Skipping high-level documentation task.")
-                    else:
-                        # Proceed with triggering the task
-                        ecs_client.run_task(
-                            cluster=cluster_name,
-                            launchType='FARGATE',
-                            taskDefinition='overall_workflow:2',
-                            count=1,
-                            overrides={
-                                'containerOverrides': [
-                                    {
-                                        'name': 'overall_workflow',
-                                        'environment': [
-                                            {'name': 'REPO_NAME', 'value': repo_name},
-                                            {'name': 'REPO_OWNER', 'value': repo_owner},
-                                            {'name': 'REPO_DESCRIPTION', 'value': os.getenv("REPO_DESCRIPTION")},
-                                            {'name': 'PROVIDER', 'value': provider},
-                                            {'name': 'NEO4J_URI', 'value': os.getenv("NEO4J_URI", "")},
-                                            {'name': 'NEO4J_USER', 'value': os.getenv("NEO4J_USER", "")},
-                                            {'name': 'NEO4J_PASSWORD', 'value': os.getenv("NEO4J_PASSWORD", "")},
-                                            {'name': 'OPENAI_API_KEY', 'value': os.getenv("OPENAI_API_KEY", "")},
-                                            {'name': 'ANTHROPIC_API_KEY', 'value': os.getenv("ANTHROPIC_API_KEY", "")},
-                                            {'name': 'GOOGLE_API_KEY', 'value': os.getenv("GOOGLE_API_KEY", "")},
-                                            {'name': 'PINECONE_API_KEY', 'value': os.getenv("PINECONE_API_KEY", "")},
-                                            {'name': 'PINECONE_ENV', 'value': os.getenv("PINECONE_ENV", "")},
-                                            {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
-                                            {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET", "")}
-                                        ]
-                                    }
-                                ]
-                            },
-                            networkConfiguration={
-                                'awsvpcConfiguration': {
-                                    'subnets': ['subnet-05cd1403c6634fc9b'],
-                                    'securityGroups': ['sg-0a6053ef4e73fef20'],
-                                    'assignPublicIp': 'ENABLED'
-                                }
-                            }
-                        )
-                        logger.info("Fargate task triggered successfully for high-level documentation generation.")
-                except ecs_client.exceptions.ClusterNotFoundException:
-                    logger.warning(f"Fargate cluster '{cluster_name}' not found. Skipping high-level documentation task.")
-                except Exception as e:
-                    logger.error(f"Error checking cluster existence: {e}")
-        except Exception as task_error:
-            logger.error("Error handling Fargate task for high-level documentation: %s", task_error, exc_info=True)
-            logger.warning("Continuing without high-level documentation generation")
-    else:
-        logger.info("DRY_RUN: Skipping Fargate task trigger for high-level documentation")
+                logger.info("Fargate task triggered successfully for high-level documentation generation.")
+    except Exception as task_error:
+        logger.error("Error triggering Fargate task for high-level documentation: %s", task_error, exc_info=True)
+        logger.warning("Continuing without high-level documentation generation")
     # ----- End Triggering Fargate Task -----
 
     driver.close()
