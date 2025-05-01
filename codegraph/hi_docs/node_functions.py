@@ -4,7 +4,7 @@ import logging
 from typing import Dict, Any, List
 from neo4j import GraphDatabase
 from codegraph.codegraph.config import NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD
-from codegraph.codegraph.topological_order import get_filtered_topological_order, FileRelevanceScorer, CodeEmbeddingClusterer
+from codegraph.codegraph.topological_order import FileRelevanceScorer, CodeEmbeddingClusterer
 from codegraph.chatbot.src.bot.reflection_bot import get_bot
 import boto3
 
@@ -130,7 +130,7 @@ def load_repository_info(state: DocumentationState) -> DocumentationState:
 def load_modules(state: DocumentationState) -> DocumentationState:
     """
     Load module documentation from Neo4j, organized by cluster structure.
-    This uses the enhanced hierarchical clustering algorithm to prioritize important modules
+    This uses the smart hierarchical clustering algorithm to prioritize important modules
     and maintain their semantic relationships when creating documentation.
     Only selects files that have documentation available.
     """
@@ -138,17 +138,20 @@ def load_modules(state: DocumentationState) -> DocumentationState:
     
     driver = state["driver"]
     
-    # Import the clustering functionality
-    from codegraph.codegraph.topological_order import FileRelevanceScorer, CodeEmbeddingClusterer
-    
     # Initialize the clusterer with auto-tuning enabled
     clusterer = CodeEmbeddingClusterer(
         neo4j_driver=driver,
         auto_tune_parameters=True  # Use adaptive parameters based on codebase size
     )
     
-    # Get hierarchical clusters with our enhanced algorithm
+    # Get file relevance scores for prioritization
+    file_scorer = FileRelevanceScorer(driver)
+    file_scores = file_scorer.compute_file_scores()
+    
+    # Get smart hierarchical clusters
     hierarchical_clusters = clusterer.smart_hierarchical_clustering()
+    
+    logger.info(f"Retrieved {len(hierarchical_clusters)} cluster groups")
     
     # Load documentation for all modules - only modules with documentation will be returned
     with driver.session() as session:
@@ -165,7 +168,8 @@ def load_modules(state: DocumentationState) -> DocumentationState:
                 "documentation": record["documentation"],
                 "node_id": record["node_id"],
                 "cluster_id": None,  # Will be set below
-                "subcluster_id": None  # Will be set below
+                "subcluster_id": None,  # Will be set below
+                "relevance_score": file_scores.get(record["file_path"], 0)
             }
     
     if not modules_by_path:
@@ -229,8 +233,16 @@ def load_modules(state: DocumentationState) -> DocumentationState:
             if not docs_found:
                 empty_clusters.append((cluster_id, len(file_paths)))
     
-    # Now order the modules by cluster structure: first by top-level cluster, then by subcluster
-    for cluster_id in sorted(hierarchical_clusters.keys()):
+    # Calculate cluster relevance scores based on sum of file relevance scores
+    cluster_relevance = {}
+    for cluster_id, modules in module_clusters.items():
+        cluster_relevance[cluster_id] = sum(m["relevance_score"] for m in modules)
+    
+    # Sort clusters by relevance score (highest first)
+    sorted_clusters = sorted(cluster_relevance.items(), key=lambda x: x[1], reverse=True)
+    
+    # Now order the modules by cluster relevance: first process most relevant clusters
+    for cluster_id, _ in sorted_clusters:
         if "." not in cluster_id:  # Process top-level clusters first
             # Only process clusters with documentation
             if cluster_id not in module_clusters:
@@ -239,18 +251,36 @@ def load_modules(state: DocumentationState) -> DocumentationState:
             # First add modules that are directly in this top cluster (not in subclusters)
             direct_modules = [m for m in module_clusters.get(cluster_id, []) 
                              if m["subcluster_id"] is None]
+            
+            # Sort by relevance score
+            direct_modules.sort(key=lambda m: m["relevance_score"], reverse=True)
             ordered_modules.extend(direct_modules)
             
             # Then process all subclusters of this cluster
             subclusters = sorted([c_id for c_id in hierarchical_clusters.keys() 
                                 if c_id.startswith(f"{cluster_id}.") and c_id in module_clusters])
             
+            # Sort subclusters by relevance
+            subcluster_relevance = []
             for subcluster_id in subclusters:
-                ordered_modules.extend(module_clusters.get(subcluster_id, []))
+                relevance = sum(m["relevance_score"] for m in module_clusters[subcluster_id])
+                subcluster_relevance.append((subcluster_id, relevance))
+            
+            subcluster_relevance.sort(key=lambda x: x[1], reverse=True)
+            
+            for subcluster_id, _ in subcluster_relevance:
+                # Sort modules in subcluster by relevance score
+                subcluster_modules = sorted(module_clusters[subcluster_id], 
+                                           key=lambda m: m["relevance_score"], 
+                                           reverse=True)
+                ordered_modules.extend(subcluster_modules)
     
     # Add any modules that weren't in clusters at the end
     unclustered_modules = [m for m in modules_by_path.values() 
                           if m["cluster_id"] is None]
+    
+    # Sort unclustered modules by relevance
+    unclustered_modules.sort(key=lambda m: m["relevance_score"], reverse=True)
     ordered_modules.extend(unclustered_modules)
     
     # Log statistics about what we loaded
@@ -261,6 +291,13 @@ def load_modules(state: DocumentationState) -> DocumentationState:
     logger.info(f"Loaded {total_modules} modules with documentation")
     logger.info(f"  {clustered_modules} modules organized in clusters")
     logger.info(f"  {subclustered_modules} modules organized in subclusters")
+    
+    # Log top clusters by relevance
+    if sorted_clusters:
+        logger.info("Top 5 most relevant clusters:")
+        for cluster_id, score in sorted_clusters[:5]:
+            cluster_size = len(module_clusters.get(cluster_id, []))
+            logger.info(f"  Cluster {cluster_id}: {cluster_size} files, relevance score: {score:.4f}")
     
     # Log empty clusters and subclusters
     if empty_clusters:
@@ -284,6 +321,7 @@ def load_modules(state: DocumentationState) -> DocumentationState:
     state["cluster_structure"] = {
         "hierarchical_clusters": hierarchical_clusters,
         "module_clusters": module_clusters,
+        "cluster_relevance": cluster_relevance,
         "empty_clusters": empty_clusters,
         "empty_subclusters": empty_subclusters
     }
@@ -295,12 +333,13 @@ def create_batches(state: DocumentationState) -> DocumentationState:
     """
     Create batches of module documentation, grouping files by subcluster.
     Files within the same subcluster will be kept together up to the token limit.
-    Gracefully handles cases where no files with documentation are available in a subcluster.
+    Prioritizes clusters with higher relevance scores.
     """
-    logger.info("Creating batches based on cluster structure...")
+    logger.info("Creating batches based on cluster structure and relevance...")
     
     modules = state["modules"]
     batch_token_limit = state["batch_token_limit"]
+    cluster_structure = state.get("cluster_structure", {})
     
     if not modules:
         logger.warning("No modules with documentation available for batch creation")
@@ -308,95 +347,127 @@ def create_batches(state: DocumentationState) -> DocumentationState:
         return state
     
     batches = []
-    current_batch = []
-    current_batch_tokens = 0
-    current_subcluster = None
     
     # Helper function to estimate tokens in module documentation
     def estimate_tokens(doc):
         # Rough estimate: 1 token per 4 characters
         return len(doc) // 4 if doc else 0
     
-    # Group modules by subcluster first
+    # Group modules by subcluster/cluster
     modules_by_subcluster = {}
     for module in modules:
         # Skip modules without documentation
         if not module.get("documentation"):
             continue
             
-        subcluster_id = module["subcluster_id"] or module["cluster_id"] or "unclustered"
-        if subcluster_id not in modules_by_subcluster:
-            modules_by_subcluster[subcluster_id] = []
-        modules_by_subcluster[subcluster_id].append(module)
-    
-    # Log empty subclusters for visibility
-    cluster_structure = state.get("cluster_structure", {})
-    all_subclusters = set()
-    for cluster_id in cluster_structure.get("hierarchical_clusters", {}):
-        if "." in cluster_id:
-            all_subclusters.add(cluster_id)
-        
-    missing_subclusters = all_subclusters - set(modules_by_subcluster.keys())
-    if missing_subclusters:
-        logger.info(f"Skipping {len(missing_subclusters)} subclusters with no documentation")
-    
-    # Process each subcluster that has modules with documentation
-    for subcluster_id, subcluster_modules in modules_by_subcluster.items():
-        # Empty subcluster check (shouldn't happen with our filtering, but just in case)
-        if not subcluster_modules:
-            logger.warning(f"Subcluster {subcluster_id} has no modules with documentation - skipping")
-            continue
+        # Determine the appropriate cluster group ID
+        if module.get("subcluster_id"):
+            group_id = module["subcluster_id"]
+        elif module.get("cluster_id"):
+            group_id = module["cluster_id"]
+        else:
+            group_id = "unclustered"
             
-        # Start a new batch for this subcluster
-        if current_batch and (current_subcluster != subcluster_id or 
-                             current_batch_tokens + estimate_tokens(subcluster_modules[0]["documentation"]) > batch_token_limit):
-            # Finalize the current batch
+        if group_id not in modules_by_subcluster:
+            modules_by_subcluster[group_id] = []
+        modules_by_subcluster[group_id].append(module)
+    
+    # Get cluster relevance scores from state
+    cluster_relevance = cluster_structure.get("cluster_relevance", {})
+    
+    # Create a list of all cluster groups, including both clusters and subclusters
+    # Sort by relevance score (highest first)
+    all_cluster_groups = []
+    
+    # First, add groups with relevance scores (from cluster_relevance)
+    for group_id in modules_by_subcluster:
+        if group_id in cluster_relevance:
+            all_cluster_groups.append((group_id, cluster_relevance[group_id]))
+        elif "." in group_id:
+            # For subclusters, use their parent cluster's score if available
+            parent_id = group_id.split(".")[0]
+            if parent_id in cluster_relevance:
+                all_cluster_groups.append((group_id, cluster_relevance[parent_id]))
+            else:
+                # Calculate score as sum of module relevance scores
+                relevance = sum(m.get("relevance_score", 0) for m in modules_by_subcluster[group_id])
+                all_cluster_groups.append((group_id, relevance))
+        else:
+            # Calculate score as sum of module relevance scores
+            relevance = sum(m.get("relevance_score", 0) for m in modules_by_subcluster[group_id])
+            all_cluster_groups.append((group_id, relevance))
+    
+    # Sort by relevance score (highest first)
+    all_cluster_groups.sort(key=lambda x: x[1], reverse=True)
+    
+    logger.info(f"Creating batches from {len(all_cluster_groups)} cluster groups")
+    
+    # Create batches from sorted cluster groups
+    for group_id, relevance_score in all_cluster_groups:
+        group_modules = modules_by_subcluster[group_id]
+        
+        # Sort modules within the group by relevance score
+        group_modules.sort(key=lambda m: m.get("relevance_score", 0), reverse=True)
+        
+        # Calculate total token count for this group
+        group_tokens = sum(estimate_tokens(m["documentation"]) for m in group_modules)
+        
+        # If the entire group fits into a batch, keep it together
+        if group_tokens <= batch_token_limit:
+            batches.append({
+                "modules": group_modules,
+                "cluster_id": group_modules[0].get("cluster_id"),
+                "subcluster_id": group_id if "." in group_id else None,
+                "relevance_score": relevance_score
+            })
+        else:
+            # Split the group into multiple batches while respecting the token limit
+            current_batch = []
+            current_batch_tokens = 0
+            
+            for module in group_modules:
+                module_tokens = estimate_tokens(module["documentation"])
+                
+                # If this module would exceed the batch limit, start a new batch
+                if current_batch and current_batch_tokens + module_tokens > batch_token_limit:
+                    batches.append({
+                        "modules": current_batch,
+                        "cluster_id": current_batch[0].get("cluster_id"),
+                        "subcluster_id": group_id if "." in group_id else None,
+                        "relevance_score": relevance_score
+                    })
+                    current_batch = []
+                    current_batch_tokens = 0
+                
+                # Add module to current batch
+                current_batch.append(module)
+                current_batch_tokens += module_tokens
+            
+            # Don't forget the last batch
             if current_batch:
                 batches.append({
                     "modules": current_batch,
-                    "cluster_id": current_batch[0]["cluster_id"],
-                    "subcluster_id": current_subcluster
+                    "cluster_id": current_batch[0].get("cluster_id"),
+                    "subcluster_id": group_id if "." in group_id else None,
+                    "relevance_score": relevance_score
                 })
-                current_batch = []
-                current_batch_tokens = 0
-        
-        current_subcluster = subcluster_id
-        
-        # Process modules in this subcluster
-        for module in subcluster_modules:
-            doc = module["documentation"]
-            tokens = estimate_tokens(doc)
-            
-            # Skip empty documentation (should be caught earlier, but double-check)
-            if not doc:
-                continue
-                
-            # If this module would exceed the batch limit, start a new batch
-            if current_batch and current_batch_tokens + tokens > batch_token_limit:
-                batches.append({
-                    "modules": current_batch,
-                    "cluster_id": current_batch[0]["cluster_id"],
-                    "subcluster_id": current_subcluster
-                })
-                current_batch = []
-                current_batch_tokens = 0
-            
-            # Add module to current batch
-            current_batch.append(module)
-            current_batch_tokens += tokens
     
-    # Don't forget the last batch
-    if current_batch:
-        batches.append({
-            "modules": current_batch,
-            "cluster_id": current_batch[0]["cluster_id"],
-            "subcluster_id": current_subcluster
-        })
+    # Sort final batches by relevance score
+    batches.sort(key=lambda b: b.get("relevance_score", 0), reverse=True)
     
     # Log batching statistics
     logger.info(f"Created {len(batches)} batches from {len(modules)} modules")
+    
+    # Log info about top batches
     if batches:
-        logger.info(f"Average modules per batch: {sum(len(b['modules']) for b in batches) / len(batches) if batches else 0:.1f}")
+        logger.info(f"Average modules per batch: {sum(len(b['modules']) for b in batches) / len(batches):.1f}")
+        logger.info("Top 5 most relevant batches:")
+        for i, batch in enumerate(batches[:5], 1):
+            cluster_info = f"Cluster {batch.get('cluster_id')}"
+            if batch.get("subcluster_id"):
+                cluster_info += f", Subcluster {batch.get('subcluster_id')}"
+            logger.info(f"  Batch {i}: {len(batch['modules'])} modules, {cluster_info}, "
+                       f"relevance: {batch.get('relevance_score', 0):.4f}")
     
     # Update state with the batches
     state["batches"] = batches
@@ -1303,7 +1374,9 @@ List each major project/module with:
 - Technical considerations important for modifications
 
 ## 6. Component Relationships
-Explain how the major components interact, focusing on key dependencies and data flows.
+IMPORTANT: Instead of a visual diagram, provide a clear textual description of how the major components interact.
+Focus on key dependencies, data flows, and which components call or use each other.
+Format this as a list of relationships (e.g., "Component A sends data to Component B", "Component C depends on Component D").
 
 {doc_paths_info}
 
@@ -1332,14 +1405,13 @@ Global Summaries:
     return state
 
 
-def generate_mermaid_graph(state: DocumentationState) -> DocumentationState:
+def generate_component_relationships(state: DocumentationState) -> DocumentationState:
     """
-    Generates a Mermaid graph of topics and connections, stores it in state["mermaid_graph"].
-    Optionally uploads to S3 if configured.
+    Generates a textual representation of topic/component relationships,
+    stores it in state["component_relationships_text"].
     """
     identified_topics = state.get("identified_topics", [])
     topic_connections = state.get("topic_connections", [])
-    from urllib.parse import quote
 
     # Parse final summary for additional connections if needed
     final_summary_text = state.get("final_summary", "")
@@ -1350,7 +1422,7 @@ def generate_mermaid_graph(state: DocumentationState) -> DocumentationState:
 
     # Build a set of topic names & subtopics
     all_topic_names = set()
-    edges = []
+    component_relationships = []
 
     # Combine identified topics + final topics
     for t in identified_topics:
@@ -1359,7 +1431,7 @@ def generate_mermaid_graph(state: DocumentationState) -> DocumentationState:
             subname = st.get("sub_topic", "")
             if subname:
                 all_topic_names.add(subname)
-                edges.append((t["topic"], subname, "contains"))
+                component_relationships.append(f"- {t['topic']} contains {subname}")
 
     for t in final_topics:
         topic_name = t.get("topic", "")
@@ -1369,96 +1441,53 @@ def generate_mermaid_graph(state: DocumentationState) -> DocumentationState:
             subname = st.get("sub_topic", "")
             if subname:
                 all_topic_names.add(subname)
-                edges.append((topic_name, subname, "contains"))
+                component_relationships.append(f"- {topic_name} contains {subname}")
 
     # Combine identified connections + final connections
     for c in topic_connections:
         t1 = c.get("topic1", "")
         t2 = c.get("topic2", "")
+        connection = c.get("connection", "")
         if t1 and t2:
-            edges.append((t1, t2, c.get("connection", "related")))
+            if connection and connection != "related":
+                component_relationships.append(f"- {t1} {connection} {t2}")
+            else:
+                component_relationships.append(f"- {t1} is related to {t2}")
 
+    # Add final connections from the summary
     for ctext in final_connections:
-        # naive approach: if there's mention of two known topics in ctext, link them
-        pass  # omitted for brevity, you can parse ctext similarly.
+        if ctext not in component_relationships:
+            component_relationships.append(f"- {ctext}")
 
-    # Create mermaid lines
-    mermaid_lines = ["graph TD"]
-    node_map = {}
-    for i, topic_name in enumerate(all_topic_names):
-        safe_id = f"topic{i}"
-        node_map[topic_name] = safe_id
-        safe_label = topic_name.replace('"', '\\"')
-        mermaid_lines.append(f'  {safe_id}["{safe_label}"]')
+    # Sort relationships for readability and remove duplicates
+    component_relationships = sorted(list(set(component_relationships)))
+    
+    # Build the final component relationships text
+    relationships_text = "# Component Relationships\n\n"
+    relationships_text += "The following relationships between components have been identified in the codebase:\n\n"
+    relationships_text += "\n".join(component_relationships)
+    
+    # Store in state
+    state["component_relationships_text"] = relationships_text
+    logger.info(f"Generated textual representation of {len(component_relationships)} component relationships")
 
-    for (src, tgt, desc) in edges:
-        if src in node_map and tgt in node_map:
-            s_id = node_map[src]
-            t_id = node_map[tgt]
-            safe_desc = desc.replace('"', '\\"')
-            mermaid_lines.append(f'  {s_id} -->|"{safe_desc}"| {t_id}')
-
-    mermaid_content = "\n".join(mermaid_lines)
-    state["mermaid_graph"] = mermaid_content
-
-    s3_bucket = os.environ.get("S3_BUCKET_NAME")
-    if s3_bucket:
-        s3_client = boto3.client("s3")
-        repo_name = os.getenv("REPO_NAME")
-        repo_owner = os.getenv("REPO_OWNER")
-
-        try:
-            mermaid_key = f"{repo_name}/{repo_owner}/overall/topic_relationships.mmd"
-            s3_client.put_object(
-                Bucket=s3_bucket,
-                Key=mermaid_key,
-                Body=mermaid_content.encode("utf-8"),
-                ContentType="text/plain"
-            )
-            logger.info(f"Uploaded mermaid graph to s3://{s3_bucket}/{mermaid_key}")
-
-            html_content = f"""
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="UTF-8">
-  <script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
-  <script>mermaid.initialize({{ startOnLoad: true }});</script>
-</head>
-<body>
-<div class="mermaid">
-{mermaid_content}
-</div>
-</body>
-</html>
-"""
-            html_key = f"{repo_name}/{repo_owner}/overall/topic_relationships.html"
-            s3_client.put_object(
-                Bucket=s3_bucket,
-                Key=html_key,
-                Body=html_content.encode("utf-8"),
-                ContentType="text/html"
-            )
-            logger.info(f"Uploaded mermaid HTML to s3://{s3_bucket}/{html_key}")
-
-            encoded = quote(mermaid_content)
-            state["mermaid_image_url"] = f"https://mermaid.ink/svg/{encoded}"
-
-        except Exception as e:
-            logger.error(f"Error uploading mermaid graph to S3: {e}")
+    # For compatibility, store an empty string in mermaid_graph
+    state["mermaid_graph"] = ""
+    state["mermaid_image_url"] = ""
 
     return state
 
 
-def enhance_markdown_with_graph(state: DocumentationState) -> DocumentationState:
+def enhance_markdown_with_relationships(state: DocumentationState) -> DocumentationState:
     """
-    Creates a more detailed Markdown doc with the mermaid graph embedded or linked,
+    Creates a more detailed Markdown doc with the component relationships embedded,
     formatted specifically for AI agents with enhanced navigation and structure.
     Stored in state["enhanced_markdown"].
     """
     final_summary_text = state.get("final_summary", "")
     structured_summary = parse_final_summary(final_summary_text)
     codebase_doc = structured_summary.get("codebase_documentation", {})
+    component_relationships_text = state.get("component_relationships_text", "")
 
     # Get S3 bucket and repository information for documentation paths
     s3_bucket = os.environ.get("S3_BUCKET_NAME", "")
@@ -1486,13 +1515,12 @@ def enhance_markdown_with_graph(state: DocumentationState) -> DocumentationState
     markdown.append("3. [Key Components and Architecture](#key-components-and-architecture)\n")
     markdown.append("4. [File Structure Guide](#file-structure-guide)\n")
     markdown.append("5. [Where to Look](#where-to-look)\n")
-    markdown.append("6. [Topic Relationships Visualization](#topic-relationships-visualization)\n")
+    markdown.append("6. [Component Relationships](#component-relationships)\n")
     markdown.append("7. [Key Projects in the Codebase](#key-projects-in-the-codebase)\n")
-    markdown.append("8. [Component Relationships](#component-relationships)\n")
-    markdown.append("9. [Documentation Locations](#documentation-locations)\n")
-    markdown.append("10. [AI Agent Usage Guide](#ai-agent-usage-guide)\n")
+    markdown.append("8. [Documentation Locations](#documentation-locations)\n")
+    markdown.append("9. [AI Agent Usage Guide](#ai-agent-usage-guide)\n")
     if "unanswered_questions" in state and state["unanswered_questions"]:
-        markdown.append("11. [Open Questions](#open-questions)\n")
+        markdown.append("10. [Open Questions](#open-questions)\n")
     markdown.append("\n")
 
     # Add metadata
@@ -1519,17 +1547,18 @@ def enhance_markdown_with_graph(state: DocumentationState) -> DocumentationState
             # Add the section header back
             markdown.append(f"## {section_text}\n\n")
     
-    # Add the topic relationships visualization if it's not already included
-    if not any("Topic Relationships Visualization" in section for section in sections):
-        markdown.append("## Topic Relationships Visualization\n")
-        if "mermaid_image_url" in state:
-            markdown.append(f"![Topic Graph]({state['mermaid_image_url']})\n\n")
+    # Add the component relationships if it's not already included
+    if not any("Component Relationships" in section for section in sections):
+        markdown.append("## Component Relationships\n")
+        if component_relationships_text:
+            # Extract just the content, not the header
+            content_start = component_relationships_text.find("The following")
+            if content_start > 0:
+                markdown.append(component_relationships_text[content_start:] + "\n\n")
+            else:
+                markdown.append(component_relationships_text + "\n\n")
         else:
-            mermaid = state.get("mermaid_graph", "")
-            if mermaid:
-                markdown.append("```mermaid\n")
-                markdown.append(mermaid + "\n")
-                markdown.append("```\n\n")
+            markdown.append("No component relationships information available.\n\n")
 
     # Generate a file structure visualization if it doesn't exist in the sections
     if not any("File Structure Guide" in section for section in sections):
@@ -1643,7 +1672,7 @@ def store_summary(state: DocumentationState) -> DocumentationState:
     driver = state["driver"]
     final_summary_text = state.get("final_summary", "")
     enhanced_markdown = state.get("enhanced_markdown", "")
-    mermaid_graph = state.get("mermaid_graph", "")
+    component_relationships_text = state.get("component_relationships_text", "")
 
     structured_summary = parse_final_summary(final_summary_text)
 
@@ -1652,7 +1681,7 @@ def store_summary(state: DocumentationState) -> DocumentationState:
     SET ts.summary = $final_summary,
         ts.markdown_summary = $markdown_summary,
         ts.enhanced_markdown = $enhanced_markdown,
-        ts.mermaid_graph = $mermaid_graph
+        ts.component_relationships = $component_relationships
     RETURN ts
     """
 
@@ -1706,7 +1735,7 @@ def store_summary(state: DocumentationState) -> DocumentationState:
                 final_summary=final_summary_text,
                 markdown_summary=markdown_summary,
                 enhanced_markdown=enhanced_markdown,
-                mermaid_graph=mermaid_graph
+                component_relationships=component_relationships_text
             )
 
             topics = structured_summary.get("codebase_documentation", {}).get("topics", [])
@@ -1756,7 +1785,7 @@ def store_summary(state: DocumentationState) -> DocumentationState:
                 except Exception as e:
                     logger.warning(f"Error storing unanswered question: {e}")
 
-        logger.info("Stored final summary, markdown, and mermaid graph in the KG.")
+        logger.info("Stored final summary, markdown, and component relationships in the KG.")
     except Exception as e:
         logger.error(f"Error storing summary in KG: {e}")
     return state
@@ -1773,6 +1802,7 @@ def upload_summary_to_s3(state: DocumentationState) -> DocumentationState:
     s3_client = boto3.client("s3")
     final_summary_text = state.get("final_summary", "")
     structured_summary = parse_final_summary(final_summary_text)
+    component_relationships_text = state.get("component_relationships_text", "")
 
     metadata = {
         "repository": state.get("repo_info", {}),
@@ -1783,6 +1813,8 @@ def upload_summary_to_s3(state: DocumentationState) -> DocumentationState:
     structured_summary["metadata"] = metadata
     if state.get("unanswered_questions"):
         structured_summary["unanswered_questions"] = state["unanswered_questions"]
+    if component_relationships_text:
+        structured_summary["component_relationships"] = component_relationships_text
 
     json_key = f"{repo_name}/{repo_owner}/overall/nested_topics_summary.json"
     try:
@@ -1811,5 +1843,19 @@ def upload_summary_to_s3(state: DocumentationState) -> DocumentationState:
         logger.info(f"Uploaded Markdown summary to s3://{s3_bucket}/{md_key}")
     except Exception as e:
         logger.error(f"Error uploading Markdown summary: {e}")
+        
+    # Upload component relationships text as a separate file
+    if component_relationships_text:
+        rel_key = f"{repo_name}/{repo_owner}/overall/component_relationships.txt"
+        try:
+            s3_client.put_object(
+                Bucket=s3_bucket,
+                Key=rel_key,
+                Body=component_relationships_text.encode("utf-8"),
+                ContentType="text/plain"
+            )
+            logger.info(f"Uploaded component relationships to s3://{s3_bucket}/{rel_key}")
+        except Exception as e:
+            logger.error(f"Error uploading component relationships: {e}")
 
     return state
