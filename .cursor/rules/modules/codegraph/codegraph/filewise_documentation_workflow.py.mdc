@@ -1,0 +1,115 @@
+---
+description: 
+globs: 
+alwaysApply: false
+---
+# Overview of `filewise_documentation_workflow.py`
+
+## 1. File Purpose
+
+- **Primary Role:**  
+  This file orchestrates the generation of file-level documentation within the system. It implements workflows that analyze individual source code files, determine their relevance, cluster semantically similar files, and produce structured documentation tailored to the file's programming language.
+
+- **Problems Solved:**  
+  - Automates the extraction of meaningful documentation from diverse code files.  
+  - Handles language-specific processing by categorizing files and applying appropriate workflows.  
+  - Efficiently selects important files from clusters to avoid redundant documentation.  
+  - Supports parallel processing to scale documentation generation across large codebases.  
+  - Integrates with storage backends (Neo4j and S3) to store concise and comprehensive documentation respectively.
+
+- **Functionality Provided:**  
+  - Language detection and categorization of files.  
+  - Relevance scoring to filter out less important files.  
+  - Clustering of files based on semantic similarity using embeddings.  
+  - Execution of the STORM workflow for structured documentation generation.  
+  - Interfaces to index module code and documentation.  
+  - Classes encapsulating the workflow logic, relevance scoring, and clustering.
+
+## 2. Codebase Integration
+
+- **Position in Architecture:**  
+  This file acts as a core component in the documentation generation pipeline, specifically focusing on file-level documentation workflows. It bridges raw source code analysis and the generation of structured, language-aware documentation.
+
+- **Dependencies:**  
+  - `codegraph/chatbot/vector_index.py`: Utilized for embedding generation and similarity computations essential for clustering.  
+  - `codegraph/codegraph/config.py`: Provides configuration parameters guiding workflow behavior.  
+  - `codegraph/codegraph/storm_workflow.py`: Implements the STORM workflow used to produce structured documentation.  
+  - `codegraph/codegraph/topological_order.py`: May be used to order files or modules logically during processing.
+
+- **Dependents:**  
+  Other components responsible for higher-level documentation workflows (e.g., codebase-level or topic-based workflows) depend on this file to provide detailed file-level documentation. Storage modules that persist documentation to Neo4j and S3 consume the outputs generated here.
+
+- **Primary Interfaces and APIs:**  
+  - **Functions:**  
+    - `index_module_code`: Indexes source code files for documentation.  
+    - `index_module_documentation`: Indexes generated documentation for retrieval and analysis.  
+    - `get_language_type`: Determines the programming language category of a file.  
+  - **Classes:**  
+    - `STORMWorkflow`: Encapsulates the logic for running the STORM documentation workflow on files.  
+    - `FileRelevanceScorer`: Scores files to determine their importance for documentation.  
+    - `CodeEmbeddingClusterer`: Clusters files based on semantic similarity using embeddings.
+
+- **Interaction with Other Parts:**  
+  - Receives input files from repository scanning components.  
+  - Uses embedding and vector indexing utilities to cluster files.  
+  - Applies STORM workflows to generate structured documentation.  
+  - Passes processed documentation to storage layers (Neo4j, S3).  
+  - Provides APIs that can be invoked by higher-level workflows to integrate file-level documentation into broader documentation contexts.
+
+## 3. File Contents
+
+- **Key Classes:**  
+  - `STORMWorkflow`:  
+    - Runs the STORM workflow tailored to the file's language.  
+    - Produces structured, language-specific documentation outputs.  
+  - `FileRelevanceScorer`:  
+    - Implements heuristics or ML models to score files based on relevance.  
+    - Filters out files unlikely to contribute valuable documentation.  
+  - `CodeEmbeddingClusterer`:  
+    - Generates embeddings for files using vector indexing tools.  
+    - Clusters files to group semantically similar modules.  
+    - Supports selection of representative files from each cluster.
+
+- **Key Functions:**  
+  - `determine_language_category`: Determines the programming language category of a file, enabling language-specific processing.  
+  - `is_relevant_file`: Uses the relevance scorer to decide if a file should be documented.  
+  - `get_clustered_modules`: Clusters files and selects important ones for documentation.  
+  - `fallback_relevance_based_modules`: Provides a fallback mechanism to select files based on relevance if clustering is not feasible.  
+  - `process_file`: Processes an individual file through the workflow to generate documentation.  
+  - `get_content_bytes`: Reads file content in bytes, supporting processing and embedding generation.  
+  - `main`: Entry point to run the filewise documentation workflow end-to-end.
+
+- **Relationships:**  
+  - The `STORMWorkflow` class depends on language categorization to apply appropriate documentation strategies.  
+  - `FileRelevanceScorer` is used by clustering and selection functions to filter files.  
+  - `CodeEmbeddingClusterer` integrates with vector indexing utilities to perform semantic clustering.  
+  - The `main` function orchestrates the overall process, invoking clustering, relevance scoring, and STORM workflows in sequence.
+
+---
+
+## Dependency Information
+
+- **File:** `codegraph/filewise_documentation/filewise_documentation_workflow.py`
+
+- **Functions:**  
+  - `determine_language_category`  
+  - `is_relevant_file`  
+  - `get_clustered_modules`  
+  - `fallback_relevance_based_modules`  
+  - `main`  
+  - `process_file`  
+  - `get_content_bytes`
+
+- **Depends On:**  
+  - `codegraph/chatbot/vector_index.py`  
+  - `codegraph/codegraph/config.py`  
+  - `codegraph/codegraph/storm_workflow.py`  
+  - `codegraph/codegraph/topological_order.py`
+
+- **Exports:**  
+  - `index_module_code` (function)  
+  - `index_module_documentation` (function)  
+  - `get_language_type` (function)  
+  - `STORMWorkflow` (class)  
+  - `FileRelevanceScorer` (class)  
+  - `CodeEmbeddingClusterer` (class)

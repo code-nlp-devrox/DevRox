@@ -116,9 +116,10 @@ class ReflectionBot:
                 if content_hash not in seen_content_hashes:
                     seen_content_hashes.add(content_hash)
                     deduplicated_results.append(result)
-                    logger.info(f"Keeping unique BM25 result: {result.source}")
+                    # Removed individual result logging
                 else:
-                    logger.info(f"Removing duplicate BM25 result: {result.source}")
+                    # Removed duplicate result logging
+                    pass
 
             logger.info(
                 f"Deduplicated BM25 results: {len(deduplicated_results)} unique items from {len(results)} total")
@@ -237,7 +238,7 @@ Here are the results to evaluate:
                         content = content[:1000] + "... [content truncated]"
                     relevance_prompt += f"\n--- RESULT {i + 1} ---\n{content}\n--- END RESULT {i + 1} ---\n"
 
-                logger.info(f"Evaluating relevance for chunk {chunk_idx+1}/{len(chunks)}")
+                # Removed chunk processing log
                 # Use small LLM to evaluate relevance - this is a high token usage operation
                 relevance_response = self.small_llm.invoke(relevance_prompt)
                 
@@ -323,7 +324,7 @@ Here are the results to evaluate:
                                 "score": score,
                                 "explanation": explanation
                             })
-                            logger.debug(f"Scored Result {result_id + 1}: {score}/10 - {explanation}")
+                            # Removed debug log for each individual score
                         else:
                             logger.warning(f"Invalid result ID {result_id + 1} in relevance scoring")
                     except (ValueError, IndexError) as e:
@@ -357,7 +358,7 @@ Here are the results to evaluate:
                                 "score": score,
                                 "explanation": explanation
                             })
-                            logger.debug(f"Scored Result {result_id + 1}: {score}/10 - {explanation}")
+                            # Removed debug log for each individual score
                             found_scores = True
                         else:
                             logger.warning(f"Invalid result ID {result_id + 1} in relevance scoring")
@@ -730,7 +731,7 @@ Provide an outline in bullet points of the key aspects of the code that need to 
                                 }
                             }
                         })
-                        logger.info(f"Added vector result: {file_path}")
+                        # Removed individual file logging
                         
                     except Exception as e:
                         logger.error(f"Error processing file {file_path}: {e}")
@@ -749,16 +750,15 @@ Provide an outline in bullet points of the key aspects of the code that need to 
                     if content_hash not in seen_content_hashes:
                         seen_content_hashes.add(content_hash)
                         deduplicated_results.append(result)
-                        logger.info(f"Keeping unique vector result: {result['data']['source']}")
+                        # Removed individual result logging
                     else:
-                        logger.info(f"Removing duplicate vector result: {result['data']['source']}")
+                        # Removed duplicate result logging
+                        pass
 
                 logger.info(
                     f"Deduplicated vector results: {len(deduplicated_results)} unique items from {len(enriched_results)} total")
 
                 # Do not sort by relevance - results will be ordered as they came from the vector search
-
-                logger.info(f"Vector search complete. Keeping {len(deduplicated_results)} results")
 
                 new_state = state.copy()
                 new_state["search_results"] = state["search_results"] + deduplicated_results

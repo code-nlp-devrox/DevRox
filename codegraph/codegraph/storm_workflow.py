@@ -881,7 +881,6 @@ alwaysApply: false
                 stream_mode="values",
         ):
             node_name = next(iter(event.keys()))
-            print(f"  Node: {node_name}")
 
         print(f"--Completed {analyst.role} Interview--")
 
@@ -893,7 +892,8 @@ class FileComplexityCalculator:
         try:
             self.driver = GraphDatabase.driver(
                 os.environ['NEO4J_URI'],
-                auth=(os.environ['NEO4J_USER'], os.environ['NEO4J_PASSWORD'])
+                auth=(os.environ['NEO4J_USER'], os.environ['NEO4J_PASSWORD']),
+                max_connection_lifetime=200
             )
             self._verify_connection()
         except Exception as e:
@@ -963,7 +963,7 @@ class FileComplexityCalculator:
                 return metrics
                 
         except Exception as e:
-            print(f"Error calculating complexity for {file_path}: {e}")
+            logger.error(f"Error calculating complexity for {file_path}: {e}")
             return self._fallback_complexity(file_path)
     
     def _get_method_complexities(self, session, file_path):
@@ -1195,8 +1195,6 @@ class FileComplexityCalculator:
         elif normalized_complexity > 0.6:
             complexity_category = "medium"
             
-        logger.info(f"File complexity: {complexity_score}/100 (normalized: {normalized_complexity:.2f}, category: {complexity_category})")
-        
         # Calculate turns for each analyst type based on complexity category
         turns = {}
         
@@ -1218,7 +1216,8 @@ class FileComplexityCalculator:
         turns["file_content"] = 1
         turns["relationship"] = turns["combined"] - 1
         
-        logger.info(f"Interview turns: Content & Integration={turns['combined']}, Quality & Testing={turns['quality_and_testing']}")
+        # Only log full complexity details once and only for critical complexity information
+        logger.info(f"File complexity: {self.calculate_file_complexity(file_path)['complexity_score']}/100")
         return turns
     
     def close(self):
