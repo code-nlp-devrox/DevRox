@@ -460,17 +460,27 @@ def main():
                     ecs_client.run_task(
                         cluster=cluster_name,
                         launchType='FARGATE',
-                        taskDefinition='overall_workflow:1',
+                        taskDefinition='overall_workflow:2',
                         count=1,
                         overrides={
                             'containerOverrides': [
                                 {
                                     'name': 'overall_workflow',
                                     'environment': [
-                                        {'name': 'repo_name', 'value': repo_name},
-                                        {'name': 'repo_owner', 'value': repo_owner},
-                                        {'name': 'repo_description', 'value': os.getenv("REPO_DESCRIPTION")},
-                                        {'name': 'provider', 'value': provider}
+                                        {'name': 'REPO_NAME', 'value': repo_name},
+                                        {'name': 'REPO_OWNER', 'value': repo_owner},
+                                        {'name': 'REPO_DESCRIPTION', 'value': os.getenv("REPO_DESCRIPTION")},
+                                        {'name': 'PROVIDER', 'value': provider},
+                                        {'name': 'NEO4J_URI', 'value': os.getenv("NEO4J_URI", "")},
+                                        {'name': 'NEO4J_USER', 'value': os.getenv("NEO4J_USER", "")},
+                                        {'name': 'NEO4J_PASSWORD', 'value': os.getenv("NEO4J_PASSWORD", "")},
+                                        {'name': 'OPENAI_API_KEY', 'value': os.getenv("OPENAI_API_KEY", "")},
+                                        {'name': 'ANTHROPIC_API_KEY', 'value': os.getenv("ANTHROPIC_API_KEY", "")},
+                                        {'name': 'GOOGLE_API_KEY', 'value': os.getenv("GOOGLE_API_KEY", "")},
+                                        {'name': 'PINECONE_API_KEY', 'value': os.getenv("PINECONE_API_KEY", "")},
+                                        {'name': 'PINECONE_ENV', 'value': os.getenv("PINECONE_ENV", "")},
+                                        {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
+                                        {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET", "")}
                                     ]
                                 }
                             ]
@@ -558,6 +568,10 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
             # This ensures consistency between Neo4j file paths and S3 paths
             # The file_path is already relative to the repository root
             object_key = os.path.join(s3_prefix, file_path)
+            
+            # Ensure the object key has a .md extension
+            if not object_key.endswith('.md'):
+                object_key = f"{object_key}.md"
 
             try:
                 # Extract content from any kind of object and convert to bytes

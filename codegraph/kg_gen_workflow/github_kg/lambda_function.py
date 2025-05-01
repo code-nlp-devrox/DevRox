@@ -281,7 +281,7 @@ def lambda_handler(event, context):
             ecs_client.run_task(
                 cluster='devrox-codegraph-cluster',
                 launchType='FARGATE',
-                taskDefinition='devrox-codegraph:5',
+                taskDefinition='devrox-codegraph:7',
                 count=1,
                 overrides={
                     'containerOverrides': [
@@ -293,7 +293,17 @@ def lambda_handler(event, context):
                                 {'name': 'REPO_OWNER', 'value': repo_owner},
                                 {'name': 'REPO_DESCRIPTION', 'value': repo_description},
                                 {'name': 'LANGUAGE', 'value': language},
-                                {'name': 'PROVIDER', 'value': provider}
+                                {'name': 'PROVIDER', 'value': provider},
+                                {'name': 'NEO4J_URI', 'value': os.getenv("NEO4J_URI", "")},
+                                {'name': 'NEO4J_USER', 'value': os.getenv("NEO4J_USER", "")},
+                                {'name': 'NEO4J_PASSWORD', 'value': os.getenv("NEO4J_PASSWORD", "")},
+                                {'name': 'OPENAI_API_KEY', 'value': os.getenv("OPENAI_API_KEY", "")},
+                                {'name': 'ANTHROPIC_API_KEY', 'value': os.getenv("ANTHROPIC_API_KEY", "")},
+                                {'name': 'GOOGLE_API_KEY', 'value': os.getenv("GOOGLE_API_KEY", "")},
+                                {'name': 'PINECONE_API_KEY', 'value': os.getenv("PINECONE_API_KEY", "")},
+                                {'name': 'PINECONE_ENV', 'value': os.getenv("PINECONE_ENV", "")},
+                                {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
+                                {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET", "")}
                             ]
                         }
                     ]
