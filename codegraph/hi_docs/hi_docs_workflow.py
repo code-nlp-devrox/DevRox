@@ -24,7 +24,6 @@ from .node_functions import (
     generate_final_summary,
     generate_mermaid_graph,
     enhance_markdown_with_graph,
-    store_summary,
     upload_summary_to_s3,
 )
 # We won't re-import the typed dict or helpers here unless needed explicitly.
@@ -266,6 +265,169 @@ def trigger_topicwise_documentation(repo_name, repo_owner, provider=None):
         logger.info("Topicwise documentation Fargate task triggered successfully.")
     except Exception as task_error:
         logger.error("Error triggering topicwise documentation Fargate task: %s", task_error, exc_info=True)
+
+
+def store_summary(state: DocumentationState) -> DocumentationState:
+    """Store the summary in Neo4j and also locally as JSON."""
+    driver = state["driver"]
+    markdown = state.get("enhanced_markdown", state.get("final_summary", ""))
+
+    # Store in Neo4j
+    try:
+        with driver.session() as session:
+            query = """
+            MATCH (r:REPOSITORY)
+            SET r.high_level_documentation = $doc
+            RETURN r
+            """
+            session.run(query, {"doc": markdown})
+            logger.info("Stored summary in Neo4j")
+    except Exception as e:
+        logger.error(f"Error storing summary in Neo4j: {e}")
+
+    # Store locally as JSON
+    try:
+        import json
+        import os
+        
+        # Ensure directory exists
+        os.makedirs("outputs", exist_ok=True)
+        
+        with open("outputs/high_level_summary.json", "w") as f:
+            json.dump({
+                "markdown": markdown,
+                "timestamp": state.get("timestamp"),
+                "mermaid_graph": state.get("mermaid_graph", ""),
+                "repo_info": state.get("repo_info", {})
+            }, f, indent=2)
+            logger.info("Stored summary locally as JSON")
+    except Exception as e:
+        logger.error(f"Error storing summary locally: {e}")
+        
+    # Save overall documentation in MDC and MD formats
+    try:
+        # Call the function to generate and save overall documentation
+        save_overall_documentation(state)
+    except Exception as e:
+        logger.error(f"Error saving overall documentation: {e}")
+
+    return state
+
+def save_overall_documentation(state: DocumentationState):
+    """
+    Generate and save overall documentation in both MDC and MD formats.
+    
+    MDC format (for AI tools): repo_owner/repo_name/.cursor/rules/overall/overall_documentation.mdc
+    MD format (for humans): repo_owner/repo_name/.human/rules/overall/overall_documentation.md
+    """
+    import os
+    import boto3
+    
+    # Get repository information
+    repo_owner = os.getenv("REPO_OWNER")
+    repo_name = os.getenv("REPO_NAME")
+    repo_description = os.getenv("REPO_DESCRIPTION", "")
+    
+    if not repo_owner or not repo_name:
+        logger.warning("REPO_OWNER or REPO_NAME not set, cannot save overall documentation")
+        return
+    
+    # Get the summary content
+    markdown_content = state.get("enhanced_markdown", state.get("final_summary", ""))
+    if not markdown_content:
+        logger.warning("No content available for overall documentation")
+        return
+    
+    try:
+        # Add information about filewise and topicwise documentation to the MDC content
+        mdc_content_additional = f"""
+## Documentation Resources Guide
+
+This codebase has documentation at multiple levels. You should proactively use this documentation whenever working with code in this repository:
+
+### File-Level Documentation
+Whenever working with or explaining specific files, ALWAYS check the file documentation at:
+`.cursor/rules/module/{file_path}.mdc`
+
+Use this documentation for:
+- Understanding any file you're modifying or explaining
+- Implementing changes to existing files
+- Creating new files that interact with existing ones
+- Answering questions about implementation details
+- Checking code patterns and conventions
+
+### Component-Level Documentation
+Whenever working with features or functional areas, ALWAYS check the component documentation at:
+`.cursor/rules/component/{topic_name}/{subtopic_name}.mdc`
+
+Use this documentation for:
+- Understanding how components work together
+- Implementing features that span multiple files
+- Ensuring architectural consistency
+- Preserving existing patterns and requirements
+- Answering questions about functionality or features
+
+Do not wait for users to specifically ask about documentation. Proactively use these resources for ANY task involving code in this repository to ensure accurate and consistent responses.
+
+### Documentation Maintenance
+When you make significant changes to code, you MUST suggest updating the corresponding documentation:
+
+1. If you modify a file's purpose, structure, or API, suggest updates to its file-level documentation
+2. If you change component behavior, architecture, or interactions, suggest updates to component-level documentation
+3. When suggesting documentation updates, identify:
+   - Which documentation file needs updating
+   - What specific sections need to be changed
+   - What information should be added or modified
+
+Keeping documentation synchronized with code is critical for maintaining long-term code quality and developer understanding.
+
+---
+
+"""
+        
+        # Create the MDC content with header and additional documentation info
+        mdc_content = f"""---
+description: {repo_description}
+globs: 
+alwaysApply: true
+---
+
+{mdc_content_additional}
+{markdown_content}
+"""
+        
+        # Paths for MDC and MD files
+        mdc_path = f"{repo_owner}/{repo_name}/.cursor/rules/overall/overall_documentation.mdc"
+        md_path = f"{repo_owner}/{repo_name}/.human/rules/overall/overall_documentation.md"
+        
+        # Initialize S3 client
+        s3_client = boto3.client('s3')
+        bucket = os.getenv("S3_BUCKET")
+        
+        if not bucket:
+            logger.warning("S3_BUCKET not set, cannot upload overall documentation")
+            return
+        
+        # Upload MDC file
+        s3_client.put_object(
+            Bucket=bucket,
+            Key=mdc_path,
+            Body=mdc_content.encode('utf-8'),
+            ContentType="text/markdown"
+        )
+        logger.info(f"Uploaded overall documentation in MDC format to S3: {mdc_path}")
+        
+        # Upload MD file without the additional info - keep it clean for humans
+        s3_client.put_object(
+            Bucket=bucket,
+            Key=md_path,
+            Body=markdown_content.encode('utf-8'),
+            ContentType="text/markdown"
+        )
+        logger.info(f"Uploaded overall documentation in MD format to S3: {md_path}")
+        
+    except Exception as e:
+        logger.error(f"Error saving overall documentation: {e}", exc_info=True)
 
 
 if __name__ == "__main__":

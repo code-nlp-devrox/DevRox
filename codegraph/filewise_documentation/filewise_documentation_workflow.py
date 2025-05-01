@@ -310,6 +310,11 @@ def main():
         codebase_path = default_repo_path
         logger.info(f"No codebase path argument provided; using default: {codebase_path}")
 
+    # Check if this is a dry run (test mode)
+    dry_run = os.getenv("DRY_RUN", "false").lower() in ["true", "1", "yes"]
+    if dry_run:
+        logger.info("DRY_RUN mode enabled - will only process the first 4 files")
+
     # Neo4j connection
     neo4j_uri = os.getenv("NEO4J_URI")
     neo4j_user = os.getenv("NEO4J_USER")
@@ -334,7 +339,6 @@ def main():
     s3_client = boto3.client('s3')
 
     driver = GraphDatabase.driver(neo4j_uri, auth=(neo4j_user, neo4j_pass), max_connection_lifetime=200)
-
 
     # Generate vector index
     try:
@@ -380,6 +384,21 @@ def main():
     # Get modules organized by clusters - each cluster becomes a layer
     all_layers = get_clustered_modules(driver)
     logger.info(f"Total number of clusters/layers to process: {len(all_layers)}")
+
+    # If in dry run mode, flatten the layers and take just the first 4 files
+    if dry_run:
+        # Flatten all layers into a single list of (file_path, node_id) tuples
+        all_files = []
+        for layer in all_layers:
+            all_files.extend(layer)
+        
+        # Take only the first 4 files
+        test_files = all_files[:4]
+        
+        # Replace all_layers with a single layer containing just the test files
+        all_layers = [test_files]
+        
+        logger.info(f"DRY_RUN: Selected 4 files for processing: {[f[0] for f in test_files]}")
 
     # Track processed files
     processed_files = set()
@@ -428,79 +447,87 @@ def main():
         logger.info(f"Completed processing layer {layer_idx + 1}")
         logger.info(f"Total files processed so far: {len(processed_files)}")
 
-    logger.info(f"Documentation generation complete. Total files processed: {len(processed_files)}")
+    # Log completion with dry run status if applicable
+    if dry_run:
+        logger.info(f"DRY_RUN completed. Total files processed: {len(processed_files)}")
+    else:
+        logger.info(f"Documentation generation complete. Total files processed: {len(processed_files)}")
     
     index_module_documentation()
     logger.info("Indexing Filewise Documentation")
 
     # ----- Trigger Fargate Task (asynchronous) -----
-    # This is optional - the task will only be triggered if the cluster exists
-    try:
-        # Check if we should skip Fargate task
-        skip_fargate = os.getenv("SKIP_FARGATE_TASK", "false").lower() in ["true", "1", "yes"]
-        
-        if skip_fargate:
-            logger.info("Skipping Fargate task as SKIP_FARGATE_TASK is set")
-        else:
-            logger.info("Attempting to trigger Fargate task for high-level documentation")
+    # Skip if in dry run mode
+    if not dry_run:
+        # This is optional - the task will only be triggered if the cluster exists
+        try:
+            # Check if we should skip Fargate task
+            skip_fargate = os.getenv("SKIP_FARGATE_TASK", "false").lower() in ["true", "1", "yes"]
             
-            # Create ECS client
-            ecs_client = boto3.client('ecs')
-            
-            # Check if the cluster exists first
-            try:
-                cluster_name = 'overall_workflow_cluster'
-                clusters = ecs_client.describe_clusters(clusters=[cluster_name])
-                cluster_exists = len(clusters.get('clusters', [])) > 0
+            if skip_fargate:
+                logger.info("Skipping Fargate task as SKIP_FARGATE_TASK is set")
+            else:
+                logger.info("Attempting to trigger Fargate task for high-level documentation")
                 
-                if not cluster_exists:
-                    logger.warning(f"Fargate cluster '{cluster_name}' not found. Skipping high-level documentation task.")
-                else:
-                    # Proceed with triggering the task
-                    ecs_client.run_task(
-                        cluster=cluster_name,
-                        launchType='FARGATE',
-                        taskDefinition='overall_workflow:2',
-                        count=1,
-                        overrides={
-                            'containerOverrides': [
-                                {
-                                    'name': 'overall_workflow',
-                                    'environment': [
-                                        {'name': 'REPO_NAME', 'value': repo_name},
-                                        {'name': 'REPO_OWNER', 'value': repo_owner},
-                                        {'name': 'REPO_DESCRIPTION', 'value': os.getenv("REPO_DESCRIPTION")},
-                                        {'name': 'PROVIDER', 'value': provider},
-                                        {'name': 'NEO4J_URI', 'value': os.getenv("NEO4J_URI", "")},
-                                        {'name': 'NEO4J_USER', 'value': os.getenv("NEO4J_USER", "")},
-                                        {'name': 'NEO4J_PASSWORD', 'value': os.getenv("NEO4J_PASSWORD", "")},
-                                        {'name': 'OPENAI_API_KEY', 'value': os.getenv("OPENAI_API_KEY", "")},
-                                        {'name': 'ANTHROPIC_API_KEY', 'value': os.getenv("ANTHROPIC_API_KEY", "")},
-                                        {'name': 'GOOGLE_API_KEY', 'value': os.getenv("GOOGLE_API_KEY", "")},
-                                        {'name': 'PINECONE_API_KEY', 'value': os.getenv("PINECONE_API_KEY", "")},
-                                        {'name': 'PINECONE_ENV', 'value': os.getenv("PINECONE_ENV", "")},
-                                        {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
-                                        {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET", "")}
-                                    ]
+                # Create ECS client
+                ecs_client = boto3.client('ecs')
+                
+                # Check if the cluster exists first
+                try:
+                    cluster_name = 'overall_workflow_cluster'
+                    clusters = ecs_client.describe_clusters(clusters=[cluster_name])
+                    cluster_exists = len(clusters.get('clusters', [])) > 0
+                    
+                    if not cluster_exists:
+                        logger.warning(f"Fargate cluster '{cluster_name}' not found. Skipping high-level documentation task.")
+                    else:
+                        # Proceed with triggering the task
+                        ecs_client.run_task(
+                            cluster=cluster_name,
+                            launchType='FARGATE',
+                            taskDefinition='overall_workflow:2',
+                            count=1,
+                            overrides={
+                                'containerOverrides': [
+                                    {
+                                        'name': 'overall_workflow',
+                                        'environment': [
+                                            {'name': 'REPO_NAME', 'value': repo_name},
+                                            {'name': 'REPO_OWNER', 'value': repo_owner},
+                                            {'name': 'REPO_DESCRIPTION', 'value': os.getenv("REPO_DESCRIPTION")},
+                                            {'name': 'PROVIDER', 'value': provider},
+                                            {'name': 'NEO4J_URI', 'value': os.getenv("NEO4J_URI", "")},
+                                            {'name': 'NEO4J_USER', 'value': os.getenv("NEO4J_USER", "")},
+                                            {'name': 'NEO4J_PASSWORD', 'value': os.getenv("NEO4J_PASSWORD", "")},
+                                            {'name': 'OPENAI_API_KEY', 'value': os.getenv("OPENAI_API_KEY", "")},
+                                            {'name': 'ANTHROPIC_API_KEY', 'value': os.getenv("ANTHROPIC_API_KEY", "")},
+                                            {'name': 'GOOGLE_API_KEY', 'value': os.getenv("GOOGLE_API_KEY", "")},
+                                            {'name': 'PINECONE_API_KEY', 'value': os.getenv("PINECONE_API_KEY", "")},
+                                            {'name': 'PINECONE_ENV', 'value': os.getenv("PINECONE_ENV", "")},
+                                            {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
+                                            {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET", "")}
+                                        ]
+                                    }
+                                ]
+                            },
+                            networkConfiguration={
+                                'awsvpcConfiguration': {
+                                    'subnets': ['subnet-05cd1403c6634fc9b'],
+                                    'securityGroups': ['sg-0a6053ef4e73fef20'],
+                                    'assignPublicIp': 'ENABLED'
                                 }
-                            ]
-                        },
-                        networkConfiguration={
-                            'awsvpcConfiguration': {
-                                'subnets': ['subnet-05cd1403c6634fc9b'],
-                                'securityGroups': ['sg-0a6053ef4e73fef20'],
-                                'assignPublicIp': 'ENABLED'
                             }
-                        }
-                    )
-                    logger.info("Fargate task triggered successfully for high-level documentation generation.")
-            except ecs_client.exceptions.ClusterNotFoundException:
-                logger.warning(f"Fargate cluster '{cluster_name}' not found. Skipping high-level documentation task.")
-            except Exception as e:
-                logger.error(f"Error checking cluster existence: {e}")
-    except Exception as task_error:
-        logger.error("Error handling Fargate task for high-level documentation: %s", task_error, exc_info=True)
-        logger.warning("Continuing without high-level documentation generation")
+                        )
+                        logger.info("Fargate task triggered successfully for high-level documentation generation.")
+                except ecs_client.exceptions.ClusterNotFoundException:
+                    logger.warning(f"Fargate cluster '{cluster_name}' not found. Skipping high-level documentation task.")
+                except Exception as e:
+                    logger.error(f"Error checking cluster existence: {e}")
+        except Exception as task_error:
+            logger.error("Error handling Fargate task for high-level documentation: %s", task_error, exc_info=True)
+            logger.warning("Continuing without high-level documentation generation")
+    else:
+        logger.info("DRY_RUN: Skipping Fargate task trigger for high-level documentation")
     # ----- End Triggering Fargate Task -----
 
     driver.close()
@@ -531,6 +558,10 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
     # Description of the codebase
     topic = os.getenv("REPO_DESCRIPTION")
     
+    # Get repo owner and name from environment variables
+    repo_owner = os.getenv("REPO_OWNER")
+    repo_name = os.getenv("REPO_NAME")
+    
     # Determine the language category of the file
     language_category = determine_language_category(file_path)
     logger.info(f"Detected language category for {file_path}: {language_category}")
@@ -555,24 +586,17 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
             concise_report_raw = ""
 
         # Always coerce to string in case langchain objects slip through
-        comprehensive_report = str(comprehensive_report_raw) if comprehensive_report_raw is not None else ""
-        concise_report = str(concise_report_raw) if concise_report_raw is not None else ""
+        human_doc = str(comprehensive_report_raw) if comprehensive_report_raw is not None else ""
+        coding_tool_doc = str(concise_report_raw) if concise_report_raw is not None else ""
 
         logger.info(f"Storm workflow finished for {file_path}")
-        logger.debug(f"Generated comprehensive report length: {len(comprehensive_report) if comprehensive_report else 0}")
-        logger.debug(f"Generated concise report length: {len(concise_report) if concise_report else 0}")
+        logger.debug(f"Generated human doc length: {len(human_doc) if human_doc else 0}")
+        logger.debug(f"Generated coding tool doc length: {len(coding_tool_doc) if coding_tool_doc else 0}")
 
-        # Save comprehensive report (for AI coding tools) to S3
-        if comprehensive_report:
-            # Use the file_path directly as stored in Neo4j, just add the s3_prefix
-            # This ensures consistency between Neo4j file paths and S3 paths
-            # The file_path is already relative to the repository root
-            object_key = os.path.join(s3_prefix, file_path)
+        # Save human documentation to S3 at .human/rules/module/{file_path}.md
+        if human_doc:
+            human_doc_key = f"{repo_owner}/{repo_name}/.human/rules/module/{file_path}.md"
             
-            # Ensure the object key has a .md extension
-            if not object_key.endswith('.md'):
-                object_key = f"{object_key}.md"
-
             try:
                 # Extract content from any kind of object and convert to bytes
                 def get_content_bytes(obj):
@@ -588,21 +612,42 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
                     return str(obj).encode('utf-8')
                 
                 # Get bytes for S3 upload
-                body_bytes = get_content_bytes(comprehensive_report)
-                logger.debug(f"Uploading {len(body_bytes)} bytes to S3")
+                human_doc_bytes = get_content_bytes(human_doc)
+                logger.debug(f"Uploading {len(human_doc_bytes)} bytes of human doc to S3")
                 
                 # Upload to S3
                 s3_client.put_object(
                     Bucket=bucket,
-                    Key=object_key,
-                    Body=body_bytes,
+                    Key=human_doc_key,
+                    Body=human_doc_bytes,
                     ContentType="text/markdown"
                 )
-                logger.info(f"Uploaded comprehensive documentation to S3: {object_key}")
+                logger.info(f"Uploaded human documentation to S3: {human_doc_key}")
             except Exception as e:
-                logger.error(f"Error uploading to S3: {e}", exc_info=True)
+                logger.error(f"Error uploading human doc to S3: {e}", exc_info=True)
         else:
-            logger.warning(f"No comprehensive report generated for {file_path}")
+            logger.warning(f"No human doc generated for {file_path}")
+            
+        # Save coding tool documentation to S3 at .cursor/rules/module/{file_path}.mdc
+        if coding_tool_doc:
+            coding_tool_doc_key = f"{repo_owner}/{repo_name}/.cursor/rules/module/{file_path}.mdc"
+            
+            try:
+                coding_tool_doc_bytes = get_content_bytes(coding_tool_doc)
+                logger.debug(f"Uploading {len(coding_tool_doc_bytes)} bytes of coding tool doc to S3")
+                
+                # Upload to S3
+                s3_client.put_object(
+                    Bucket=bucket,
+                    Key=coding_tool_doc_key,
+                    Body=coding_tool_doc_bytes,
+                    ContentType="text/markdown"
+                )
+                logger.info(f"Uploaded coding tool documentation to S3: {coding_tool_doc_key}")
+            except Exception as e:
+                logger.error(f"Error uploading coding tool doc to S3: {e}", exc_info=True)
+        else:
+            logger.warning(f"No coding tool doc generated for {file_path}")
 
         # Save concise integration report (for documentation) to Neo4j
         with driver.session() as session:
@@ -612,11 +657,15 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
                 SET m.documentation = $doc
             """, {
                 "node_id": node_id,
-                "doc": concise_report
+                "doc": coding_tool_doc
             })
-            logger.info(f"Updated Neo4j documentation with concise report for {file_path}")
+            logger.info(f"Updated Neo4j documentation with coding tool doc for {file_path}")
 
-        return {"file_path": file_path, "comprehensive_report": comprehensive_report, "concise_report": concise_report}
+        return {
+            "file_path": file_path, 
+            "human_doc": human_doc, 
+            "coding_tool_doc": coding_tool_doc
+        }
 
     except Exception as e:
         logger.error(f"Error processing file {file_path}: {e}", exc_info=True)

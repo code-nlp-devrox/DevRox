@@ -1,0 +1,8 @@
+---
+description: 
+globs: 
+alwaysApply: true
+---
+Before answering any questions or doing any tasks, read the documentation and rules stored for the file or topic the user query is related to.
+
+Filewise rules are stored in .cursor/rules/modules folder. They are saved at their filepath in the modules folder. If working with a file, MSKE SURE to use its documentation stored in this folder if it exists.

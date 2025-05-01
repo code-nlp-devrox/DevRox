@@ -434,8 +434,11 @@ Return only this single question."""
         # Format sections for the report
         formatted_sections = "\n\n".join([f"{section}" for section in sections])
         
-        # Generate the Mermaid diagram for this file
-        mermaid_diagram = self._generate_mermaid_diagram(self.file_path)
+        # Get dependency information in text format instead of a Mermaid diagram
+        dependency_text = self._generate_dependency_text(self.file_path)
+        
+        # Get just the filename without the path
+        filename = os.path.basename(self.file_path)
 
         # Create system content for generating the final report
         system_content = f"""You are an expert technical documentation compiler tasked with creating clear and comprehensive code documentation for a specific file. The documentation will be used by AI coding tools like Cursor to help developers work with this file correctly.
@@ -460,9 +463,9 @@ Return only this single question."""
            - INITIALIZATION & LIFECYCLE: When and how this file is loaded, initialized, and used within the application flow.
            This should be the most detailed section, providing comprehensive information about the file's connections.
         
-        3. "Dependency Graph" (mermaid diagram):
-           - A visual representation of the file's dependencies and connections.
-           - Include the provided Mermaid diagram.
+        3. "Dependency Information":
+           - A text-based description of the file's dependencies and components.
+           - Use the provided dependency information below.
            
         4. "File Structure" (bullet list):
            - List the key classes, functions, and data structures in this file.
@@ -483,6 +486,8 @@ Return only this single question."""
            - Focus on project-specific testing approaches, not general testing practices.
            - Only include if there are specific testing conventions for this file.
 
+        When describing this file, refer to it as '@{filename}' instead of just the filename.
+
         Format your documentation for optimal use by AI tools:
         - Emphasize architectural relationships and codebase integration as the primary focus
         - Use clear, direct language and concrete examples
@@ -496,8 +501,8 @@ Return only this single question."""
         Source material:
         {formatted_sections}
         
-        Dependency Graph (Include this exact diagram in the "Dependency Graph" section):
-        {mermaid_diagram}"""
+        Dependency Information (Include this in the "Dependency Information" section):
+        {dependency_text}"""
 
         # Generate the final report
         message_list = [
@@ -508,36 +513,152 @@ Return only this single question."""
 
         # Invoke the large LLM to create the final report - complex reasoning required here
         final_report = self.large_llm.invoke(message_list)
-        print(final_report)
+        comprehensive_content = final_report.content
+        
+        # Create a brief description for the MDC header
+        description_system_prompt = f"""Create a concise one-line description of the file '{self.file_path}'. 
+        Focus on its primary purpose and role in the codebase. 
+        Keep it under 100 characters and make it informative for AI tools."""
+        
+        description_message = [
+            SystemMessage(content=description_system_prompt),
+            HumanMessage(content=f"Describe the purpose of '@{filename}' in one short sentence.")
+        ]
+        
+        description_response = self.small_llm.invoke(description_message)
+        file_description = description_response.content.strip().strip('"').strip("'")
+        
+        # Limit description length and remove any newlines
+        file_description = file_description[:100].replace('\n', ' ')
+        
+        # Get related files for the globs pattern
+        related_files = self._identify_related_files(self.file_path)
+        
+        # Format globs pattern - always include the primary file
+        if related_files:
+            # If we have related files, include them in a comma-separated list
+            globs_pattern = f"{filename}, {', '.join(related_files)}"
+        else:
+            # Otherwise just use the primary file
+            globs_pattern = filename
+        
+        # Create the MDC header
+        mdc_header = f"""---
+description: {file_description}
+globs: {globs_pattern}
+alwaysApply: false
+---
 
-        return final_report.content
+"""
+        
+        # Prepend the header to the report
+        final_report_with_header = mdc_header + comprehensive_content
 
-    def _generate_mermaid_diagram(self, file_path):
+        return final_report_with_header
+
+    def _identify_related_files(self, file_path):
         """
-        Generate a Mermaid diagram representing the file's relationships in the knowledge graph.
-        This includes module dependencies, classes, functions, and methods where available.
+        Identify closely connected files to include in the globs pattern.
+        Returns a list of file basenames that are closely related to the given file.
+        """
+        if not hasattr(self, 'complexity_calculator') or not self.complexity_calculator.driver:
+            logger.warning("Cannot identify related files: Neo4j connection unavailable")
+            return []
+        
+        try:
+            with self.complexity_calculator.driver.session() as session:
+                try:
+                    # Use file-specific language category information
+                    schema_type = self._detect_graph_type(session)
+                    
+                    # Get the relationship label based on the schema type
+                    dependency_rel = "IMPORTS_FROM" if schema_type == 'javascript' else "DEPENDS_ON"
+                    
+                    # Query to find strongly related files
+                    # Strong relationship means:
+                    # 1. Files that this file directly depends on AND are depended on by this file (bidirectional relationship)
+                    # 2. Files that frequently appear together with this file in imports
+                    query = f"""
+                    MATCH (m:MODULE {{file_path: $file_path}})
+                    
+                    // Find files with bidirectional dependency (strong connection)
+                    OPTIONAL MATCH (m)-[:{dependency_rel}]->(dep:MODULE)-[:{dependency_rel}]->(m)
+                    
+                    // Find files that are directly imported
+                    OPTIONAL MATCH (m)-[:{dependency_rel}]->(imp:MODULE)
+                    
+                    // Find files that directly import this module
+                    OPTIONAL MATCH (dependent:MODULE)-[:{dependency_rel}]->(m)
+                    
+                    // Collect all relevant files
+                    WITH m, 
+                         collect(DISTINCT dep.file_path) AS bidirectional_deps,
+                         collect(DISTINCT imp.file_path) AS imports,
+                         collect(DISTINCT dependent.file_path) AS dependents
+                    
+                    RETURN 
+                        bidirectional_deps,
+                        imports,
+                        dependents
+                    """
+                    
+                    result = session.run(query, {"file_path": file_path})
+                    record = result.single()
+                    
+                    if not record:
+                        return []
+                    
+                    # Bidirectional dependencies are most important (highest priority)
+                    bidirectional_deps = [os.path.basename(path) for path in record["bidirectional_deps"] if path]
+                    
+                    # Direct imports are next in priority
+                    imports = [os.path.basename(path) for path in record["imports"] if path]
+                    
+                    # Direct dependents are last priority
+                    dependents = [os.path.basename(path) for path in record["dependents"] if path]
+                    
+                    # Limit the number of related files (max 3-5)
+                    # Prioritize bidirectional dependencies, then imports, then dependents
+                    related_files = []
+                    
+                    # First add bidirectional dependencies (most important)
+                    related_files.extend(bidirectional_deps[:2])
+                    
+                    # Then add most important direct imports (up to 2 more)
+                    remaining = 4 - len(related_files)
+                    if remaining > 0:
+                        related_files.extend(imports[:remaining])
+                    
+                    # Finally add most important dependents if we still have space
+                    remaining = 4 - len(related_files)
+                    if remaining > 0:
+                        related_files.extend(dependents[:remaining])
+                    
+                    return list(set(related_files))  # Remove duplicates
+                    
+                except Exception as e:
+                    logger.error(f"Error identifying related files: {e}")
+                    return []
+        except Exception as e:
+            logger.error(f"Error in Neo4j session for related files: {e}")
+            return []
+
+    def _generate_dependency_text(self, file_path):
+        """
+        Generate a text representation of the file's dependencies and components.
+        This is a simpler alternative to the Mermaid diagram.
         
         Args:
-            file_path: Path to the file to generate diagram for
+            file_path: Path to the file to analyze
             
         Returns:
-            String containing Mermaid diagram code
+            String containing a text description of dependencies
         """
-        # Basic fallback diagram to ensure something always renders
-        fallback_diagram = """```mermaid
-graph TD
-    MainFile["Current File: %s"] 
-    style MainFile fill:#f9f,stroke:#333,stroke-width:2px
-```""" % file_path.replace('"', '\\"')
+        fallback_text = f"File: {file_path}\nNo dependency information available."
         
         if not hasattr(self, 'complexity_calculator') or not self.complexity_calculator.driver:
-            logger.warning("Cannot generate diagram: Neo4j connection unavailable")
-            return """```mermaid
-graph TD
-    A["Could not generate diagram - Neo4j connection unavailable"]
-    B["File: %s"]
-    B --> A
-```""" % file_path.replace('"', '\\"')
+            logger.warning("Cannot generate dependency text: Neo4j connection unavailable")
+            return fallback_text
         
         try:
             with self.complexity_calculator.driver.session() as session:
@@ -549,8 +670,8 @@ graph TD
                     dependency_rel = "IMPORTS_FROM" if schema_type == 'javascript' else "DEPENDS_ON"
                     export_rel = "EXPORTS" if schema_type == 'javascript' else "REEXPORTS"
                     
-                    # Log which schema type we're using for the graph
-                    logger.info(f"Using schema type '{schema_type}' for dependency graph of {file_path}")
+                    # Log which schema type we're using
+                    logger.info(f"Using schema type '{schema_type}' for dependency analysis of {file_path}")
                     
                     # Check if the module exists
                     module_query = """
@@ -560,12 +681,7 @@ graph TD
                     module_result = session.run(module_query, {"file_path": file_path})
                     if not module_result.peek():
                         logger.warning(f"File not found in knowledge graph: {file_path}")
-                        return """```mermaid
-graph TD
-    A["File not found in knowledge graph"]
-    B["%s"]
-    B --> A
-```""" % file_path.replace('"', '\\"')
+                        return f"File: {file_path}\nNot found in knowledge graph."
                     
                     # Get all module relationships and components
                     comprehensive_query = f"""
@@ -580,31 +696,20 @@ graph TD
                     // Get classes in this module
                     OPTIONAL MATCH (m)-[:CONTAINS]->(cls:CLASS)
                     
-                    // Get methods of classes - collect these separately to avoid nested aggregation
-                    OPTIONAL MATCH (cls)-[:HAS_METHOD]->(method:METHOD)
-                    
                     // Get functions in this module
                     OPTIONAL MATCH (m)-[:CONTAINS]->(func:FUNCTION)
                     
                     // Get exports or reexports if they exist
                     OPTIONAL MATCH (m)-[exp:{export_rel}]->(exp_item)
                     
-                    // First collect all class methods in a flat structure
-                    WITH m, dep_module, dep_on_m, cls, func, exp_item, method
-                    
-                    // Then group by the required fields
                     RETURN 
                         m.file_path AS file_path,
                         // Dependencies
                         collect(DISTINCT dep_module.file_path) AS dependencies,
                         // Dependents
                         collect(DISTINCT dep_on_m.file_path) AS dependents,
-                        // Classes with their methods grouped using CASE/WHEN
-                        collect(DISTINCT {{
-                            name: cls.name,
-                            method_name: method.name,
-                            is_method: CASE WHEN method IS NOT NULL THEN true ELSE false END
-                        }}) AS class_methods,
+                        // Classes
+                        collect(DISTINCT cls.name) AS classes,
                         // Functions
                         collect(DISTINCT func.name) AS functions,
                         // Exports
@@ -623,234 +728,62 @@ graph TD
                         result = session.run(comprehensive_query, {"file_path": file_path})
                         record = result.single()
                         
-                        # Prepare diagram data
+                        # Prepare dependency data
                         dependencies = [dep for dep in record["dependencies"] if dep]
                         dependents = [dep for dep in record["dependents"] if dep]
-                        
-                        # Process class_methods to group methods by class
-                        classes = {}
-                        for item in record["class_methods"]:
-                            if item.get("name"):
-                                class_name = item.get("name")
-                                if class_name not in classes:
-                                    classes[class_name] = {"name": class_name, "methods": []}
-                                
-                                # Add method to class if it exists
-                                if item.get("is_method") and item.get("method_name"):
-                                    classes[class_name]["methods"].append(item.get("method_name"))
-                        
-                        # Convert to list of classes with methods
-                        classes = [cls for cls in classes.values() if cls.get("name")]
-                        
+                        classes = [cls for cls in record["classes"] if cls]
                         functions = [func for func in record["functions"] if func]
                         exports = [exp for exp in record["exports"] if exp.get("name")]
                         
-                        # Start building the diagram
-                        diagram = ["```mermaid", "graph TD"]
+                        # Start building the text representation
+                        text_lines = [f"FILE: {file_path}"]
                         
-                        # Node identifiers need to be cleaned for Mermaid
-                        def clean_id(text, prefix=""):
-                            # Create a deterministic but safe ID using a hash
-                            import hashlib
-                            if not text:
-                                return f"{prefix}unknown"
-                            return f"{prefix}{hashlib.md5(text.encode()).hexdigest()[:8]}"
-                        
-                        # Style function for nodes
-                        def add_style(node_id, fill_color):
-                            return f"  style {node_id} fill:{fill_color},stroke:#333,stroke-width:1px"
-                        
-                        # Add the current module node
-                        module_id = clean_id(file_path, "mod_")
-                        module_name = file_path.split('/')[-1] if '/' in file_path else file_path  # Just use filename for display
-                        diagram.append(f'  {module_id}["{module_name}\\n(Module)"]')
-                        diagram.append(add_style(module_id, "#f9f"))  # Pink highlight for the current module
-                        
-                        # Add class nodes and link to module
+                        # Add components
+                        if classes:
+                            text_lines.append("\nCLASSES:")
                         for cls in classes:
-                            if cls.get("name"):
-                                cls_id = clean_id(cls["name"], "cls_")
-                                diagram.append(f'  {cls_id}["{cls["name"]}\\n(Class)"]')
-                                diagram.append(f"  {module_id} --> {cls_id}")
-                                diagram.append(add_style(cls_id, "#aef"))  # Light blue for classes
-                                
-                                # Add methods and link to class
-                                for method in cls.get("methods", []):
-                                    if method:
-                                        method_id = clean_id(f"{cls['name']}_{method}", "meth_")
-                                        diagram.append(f'  {method_id}["{method}()\\n(Method)"]')
-                                        diagram.append(f"  {cls_id} --> {method_id}")
-                                        diagram.append(add_style(method_id, "#afa"))  # Light green for methods
+                                text_lines.append(f"- {cls}")
                         
-                        # Add function nodes and link to module
+                        if functions:
+                            text_lines.append("\nFUNCTIONS:")
                         for func in functions:
-                            func_id = clean_id(func, "func_")
-                            diagram.append(f'  {func_id}["{func}()\\n(Function)"]')
-                            diagram.append(f"  {module_id} --> {func_id}")
-                            diagram.append(add_style(func_id, "#fea"))  # Light yellow for functions
+                                text_lines.append(f"- {func}")
                         
-                        # Add dependency modules (module imports)
+                        # Add dependencies
+                        if dependencies:
+                            text_lines.append("\nDEPENDS ON:")
                         for dep in dependencies:
-                            dep_id = clean_id(dep, "dep_")
-                            dep_name = dep.split('/')[-1] if '/' in dep else dep
-                            diagram.append(f'  {dep_id}["{dep_name}\\n(Import)"]')
-                            diagram.append(f"  {module_id} --> {dep_id}")
-                            diagram.append(add_style(dep_id, "#ddd"))  # Light gray for dependencies
+                                text_lines.append(f"- {dep}")
                         
-                        # Add modules that depend on this one (module dependents)
+                        # Add dependents
+                        if dependents:
+                            text_lines.append("\nDEPENDED ON BY:")
                         for dependent in dependents:
-                            dep_on_id = clean_id(dependent, "depon_")
-                            dep_on_name = dependent.split('/')[-1] if '/' in dependent else dependent
-                            diagram.append(f'  {dep_on_id}["{dep_on_name}\\n(Dependent)"]')
-                            diagram.append(f"  {dep_on_id} --> {module_id}")
-                            diagram.append(add_style(dep_on_id, "#ddd"))  # Light gray for dependents
+                                text_lines.append(f"- {dependent}")
                         
-                        # Add exports if any
+                        # Add exports
                         if exports:
-                            exports_id = clean_id("exports", "exp_")
-                            diagram.append(f'  {exports_id}["Exports"]')
-                            diagram.append(f"  {module_id} --> {exports_id}")
-                            diagram.append(add_style(exports_id, "#ffd"))  # Light yellow for exports
-                            
-                            for exp in exports:
-                                if exp.get("name"):
-                                    exp_id = clean_id(exp["name"], "expitem_")
-                                    diagram.append(f'  {exp_id}["{exp["name"]}\\n({exp["type"]})"]')
-                                    diagram.append(f"  {exports_id} --> {exp_id}")
-                                    diagram.append(add_style(exp_id, "#ffe"))  # Very light yellow for export items
+                            text_lines.append("\nEXPORTS:")
+                            for export in exports:
+                                text_lines.append(f"- {export['name']} ({export['type']})")
                         
-                        # Add legend if we have a complex diagram
-                        has_components = classes or functions or exports
-                        if has_components and (dependencies or dependents):
-                            legend_id = "legend"
-                            diagram.append(f'  {legend_id}["Legend"]')
-                            diagram.append(f'  legend_mod["Module"] --> legend')
-                            diagram.append(f'  legend_cls["Class"] --> legend')
-                            diagram.append(f'  legend_func["Function"] --> legend')
-                            diagram.append(f'  legend_meth["Method"] --> legend')
-                            diagram.append(f'  legend_dep["Dependency"] --> legend')
-                            diagram.append(add_style("legend_mod", "#f9f"))   # Pink
-                            diagram.append(add_style("legend_cls", "#aef"))   # Blue
-                            diagram.append(add_style("legend_func", "#fea"))  # Yellow
-                            diagram.append(add_style("legend_meth", "#afa"))  # Green
-                            diagram.append(add_style("legend_dep", "#ddd"))   # Gray
-                            diagram.append(add_style("legend", "#fff"))       # White
+                        # If no relationships found
+                        if not (dependencies or dependents or classes or functions or exports):
+                            text_lines.append("\nNo dependencies or components found in the knowledge graph.")
                         
-                        diagram.append("```")
-                        
-                        mermaid_content = "\n".join(diagram)
-                        
-                        # If we've only built a very basic diagram, check if we should try a simplified approach
-                        # This checks if we only have the module node and no other content
-                        if len(diagram) <= 4:  # Just has header, module definition, style, and end
-                            # Try a simplified approach focusing just on direct module dependencies
-                            return self._generate_simple_module_diagram(session, file_path, schema_type)
-                            
-                        return mermaid_content
+                        return "\n".join(text_lines)
                         
                     except Exception as query_error:
                         logger.error(f"Error in comprehensive query: {query_error}")
-                        # Fallback to simpler module-only diagram
-                        return self._generate_simple_module_diagram(session, file_path, schema_type)
+                        return f"File: {file_path}\nError retrieving dependency information."
                     
                 except Exception as inner_e:
                     logger.error(f"Error during Neo4j query: {inner_e}")
-                    return """```mermaid
-graph TD
-    A["Error querying Neo4j database"]
-    B["%s"]
-    B --> A
-```""" % file_path.replace('"', '\\"')
+                    return f"File: {file_path}\nError querying Neo4j database."
                 
         except Exception as e:
-            logger.error(f"Error generating Mermaid diagram: {e}")
-            return fallback_diagram
-            
-    def _generate_simple_module_diagram(self, session, file_path, schema_type):
-        """Generate a simplified module-only dependency diagram when the comprehensive one fails."""
-        try:
-            dependency_rel = "IMPORTS_FROM" if schema_type == 'javascript' else "DEPENDS_ON"
-            
-            # Simple query for just module dependencies
-            simple_query = f"""
-            MATCH (m:MODULE {{file_path: $file_path}})
-            OPTIONAL MATCH (dep:MODULE)-[:{dependency_rel}]->(m)
-            OPTIONAL MATCH (m)-[:{dependency_rel}]->(imp:MODULE)
-            RETURN 
-                m.file_path AS file_path,
-                collect(DISTINCT dep.file_path) AS dependents,
-                collect(DISTINCT imp.file_path) AS imports
-            """
-            
-            result = session.run(simple_query, {"file_path": file_path})
-            record = result.single()
-            
-            if not record:
-                return """```mermaid
-graph TD
-    A["File not found"]
-    style A fill:#f99
-```"""
-            
-            # Get file modules that depend on this file
-            dependents = [d for d in record["dependents"] if d]
-            # Get file modules that this file depends on
-            imports = [i for i in record["imports"] if i]
-            
-            # If no relationships, provide a simple diagram
-            if not dependents and not imports:
-                return """```mermaid
-graph TD
-    A["%s"]
-    B["No dependencies found"]
-    A --> B
-    style A fill:#f9f,stroke:#333,stroke-width:2px
-```""" % file_path.replace('"', '\\"')
-            
-            # Create the simplified Mermaid diagram
-            diagram = ["```mermaid", "graph TD"]
-            
-            # Node identifiers need to be cleaned for Mermaid
-            def clean_id(text):
-                import hashlib
-                return "node" + hashlib.md5(text.encode()).hexdigest()[:8]
-            
-            # Add node for the current file
-            current_file_id = clean_id(file_path)
-            current_file_label = file_path.split('/')[-1] if '/' in file_path else file_path
-            diagram.append(f'  {current_file_id}["{current_file_label}"]')
-            diagram.append(f"  style {current_file_id} fill:#f9f,stroke:#333,stroke-width:2px")
-            
-            # Add nodes and edges for files that depend on this file
-            for dependent in dependents:
-                if dependent:
-                    dep_id = clean_id(dependent)
-                    dep_label = dependent.split('/')[-1] if '/' in dependent else dependent
-                    diagram.append(f'  {dep_id}["{dep_label}"]')
-                    diagram.append(f"  {dep_id} --> {current_file_id}")
-                    diagram.append(f"  style {dep_id} fill:#ddf")
-            
-            # Add nodes and edges for files that this file depends on
-            for imp in imports:
-                if imp:
-                    imp_id = clean_id(imp)
-                    imp_label = imp.split('/')[-1] if '/' in imp else imp
-                    diagram.append(f'  {imp_id}["{imp_label}"]')
-                    diagram.append(f"  {current_file_id} --> {imp_id}")
-                    diagram.append(f"  style {imp_id} fill:#ddf")
-            
-            diagram.append("```")
-            return "\n".join(diagram)
-            
-        except Exception as e:
-            logger.error(f"Error generating simple module diagram: {e}")
-            return """```mermaid
-graph TD
-    A["%s"]
-    B["Error creating diagram"]
-    A --> B
-    style A fill:#f9f
-```""" % file_path.replace('"', '\\"')
+            logger.error(f"Error generating dependency text: {e}")
+            return fallback_text
     
     def generate_concise_integration_report(self):
         """

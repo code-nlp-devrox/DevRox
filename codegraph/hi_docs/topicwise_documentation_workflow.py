@@ -540,10 +540,20 @@ Return only your single question."""
         # S3 path for documentation
         s3_key = f"{s3_prefix}{topic_slug}/{topic_slug}.md"
         
-        # Upload topic markdown to S3
+        # Upload topic markdown to S3 (original location for backward compatibility)
         self._upload_to_s3(
             content=topic_markdown,
             key=s3_key
+        )
+        
+        # Upload to new locations for human and cursor documentation
+        self._save_documentation_files(
+            content=topic_markdown,
+            title=topic_title,
+            summary=topic_summary,
+            parent_topic=None,
+            is_subtopic=False,
+            files=topic_files
         )
         
         # Add topic to knowledge graph
@@ -596,10 +606,20 @@ Return only your single question."""
         # S3 path for documentation
         s3_key = f"{s3_prefix}{topic_slug}/{subtopic_slug}.md"
         
-        # Upload subtopic markdown to S3
+        # Upload subtopic markdown to S3 (original location for backward compatibility)
         self._upload_to_s3(
             content=subtopic_markdown,
             key=s3_key
+        )
+        
+        # Upload to new locations for human and cursor documentation
+        self._save_documentation_files(
+            content=subtopic_markdown,
+            title=subtopic_title,
+            summary=subtopic_summary,
+            parent_topic=topic_title,
+            is_subtopic=True,
+            files=subtopic_files
         )
         
         # Add subtopic to knowledge graph
@@ -611,6 +631,95 @@ Return only your single question."""
             files=subtopic_files,
             s3_path=s3_key
         )
+
+    def _save_documentation_files(self, content: str, title: str, summary: str, 
+                                 parent_topic: Optional[str] = None, is_subtopic: bool = False,
+                                 files: Optional[List[str]] = None) -> None:
+        """
+        Save documentation in both .mdc and .md formats to the specified paths.
+        
+        Args:
+            content: The markdown content
+            title: The topic or subtopic title
+            summary: The topic or subtopic summary
+            parent_topic: The parent topic name for subtopics
+            is_subtopic: Whether this is a subtopic
+            files: List of files associated with this topic/subtopic
+        """
+        # Get repo information
+        repo_owner = REPO_OWNER
+        repo_name = REPO_NAME
+        
+        if not repo_owner or not repo_name:
+            logger.warning("REPO_OWNER or REPO_NAME not set, cannot save component documentation")
+            return
+        
+        # Clean the title for use in paths
+        slug = title.lower().replace(" ", "_")
+        
+        # Determine the parent topic part of the path
+        parent_path = ""
+        if is_subtopic and parent_topic:
+            parent_slug = parent_topic.lower().replace(" ", "_")
+            parent_path = f"{parent_slug}/"
+        elif not is_subtopic:
+            parent_path = f"{slug}/"
+        
+        # Format the globs field - extract just the filenames without paths
+        globs_value = ""
+        if files and len(files) > 0:
+            # Extract just the filename part for each file and join with commas
+            file_basenames = [os.path.basename(f) for f in files]
+            globs_value = ", ".join(file_basenames)
+        
+        # Create .mdc content with header
+        # For empty globs, just print an empty value without quotes
+        if globs_value:
+            mdc_content = f"""---
+description: {summary}
+globs: {globs_value}
+alwaysApply: false
+---
+
+{content}
+"""
+        else:
+            mdc_content = f"""---
+description: {summary}
+globs: 
+alwaysApply: false
+---
+
+{content}
+"""
+        
+        # Define paths
+        mdc_path = f"{repo_owner}/{repo_name}/.cursor/rules/component/{parent_path}{slug}.mdc"
+        md_path = f"{repo_owner}/{repo_name}/.human/rules/component/{parent_path}{slug}.md"
+        
+        # Upload MDC file
+        try:
+            self.s3_client.put_object(
+                Bucket=s3_bucket,
+                Key=mdc_path,
+                Body=mdc_content.encode('utf-8'),
+                ContentType="text/markdown"
+            )
+            logger.info(f"Uploaded documentation in MDC format to S3: {mdc_path}")
+        except Exception as e:
+            logger.error(f"Error uploading MDC documentation to S3: {e}", exc_info=True)
+        
+        # Upload MD file
+        try:
+            self.s3_client.put_object(
+                Bucket=s3_bucket,
+                Key=md_path,
+                Body=content.encode('utf-8'),
+                ContentType="text/markdown"
+            )
+            logger.info(f"Uploaded documentation in MD format to S3: {md_path}")
+        except Exception as e:
+            logger.error(f"Error uploading MD documentation to S3: {e}", exc_info=True)
 
     def _upload_to_s3(self, content: str, key: str) -> None:
         """Upload content to S3 bucket"""
