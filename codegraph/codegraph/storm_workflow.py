@@ -417,7 +417,7 @@ Return only this single question."""
         
         # Generate human-oriented file documentation
         print("--Generating Human-Oriented File Documentation--")
-        human_report = self.generate_human_integration_report()
+        human_report = self.generate_concise_integration_report()
         print("--Human-Oriented Documentation Generated--")
         
         # Close the complexity calculator

@@ -7,7 +7,7 @@ import sys
 import numpy as np
 from collections import defaultdict
 from typing import List, Dict, Tuple, Any
-#sys.path.append("/Users/arjungathwala/DevRox/DevRox")
+sys.path.append("/Users/arjungathwala/DevRox/DevRox")
 
 from codegraph.codegraph.topological_order import FileRelevanceScorer, CodeEmbeddingClusterer
 from codegraph.codegraph.utils.logger import logger
@@ -321,7 +321,7 @@ def main():
     neo4j_pass = os.getenv("NEO4J_PASSWORD")
 
     # S3 parameters
-    s3_bucket = os.getenv("S3_BUCKET")
+    s3_bucket = os.getenv("S3_BUCKET_NAME")
     repo_name = os.getenv("REPO_NAME")
     repo_owner = os.getenv("REPO_OWNER")
     s3_prefix = f"{repo_owner}/{repo_name}/module"
@@ -495,7 +495,7 @@ def main():
                                 {'name': 'PINECONE_API_KEY', 'value': os.getenv("PINECONE_API_KEY", "")},
                                 {'name': 'PINECONE_ENV', 'value': os.getenv("PINECONE_ENV", "")},
                                 {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
-                                {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET", "")}
+                                {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET_NAME", "")}
                             ]
                         }
                     ]
