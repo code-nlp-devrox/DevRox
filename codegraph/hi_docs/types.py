@@ -45,3 +45,8 @@ class DocumentationState(TypedDict, total=False):
     kg_queries: List[Dict[str, Any]]
     cluster_structure: Dict[str, Any]
     language_info: Dict[str, str]
+    # New fields for interview process
+    interview_messages: List[Dict[str, Any]]
+    interview_question_count: int
+    interview_report: str
+    enhanced_report: str

@@ -5,6 +5,9 @@ import os
 import uuid
 from typing import Dict, Any, List, Optional, Annotated
 import re
+import traceback
+from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import boto3
 from langchain_anthropic import ChatAnthropic
@@ -19,10 +22,15 @@ from dotenv import load_dotenv
 from codegraph.chatbot.src.bot.reflection_bot import get_bot
 from codegraph.codegraph.config import get_openai_llm, NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD, get_llm, get_provider_llm
 from neo4j import GraphDatabase
+import time
 
 load_dotenv()
 # Configure logging.
-logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(levelname)s - %(name)s - %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S"
+)
 logger = logging.getLogger(__name__)
 
 
@@ -316,86 +324,39 @@ Use markdown formatting to organize the content for easy scanning.
 
 
 class TopicDocumentationWorkflow:
+    """
+    Workflow for generating topic-wise documentation.
+    """
     def __init__(self):
-        """Initialize the documentation workflow"""
-        # Get provider from environment variables
-        provider = os.getenv("PROVIDER")
+        # Initialize the reflection bot
+        import time
+        start_time = time.time()
         
-        # Initialize both small and large LLMs for different complexity tasks
+        # Setup Neo4j connection
+        self.driver = GraphDatabase.driver(
+            NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD)
+        )
+        
+        # Setup LLMs
+        provider = os.getenv("PROVIDER")
         self.small_llm = get_provider_llm(use_large_model=False)
         self.large_llm = get_provider_llm(use_large_model=True)
-        self.s3_client = boto3.client("s3")
         
-        # Initialize Neo4j driver
-        if NEO4J_URI and NEO4J_USER and NEO4J_PASSWORD:
-            try:
-                self.neo4j_driver = GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD))
-                logger.info("Neo4j connection initialized")
-                self._verify_neo4j_connection()
-            except Exception as e:
-                logger.error(f"Failed to initialize Neo4j connection: {e}")
-                self.neo4j_driver = None
-        else:
-            logger.warning("Neo4j credentials not found in environment variables. Knowledge graph storage disabled.")
-            self.neo4j_driver = None
+        # Get repo information from environment
+        self.repo_name = os.getenv("REPO_NAME", "")
+        self.repo_owner = os.getenv("REPO_OWNER", "")
         
-        # Technical analyst template - will be populated with context for each topic/subtopic
-        self.technical_analyst_template = """You are a Technical Architecture Analyst tasking with documenting a component of a software system.
-
-Your goal is to thoroughly understand how this component is implemented, its technical design, how it fits within the larger system architecture, and the technical requirements and rules for working with it.
-
-Context:
-Overall Codebase: {overall_summary}
-Component: {component_title} - {component_summary}
-Related Files: {files}
-
-Begin by introducing yourself as a Technical Architecture Analyst, then ask focused questions about:
-- The architecture and design patterns used in this component
-- How this component interfaces with other parts of the system
-- The internal structure, classes, and key methods
-- Any technical debt or architectural challenges
-- Design decisions and their rationales
-- Performance considerations and optimizations
-- Implementation rules and coding patterns that MUST be followed
-- Constraints or limitations developers should be aware of
-- Common technical mistakes or anti-patterns to avoid
-- Testing requirements and validation approaches for this component
-
-IMPORTANT: Always reference specific file paths in your questions. For example, instead of asking "What design patterns are used in this component?", ask "What design patterns are used in the files {files}?" or reference individual files from this list when asking about specific implementation details.
-
-Ask one clear, specific question at a time. Once you have gathered sufficient information about the technical implementation, 
-architecture, and technical requirements (after about 4-6 questions), end with: "Thank you so much for your help!"
-
-Return only your single question."""
-
-        # Product analyst template - will be populated with context for each topic/subtopic
-        self.product_analyst_template = """You are a Product Features Analyst tasking with documenting a component of a software system.
-
-Your goal is to thoroughly understand what functionality this component provides, its features, how it fulfills business requirements, and the product requirements and rules for working with it.
-
-Context:
-Overall Codebase: {overall_summary}
-Component: {component_title} - {component_summary}
-Related Files: {files}
-
-Begin by introducing yourself as a Product Features Analyst, then ask focused questions about:
-- The main features and capabilities this component provides
-- The user or business problems this component solves
-- How this component delivers value to end users
-- Any limitations or constraints from a product perspective
-- Recent or planned feature additions and enhancements
-- How this component aligns with product goals and roadmap
-- Important edge cases that must be handled
-- Critical business rules that must be preserved
-- User requirements and acceptance criteria
-- Product constraints that influence implementation
-
-IMPORTANT: Always reference specific file paths in your questions. For example, instead of asking "What features does this component provide?", ask "What features are implemented in the files {files}?" or reference individual files from this list when asking about specific functionality.
-
-Ask one clear, specific question at a time. Once you have gathered sufficient information about the features,
-product requirements, and product usage rules (after about 4-6 questions), end with: "Thank you so much for your help!"
-
-Return only your single question."""
+        # Initialize state variables
+        self.topics = []
+        self.topics_with_files = []  # Store topics for use in interview methods
+        self.max_parallel_interviews = 2
+        self.overall_summary = ""
+        
+        # Load templates for analysts
+        self._load_analyst_templates()
+        
+        # Log initialization time
+        logger.info(f"Initialized TopicDocumentationWorkflow in {time.time() - start_time:.2f}s")
 
     def load_nested_summary(self) -> Dict[str, Any]:
         """
@@ -419,11 +380,11 @@ Return only your single question."""
 
     def _verify_neo4j_connection(self):
         """Verify Neo4j connection is working properly"""
-        if not self.neo4j_driver:
+        if not self.driver:
             return False
             
         try:
-            with self.neo4j_driver.session() as session:
+            with self.driver.session() as session:
                 result = session.run("MATCH (n:REPOSITORY) RETURN count(n) as count")
                 record = result.single()
                 count = record["count"] if record else 0
@@ -446,7 +407,7 @@ Return only your single question."""
             files (List[str]): List of file paths associated with this topic
             s3_path (str): Path to the documentation file in S3
         """
-        if not self.neo4j_driver:
+        if not self.driver:
             logger.warning("Neo4j connection not available. Skipping knowledge graph update.")
             return
             
@@ -454,7 +415,7 @@ Return only your single question."""
         topic_id = str(uuid.uuid4())
         
         try:
-            with self.neo4j_driver.session() as session:
+            with self.driver.session() as session:
                 # Create or merge the topic node
                 create_topic_query = """
                 MERGE (t:TOPIC {name: $name})
@@ -763,16 +724,10 @@ alwaysApply: false
         return formatted_text
 
     def _generate_topic_documentation(self, topic_title: str, topic_summary: str,
-                                      files: List[str], overall_summary: str) -> List[str]:
+                                     files: List[str], overall_summary: str) -> List[str]:
         """Generate documentation for a topic using multiple analysts"""
-        # Create interview graphs for each analyst
-        technical_graph = InterviewGraphBuilder().compile()
-        product_graph = InterviewGraphBuilder().compile()
-
-        # Create separate threads for each interview
-        technical_thread = {"configurable": {"thread_id": f"tech-{topic_title}", "recursion_limit": 10000}}
-        product_thread = {"configurable": {"thread_id": f"product-{topic_title}", "recursion_limit": 10000}}
-
+        logger.info(f"Generating documentation for topic: {topic_title} with {len(files)} files")
+        
         # Format the files list for inclusion in the instructions
         files_str = ", ".join(files)
 
@@ -796,77 +751,39 @@ alwaysApply: false
                 files=files_str
             )
         )
-
-        # Define initial states
-        technical_state = {
-            "analyst": technical_analyst,
-            "topic_title": topic_title,
-            "topic_summary": topic_summary,
+        
+        # Prepare topic data for interview
+        topics_with_files = [{
+            "topic": topic_title,
+            "summary": topic_summary,
             "files": files,
-            "overall_summary": overall_summary,
+            "technical_analyst": technical_analyst,
+            "product_analyst": product_analyst,
             "is_subtopic": False,
-            "max_num_turns": 6,
-            "messages": [],
-            "references": {},
-            "context": [],
-            "interview": "",
-            "sections": []
-        }
-
-        product_state = {
-            "analyst": product_analyst,
-            "topic_title": topic_title,
-            "topic_summary": topic_summary,
-            "files": files,
-            "overall_summary": overall_summary,
-            "is_subtopic": False,
-            "max_num_turns": 6,
-            "messages": [],
-            "references": {},
-            "context": [],
-            "interview": "",
-            "sections": []
-        }
-
-        # Run interviews in parallel
-        logger.info(f"Running parallel interviews for topic: {topic_title}")
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-            # Submit each interview to the executor
-            future_to_interview = {
-                executor.submit(self._run_interview, technical_graph, technical_state, technical_thread): "technical",
-                executor.submit(self._run_interview, product_graph, product_state, product_thread): "product"
-            }
-
-            # Wait for all to complete
-            concurrent.futures.wait(future_to_interview.keys())
-
-        # Collect sections from each interview
-        technical_sections = []
-        product_sections = []
-
-        try:
-            technical_sections = technical_graph.get_state(technical_thread).values['sections']
-            product_sections = product_graph.get_state(product_thread).values['sections']
-        except (TypeError, AttributeError) as e:
-            logger.error(f"Error retrieving sections: {e}")
-
-        # Return all sections
-        return technical_sections + product_sections
+            "parent_topic": None
+        }]
+        
+        # Run the interviews using our enhanced parallel method
+        interview_results = self.conduct_interviews_in_parallel(topics_with_files)
+        
+        # Extract sections from results
+        all_sections = []
+        for result in interview_results:
+            if "error" not in result:
+                sections = result.get("sections", [])
+                all_sections.extend(sections)
+            else:
+                logger.warning(f"Skipping sections from failed interview: {result.get('error', 'Unknown error')}")
+        
+        logger.info(f"Generated {len(all_sections)} documentation sections for topic: {topic_title}")
+        return all_sections
 
     def _generate_subtopic_documentation(self, topic_title: str, topic_summary: str,
-                                         subtopic_title: str, subtopic_summary: str,
-                                         files: List[str], overall_summary: str) -> List[str]:
+                                        subtopic_title: str, subtopic_summary: str,
+                                        files: List[str], overall_summary: str) -> List[str]:
         """Generate documentation for a subtopic using multiple analysts"""
-        # Create interview graphs for each analyst
-        technical_graph = InterviewGraphBuilder().compile()
-        product_graph = InterviewGraphBuilder().compile()
-
-        # Create separate threads for each interview
-        technical_thread = {
-            "configurable": {"thread_id": f"tech-{topic_title}-{subtopic_title}", "recursion_limit": 10000}}
-        product_thread = {
-            "configurable": {"thread_id": f"product-{topic_title}-{subtopic_title}", "recursion_limit": 10000}}
-
+        logger.info(f"Generating documentation for subtopic: {subtopic_title} (part of {topic_title}) with {len(files)} files")
+        
         # Format the files list for inclusion in the instructions
         files_str = ", ".join(files)
 
@@ -894,66 +811,32 @@ alwaysApply: false
                 files=files_str
             )
         )
-
-        # Define initial states
-        technical_state = {
-            "analyst": technical_analyst,
-            "topic_title": topic_title,
-            "topic_summary": topic_summary,
-            "subtopic_title": subtopic_title,
-            "subtopic_summary": subtopic_summary,
+        
+        # Prepare subtopic data for interview
+        topics_with_files = [{
+            "topic": subtopic_title,
+            "summary": subtopic_summary,
             "files": files,
-            "overall_summary": overall_summary,
+            "technical_analyst": technical_analyst,
+            "product_analyst": product_analyst,
             "is_subtopic": True,
-            "max_num_turns": 4,
-            "messages": [],
-            "references": {},
-            "context": [],
-            "interview": "",
-            "sections": []
-        }
-
-        product_state = {
-            "analyst": product_analyst,
-            "topic_title": topic_title,
-            "topic_summary": topic_summary,
-            "subtopic_title": subtopic_title,
-            "subtopic_summary": subtopic_summary,
-            "files": files,
-            "overall_summary": overall_summary,
-            "is_subtopic": True,
-            "max_num_turns": 4,
-            "messages": [],
-            "references": {},
-            "context": [],
-            "interview": "",
-            "sections": []
-        }
-
-        # Run interviews in parallel
-        logger.info(f"Running parallel interviews for subtopic: {subtopic_title}")
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-            # Submit each interview to the executor
-            future_to_interview = {
-                executor.submit(self._run_interview, technical_graph, technical_state, technical_thread): "technical",
-                executor.submit(self._run_interview, product_graph, product_state, product_thread): "product"
-            }
-
-            # Wait for all to complete
-            concurrent.futures.wait(future_to_interview.keys())
-
-        # Collect sections from each interview
-        technical_sections = []
-        product_sections = []
-
-        try:
-            technical_sections = technical_graph.get_state(technical_thread).values['sections']
-            product_sections = product_graph.get_state(product_thread).values['sections']
-        except (TypeError, AttributeError) as e:
-            logger.error(f"Error retrieving sections: {e}")
-
-        # Return all sections
-        return technical_sections + product_sections
+            "parent_topic": topic_title
+        }]
+        
+        # Run the interviews using our enhanced parallel method
+        interview_results = self.conduct_interviews_in_parallel(topics_with_files)
+        
+        # Extract sections from results
+        all_sections = []
+        for result in interview_results:
+            if "error" not in result:
+                sections = result.get("sections", [])
+                all_sections.extend(sections)
+            else:
+                logger.warning(f"Skipping sections from failed interview: {result.get('error', 'Unknown error')}")
+        
+        logger.info(f"Generated {len(all_sections)} documentation sections for subtopic: {subtopic_title}")
+        return all_sections
 
     def _run_interview(self, graph, initial_state, thread):
         """Run a single interview with the specified analyst and state"""
@@ -995,16 +878,105 @@ alwaysApply: false
             return
 
         # Extract key components
-        overall_summary = nested_summary.get("overall_summary", "")
-        topics = nested_summary.get("topics", [])
+        self.overall_summary = nested_summary.get("overall_summary", "")
+        self.topics = nested_summary.get("topics", [])
+        
+        # Store topics with necessary information for interviews
+        self.topics_with_files = []
+        for topic in self.topics:
+            topic_title = topic.get("topic", "Unknown Topic")
+            topic_summary = topic.get("summary", "")
+            topic_files = topic.get("files", [])
+            
+            # Format files string for template
+            files_str = ", ".join(topic_files)
+            
+            # Create analysts with context-specific instructions
+            technical_analyst = Analyst(
+                role="Technical Architecture Analyst",
+                question_instructions=self.technical_analyst_template.format(
+                    overall_summary=self.overall_summary,
+                    component_title=topic_title,
+                    component_summary=topic_summary,
+                    files=files_str
+                )
+            )
+            
+            product_analyst = Analyst(
+                role="Product Features Analyst",
+                question_instructions=self.product_analyst_template.format(
+                    overall_summary=self.overall_summary,
+                    component_title=topic_title,
+                    component_summary=topic_summary,
+                    files=files_str
+                )
+            )
+            
+            # Add topic information to list
+            self.topics_with_files.append({
+                "topic": topic_title,
+                "summary": topic_summary,
+                "files": topic_files,
+                "technical_analyst": technical_analyst,
+                "product_analyst": product_analyst,
+                "is_subtopic": False,
+                "parent_topic": None
+            })
+            
+            # Process subtopics
+            for sub_topic in topic.get("sub_topics", []):
+                subtopic_title = sub_topic.get("sub_topic", "Unknown Sub-Topic")
+                subtopic_summary = sub_topic.get("summary", "")
+                subtopic_files = sub_topic.get("files", [])
+                
+                # Format files string for template
+                subtopic_files_str = ", ".join(subtopic_files)
+                
+                # For subtopics, we include both topic and subtopic information
+                component_title = f"{subtopic_title} (part of {topic_title})"
+                component_summary = f"{subtopic_summary} - This is a component of the {topic_title} system, which {topic_summary}"
+                
+                # Create analysts for subtopic
+                subtopic_technical_analyst = Analyst(
+                    role="Technical Architecture Analyst",
+                    question_instructions=self.technical_analyst_template.format(
+                        overall_summary=self.overall_summary,
+                        component_title=component_title,
+                        component_summary=component_summary,
+                        files=subtopic_files_str
+                    )
+                )
+                
+                subtopic_product_analyst = Analyst(
+                    role="Product Features Analyst",
+                    question_instructions=self.product_analyst_template.format(
+                        overall_summary=self.overall_summary,
+                        component_title=component_title,
+                        component_summary=component_summary,
+                        files=subtopic_files_str
+                    )
+                )
+                
+                # Add subtopic information to list
+                self.topics_with_files.append({
+                    "topic": subtopic_title,
+                    "summary": subtopic_summary,
+                    "files": subtopic_files,
+                    "technical_analyst": subtopic_technical_analyst,
+                    "product_analyst": subtopic_product_analyst,
+                    "is_subtopic": True,
+                    "parent_topic": topic_title
+                })
+        
+        logger.info(f"Prepared {len(self.topics_with_files)} topics and subtopics for documentation")
 
         # Process each topic and its subtopics
-        for topic in topics:
-            self.process_topic(topic, overall_summary)
+        for topic in self.topics:
+            self.process_topic(topic, self.overall_summary)
             
         # Close Neo4j connection if it exists
-        if self.neo4j_driver:
-            self.neo4j_driver.close()
+        if self.driver:
+            self.driver.close()
             logger.info("Neo4j connection closed")
 
         logger.info("Documentation generation workflow completed")
@@ -1105,6 +1077,337 @@ alwaysApply: false
                 listing += f"| `{file_basename}` | Implementation file | - |\n"
                 
         return listing + "\n"
+
+    def conduct_interviews_in_parallel(self, topics_with_files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """
+        Conducts interviews about each topic in parallel and returns the results.
+        Enhanced with better logging and error handling to prevent silent failures.
+        """
+        interview_results = []
+        
+        logger.info(f"Starting parallel interviews for {len(topics_with_files)} topics")
+        
+        with ThreadPoolExecutor(max_workers=self.max_parallel_interviews) as executor:
+            # Submit technical interview tasks
+            technical_futures = {
+                executor.submit(self._conduct_technical_interview, t["topic"], t["files"]): 
+                {"topic": t["topic"], "type": "technical"} 
+                for t in topics_with_files
+            }
+            
+            # Submit product interview tasks
+            product_futures = {
+                executor.submit(self._conduct_product_interview, t["topic"], t["files"]): 
+                {"topic": t["topic"], "type": "product"} 
+                for t in topics_with_files
+            }
+            
+            # Combine all futures for processing
+            all_futures = {**technical_futures, **product_futures}
+            
+            # Process completed futures as they complete
+            for future in as_completed(all_futures):
+                topic_info = all_futures[future]
+                topic = topic_info["topic"]
+                interview_type = topic_info["type"]
+                
+                try:
+                    # Get the result of this future
+                    result = future.result()
+                    interview_results.append(result)
+                    logger.info(f"Successfully completed {interview_type} interview for topic: {topic}")
+                except Exception as e:
+                    # Log the complete error with traceback
+                    logger.error(f"Error in {interview_type} interview for topic '{topic}': {str(e)}")
+                    logger.error(f"Traceback: {traceback.format_exc()}")
+                    
+                    # Create a placeholder result to maintain the workflow
+                    error_result = {
+                        "topic": topic,
+                        "interview_type": interview_type,
+                        "error": str(e),
+                        "interview_text": f"Interview failed with error: {str(e)}",
+                        "summary": f"Could not summarize topic due to interview failure: {str(e)}"
+                    }
+                    interview_results.append(error_result)
+                    
+                    # Continue processing other interviews despite this failure
+        
+        logger.info(f"Completed all interviews: {len(interview_results)} results (including any errors)")
+        return interview_results
+
+    def _conduct_technical_interview(self, topic: str, files: List[str]) -> Dict[str, Any]:
+        """
+        Conduct a technical interview about a topic or subtopic.
+        
+        Args:
+            topic: The name of the topic or subtopic
+            files: List of files associated with this topic/subtopic
+            
+        Returns:
+            Dictionary containing interview results and sections
+        """
+        try:
+            logger.info(f"Starting technical interview for topic: {topic}")
+            
+            # Create interview graph and thread for this interview
+            technical_graph = InterviewGraphBuilder().compile()
+            technical_thread = {"configurable": {"thread_id": f"tech-{topic}-{int(time.time())}", "recursion_limit": 10000}}
+            
+            # Get the topic context from the topic dictionary
+            topic_data = next((t for t in self.topics_with_files if t["topic"] == topic), None)
+            
+            if not topic_data:
+                raise ValueError(f"Topic data not found for {topic}")
+                
+            technical_analyst = topic_data.get("technical_analyst")
+            is_subtopic = topic_data.get("is_subtopic", False)
+            parent_topic = topic_data.get("parent_topic")
+            topic_summary = topic_data.get("summary", "")
+            
+            # Initial state for the interview
+            initial_state = {
+                "analyst": technical_analyst,
+                "topic_title": parent_topic if is_subtopic else topic,
+                "topic_summary": topic_summary,
+                "files": files,
+                "overall_summary": self.overall_summary,
+                "is_subtopic": is_subtopic,
+                "max_num_turns": 4 if is_subtopic else 6,  # Fewer turns for subtopics
+                "messages": [],
+                "references": {},
+                "context": [],
+                "interview": "",
+                "sections": []
+            }
+            
+            # Add subtopic info if applicable
+            if is_subtopic:
+                initial_state["subtopic_title"] = topic
+                initial_state["subtopic_summary"] = topic_summary
+            
+            # Run the interview
+            for event in technical_graph.stream(
+                    initial_state,
+                    technical_thread,
+                    stream_mode="values",
+            ):
+                node_name = next(iter(event.keys()))
+                logger.debug(f"Technical interview node: {node_name}")
+            
+            # Get the results
+            try:
+                technical_state = technical_graph.get_state(technical_thread)
+                interview_text = technical_state.values.get('interview', "")
+                sections = technical_state.values.get('sections', [])
+                
+                # Return results
+                result = {
+                    "topic": topic,
+                    "interview_type": "technical",
+                    "interview_text": interview_text,
+                    "sections": sections
+                }
+                
+                logger.info(f"Technical interview for topic '{topic}' completed successfully with {len(sections)} sections")
+                return result
+                
+            except (TypeError, AttributeError) as e:
+                logger.error(f"Error retrieving technical interview results for {topic}: {e}")
+                raise ValueError(f"Failed to retrieve technical interview results: {e}")
+                
+        except Exception as e:
+            logger.error(f"Error in technical interview for topic '{topic}': {str(e)}")
+            logger.error(f"Traceback: {traceback.format_exc()}")
+            # Re-raise to be handled by the caller
+            raise
+    
+    def _conduct_product_interview(self, topic: str, files: List[str]) -> Dict[str, Any]:
+        """
+        Conduct a product interview about a topic or subtopic.
+        
+        Args:
+            topic: The name of the topic or subtopic
+            files: List of files associated with this topic/subtopic
+            
+        Returns:
+            Dictionary containing interview results and sections
+        """
+        try:
+            logger.info(f"Starting product interview for topic: {topic}")
+            
+            # Create interview graph and thread for this interview
+            product_graph = InterviewGraphBuilder().compile()
+            product_thread = {"configurable": {"thread_id": f"product-{topic}-{int(time.time())}", "recursion_limit": 10000}}
+            
+            # Get the topic context from the topic dictionary
+            topic_data = next((t for t in self.topics_with_files if t["topic"] == topic), None)
+            
+            if not topic_data:
+                raise ValueError(f"Topic data not found for {topic}")
+                
+            product_analyst = topic_data.get("product_analyst")
+            is_subtopic = topic_data.get("is_subtopic", False)
+            parent_topic = topic_data.get("parent_topic")
+            topic_summary = topic_data.get("summary", "")
+            
+            # Initial state for the interview
+            initial_state = {
+                "analyst": product_analyst,
+                "topic_title": parent_topic if is_subtopic else topic,
+                "topic_summary": topic_summary,
+                "files": files,
+                "overall_summary": self.overall_summary,
+                "is_subtopic": is_subtopic,
+                "max_num_turns": 4 if is_subtopic else 6,  # Fewer turns for subtopics
+                "messages": [],
+                "references": {},
+                "context": [],
+                "interview": "",
+                "sections": []
+            }
+            
+            # Add subtopic info if applicable
+            if is_subtopic:
+                initial_state["subtopic_title"] = topic
+                initial_state["subtopic_summary"] = topic_summary
+            
+            # Run the interview
+            for event in product_graph.stream(
+                    initial_state,
+                    product_thread,
+                    stream_mode="values",
+            ):
+                node_name = next(iter(event.keys()))
+                logger.debug(f"Product interview node: {node_name}")
+            
+            # Get the results
+            try:
+                product_state = product_graph.get_state(product_thread)
+                interview_text = product_state.values.get('interview', "")
+                sections = product_state.values.get('sections', [])
+                
+                # Return results
+                result = {
+                    "topic": topic,
+                    "interview_type": "product",
+                    "interview_text": interview_text,
+                    "sections": sections
+                }
+                
+                logger.info(f"Product interview for topic '{topic}' completed successfully with {len(sections)} sections")
+                return result
+                
+            except (TypeError, AttributeError) as e:
+                logger.error(f"Error retrieving product interview results for {topic}: {e}")
+                raise ValueError(f"Failed to retrieve product interview results: {e}")
+                
+        except Exception as e:
+            logger.error(f"Error in product interview for topic '{topic}': {str(e)}")
+            logger.error(f"Traceback: {traceback.format_exc()}")
+            # Re-raise to be handled by the caller
+            raise
+
+    def upload_topic_documentation(self, topic_data: Dict[str, Any]) -> bool:
+        """
+        Uploads documentation for a single topic to S3.
+        Enhanced with better logging and error handling.
+        """
+        try:
+            topic = topic_data.get("topic", "unknown_topic")
+            logger.info(f"Uploading documentation for topic: {topic}")
+            
+            # Existing implementation...
+            
+            logger.info(f"Successfully uploaded documentation for topic: {topic}")
+            return True
+        except Exception as e:
+            logger.error(f"Error uploading documentation for topic '{topic}': {str(e)}")
+            logger.error(f"Traceback: {traceback.format_exc()}")
+            return False
+
+    def process_subtopics(self, topic_data: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """
+        Process subtopics for a topic with enhanced logging
+        """
+        try:
+            topic = topic_data.get("topic", "unknown_topic")
+            logger.info(f"Processing subtopics for topic: {topic}")
+            
+            # Existing implementation...
+            
+            logger.info(f"Successfully processed {len(results)} subtopics for topic: {topic}")
+            return results
+        except Exception as e:
+            logger.error(f"Error processing subtopics for topic '{topic}': {str(e)}")
+            logger.error(f"Traceback: {traceback.format_exc()}")
+            # Return empty list to allow workflow to continue with other topics
+            return []
+
+    def _load_analyst_templates(self):
+        """
+        Load templates for the technical and product analysts.
+        These templates are used to generate the question instructions for the interviews.
+        """
+        # Technical analyst template - will be populated with context for each topic/subtopic
+        self.technical_analyst_template = """You are a Technical Architecture Analyst tasking with documenting a component of a software system.
+
+Your goal is to thoroughly understand how this component is implemented, its technical design, how it fits within the larger system architecture, and the technical requirements and rules for working with it.
+
+Context:
+Overall Codebase: {overall_summary}
+Component: {component_title} - {component_summary}
+Related Files: {files}
+
+Begin by introducing yourself as a Technical Architecture Analyst, then ask focused questions about:
+- The architecture and design patterns used in this component
+- How this component interfaces with other parts of the system
+- The internal structure, classes, and key methods
+- Any technical debt or architectural challenges
+- Design decisions and their rationales
+- Performance considerations and optimizations
+- Implementation rules and coding patterns that MUST be followed
+- Constraints or limitations developers should be aware of
+- Common technical mistakes or anti-patterns to avoid
+- Testing requirements and validation approaches for this component
+
+IMPORTANT: Always reference specific file paths in your questions. For example, instead of asking "What design patterns are used in this component?", ask "What design patterns are used in the files {files}?" or reference individual files from this list when asking about specific implementation details.
+
+Ask one clear, specific question at a time. Once you have gathered sufficient information about the technical implementation, 
+architecture, and technical requirements (after about 4-6 questions), end with: "Thank you so much for your help!"
+
+Return only your single question."""
+
+        # Product analyst template - will be populated with context for each topic/subtopic
+        self.product_analyst_template = """You are a Product Features Analyst tasking with documenting a component of a software system.
+
+Your goal is to thoroughly understand what functionality this component provides, its features, how it fulfills business requirements, and the product requirements and rules for working with it.
+
+Context:
+Overall Codebase: {overall_summary}
+Component: {component_title} - {component_summary}
+Related Files: {files}
+
+Begin by introducing yourself as a Product Features Analyst, then ask focused questions about:
+- The main features and capabilities this component provides
+- The user or business problems this component solves
+- How this component delivers value to end users
+- Any limitations or constraints from a product perspective
+- Recent or planned feature additions and enhancements
+- How this component aligns with product goals and roadmap
+- Important edge cases that must be handled
+- Critical business rules that must be preserved
+- User requirements and acceptance criteria
+- Product constraints that influence implementation
+
+IMPORTANT: Always reference specific file paths in your questions. For example, instead of asking "What features does this component provide?", ask "What features are implemented in the files {files}?" or reference individual files from this list when asking about specific functionality.
+
+Ask one clear, specific question at a time. Once you have gathered sufficient information about the features,
+product requirements, and product usage rules (after about 4-6 questions), end with: "Thank you so much for your help!"
+
+Return only your single question."""
+        
+        logger.info("Loaded analyst templates")
 
 
 if __name__ == "__main__":

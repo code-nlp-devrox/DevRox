@@ -415,10 +415,10 @@ Return only this single question."""
         comprehensive_report = self._generate_final_file_report(all_sections)
         print("--Comprehensive Report Generated--")
         
-        # Generate concise integration report for documentation
-        print("--Generating Concise Integration Report--")
-        concise_report = self.generate_concise_integration_report()
-        print("--Concise Report Generated--")
+        # Generate human-oriented file documentation
+        print("--Generating Human-Oriented File Documentation--")
+        human_report = self.generate_human_integration_report()
+        print("--Human-Oriented Documentation Generated--")
         
         # Close the complexity calculator
         self.complexity_calculator.close()
@@ -426,7 +426,9 @@ Return only this single question."""
         # Return both reports
         return {
             "comprehensive_report": comprehensive_report,
-            "concise_report": concise_report
+            "human_report": human_report,
+            # Keep old key for backward compatibility so callers won't break immediately
+            "concise_report": human_report
         }
 
     def _generate_final_file_report(self, sections):
@@ -525,7 +527,9 @@ Return only this single question."""
             HumanMessage(content=f"Describe the purpose of '@{filename}' in one short sentence.")
         ]
         
-        description_response = self.small_llm.invoke(description_message)
+        # Use the large LLM for the one-line description as well so that all parts of
+        # the AI-coding-tool documentation come from the same higher-quality model.
+        description_response = self.large_llm.invoke(description_message)
         file_description = description_response.content.strip().strip('"').strip("'")
         
         # Limit description length and remove any newlines
@@ -787,42 +791,75 @@ alwaysApply: false
     
     def generate_concise_integration_report(self):
         """
-        Generate a report focused on how the file fits in the codebase architecture.
-        This report is meant for documentation purposes in the knowledge graph.
-        
+        Generate a comprehensive human-oriented documentation for the target file.
+        Although historically labelled "concise", this report is now **fully detailed** and
+        should explain the file's purpose, architecture role, dependencies, interfaces, and
+        implementation highlights with sufficient depth for engineers to understand and work
+        with the file effectively.  It deliberately omits the YAML front-matter header so that
+        it can be stored as the human-readable `.md` variant without Meta information while the
+        coding-tool `.mdc` variant keeps the header.
+
         Returns:
-            String containing the integration report
+            str: Comprehensive human-oriented documentation in Markdown format (no header)
         """
         # Generate the dependency text for this file instead of a Mermaid diagram
         dependency_text = self._generate_dependency_text(self.file_path)
         
-        # Create system content for generating the integration report
-        system_content = f"""You are an expert technical documentation writer tasked with creating an informative overview of a code file.
+        # Create system content for generating the human-oriented documentation
+        system_content = f"""
+You are an expert technical documentation writer.
 
-        High Level Description of the codebase: {self.topic}
-        File Path: {self.file_path}
+Your task: produce a **comprehensive, human-readable** Markdown document about the following file.
 
-        Create a comprehensive report that focuses on:
+——————————————————————
+High-Level Codebase Description: {self.topic}
+Target File Path: {self.file_path}
+——————————————————————
 
-        1. "File Purpose":
-           - What this file does in the codebase
-           - The problems it solves and functionality it provides
+The documentation MUST include these sections (use the exact headings):
 
-        2. "Codebase Integration":
-           - How this file fits into the overall architecture
-           - Which components depend on this file and which components it depends on
-           - The primary interfaces and APIs it provides
-           - How other parts of the codebase interacts with this file
+1. File Purpose and Overview
+   • Provide a clear, 2-3 sentence explanation of *why this file exists* and *the primary problem/functionality* it addresses.
 
-        3. "File Contents":
-           - Key classes, functions, and data structures
-           - Explanation of what each main component does and how they relate to each other
+2. Architectural Integration
+   • Explain *how* the file fits into the overall system architecture.
+   • Detail **upstream dependencies** (what this file imports or relies on).
+   • Detail **downstream dependents** (who calls or imports this file).
+   • Describe key data flows, events, or APIs that connect this file with the rest of the codebase.
 
-        Format your output in Markdown using clear headings and bullet points.
-        Include the provided dependency information in a section called "Dependency Information".
+3. Interfaces & Public API
+   • List exposed classes, functions, methods, or constants that other modules consume.
+   • Briefly explain parameter expectations and return values where useful.
 
-        Dependency Information:
-        {dependency_text}"""
+4. Internal Implementation Highlights
+   • Summarise important algorithms, design patterns, or tricky logic blocks inside the file.
+   • Call out performance-critical sections or notable edge-case handling.
+
+5. Dependency Information
+   • Include the dependency information provided below verbatim.
+
+6. Configuration & Constants (if any)
+   • Describe environment variables, config files, or constants the file reads.
+
+7. Error Handling & Edge Cases
+   • Summarise how the file deals with failures or unusual inputs.
+
+8. Testing & Quality Notes
+   • Describe any specific tests, fixtures, or coverage expectations for this file.
+
+9. Anti-Patterns to Avoid
+   • List file-specific pitfalls that contributors should avoid.
+
+10. Security or Privacy Considerations (if any)
+
+Formatting Requirements:
+• Use Markdown headings (##) and lists for readability.
+• Keep line length moderate (≤ 120 chars).
+• Do NOT include YAML front-matter.
+
+Dependency Information:
+{dependency_text}
+"""
 
         # Generate the integration report
         message_list = [
@@ -832,7 +869,7 @@ alwaysApply: false
         ]
 
         # Invoke the LLM to create the report
-        integration_report = self.small_llm.invoke(message_list)
+        integration_report = self.large_llm.invoke(message_list)
         
         return integration_report.content
     

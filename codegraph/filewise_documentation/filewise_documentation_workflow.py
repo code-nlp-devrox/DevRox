@@ -563,24 +563,25 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
         if isinstance(reports, dict):
             # Standard dictionary return format from STORMWorkflow.run()
             comprehensive_report_raw = reports.get("comprehensive_report", "")
-            concise_report_raw = reports.get("concise_report", "")
+            # prefer new key but fall back to old for compatibility
+            human_report_raw = reports.get("human_report", reports.get("concise_report", ""))
         elif hasattr(reports, 'values') and isinstance(reports.values, dict):
             # LangGraph checkpoint format - values dictionary contains the actual data
             comprehensive_report_raw = reports.values.get("comprehensive_report", "")
-            concise_report_raw = reports.values.get("concise_report", "")
+            human_report_raw = reports.values.get("human_report", reports.values.get("concise_report", ""))
         else:
             # Fallback: assume the whole output is a comprehensive report string
             comprehensive_report_raw = reports
-            concise_report_raw = ""
+            human_report_raw = ""
 
         # We want the YAML front-matter header to be present only in the `.mdc` file.
         # `comprehensive_report_raw` already contains the header (added in STORMWorkflow),
-        # while `concise_report_raw` does **not**.  So:
+        # while `human_report_raw` does **not**.  So:
         #   • coding_tool_doc (.mdc)  ← comprehensive_report_raw  (WITH header)
-        #   • human_doc (.md)        ← concise_report_raw       (NO header)
+        #   • human_doc (.md)        ← human_report_raw       (NO header)
 
         coding_tool_doc = str(comprehensive_report_raw) if comprehensive_report_raw is not None else ""
-        human_doc = str(concise_report_raw) if concise_report_raw is not None else ""
+        human_doc = str(human_report_raw) if human_report_raw is not None else ""
 
         logger.info(f"Storm workflow finished for {file_path}")
         logger.debug(f"Generated human doc length: {len(human_doc) if human_doc else 0}")
@@ -646,7 +647,7 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
         else:
             logger.warning(f"No coding tool doc generated for {file_path}")
 
-        # Save concise integration report (for documentation) to Neo4j
+        # Save human-oriented integration doc (for documentation) to Neo4j
         with driver.session() as session:
             session.run("""
                 MATCH (m:MODULE) 

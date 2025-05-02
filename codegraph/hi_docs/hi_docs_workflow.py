@@ -2,10 +2,12 @@ import logging
 from datetime import datetime
 import boto3
 import os
+import time
+import concurrent.futures
 from langgraph.graph import START, END, StateGraph
-from langchain_anthropic import ChatAnthropic
 from codegraph.codegraph.config import get_openai_llm, get_llm, get_provider_llm
 from dotenv import load_dotenv
+from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
 
 # Import the node functions and the DocumentationState
 from .types import DocumentationState
@@ -13,8 +15,6 @@ from .node_functions import (
     load_repository_info,
     load_modules,
     create_batches,
-    identify_kg_queries,
-    execute_kg_queries,
     process_batches,
     extract_topics_from_summaries,
     analyze_topic_connections,
@@ -27,7 +27,8 @@ from .node_functions import (
     store_summary,
     upload_summary_to_s3,
 )
-# We won't re-import the typed dict or helpers here unless needed explicitly.
+# Import the reflection bot for the interview process
+from codegraph.chatbot.src.bot.reflection_bot import get_bot
 
 logging.basicConfig(
     level=logging.INFO,
@@ -93,6 +94,7 @@ class DocumentationWorkflow:
         self.batch_token_limit = batch_token_limit
         self.repo_description = repo_description
         self.timestamp = None
+        self.provider = provider
         
         # Set language information
         if language_info is None:
@@ -106,7 +108,11 @@ class DocumentationWorkflow:
             logger.info("Adjusting batch token limit for JavaScript")
             self.batch_token_limit = int(batch_token_limit * 0.8)
             
+        # Initialize the main documentation generation graph
         self.graph = self._build_graph()
+        
+        # Initialize the interview graph
+        self.interview_graph = self._build_interview_graph()
 
     def _build_graph(self) -> StateGraph:
         builder = StateGraph(DocumentationState)
@@ -115,8 +121,6 @@ class DocumentationWorkflow:
         builder.add_node("load_repository_info", load_repository_info)
         builder.add_node("load_modules", load_modules)
         builder.add_node("create_batches", create_batches)
-        builder.add_node("identify_kg_queries", identify_kg_queries)
-        builder.add_node("execute_kg_queries", execute_kg_queries)
         builder.add_node("process_batches", process_batches)
         builder.add_node("extract_topics_from_summaries", extract_topics_from_summaries)
         builder.add_node("analyze_topic_connections", analyze_topic_connections)
@@ -134,9 +138,7 @@ class DocumentationWorkflow:
         builder.add_edge(START, "load_repository_info")
         builder.add_edge("load_repository_info", "load_modules")
         builder.add_edge("load_modules", "create_batches")
-        builder.add_edge("create_batches", "identify_kg_queries")
-        builder.add_edge("identify_kg_queries", "execute_kg_queries")
-        builder.add_edge("execute_kg_queries", "process_batches")
+        builder.add_edge("create_batches", "process_batches")
         builder.add_edge("process_batches", "extract_topics_from_summaries")
         builder.add_edge("extract_topics_from_summaries", "analyze_topic_connections")
         builder.add_edge("analyze_topic_connections", "aggregate_batches")
@@ -150,6 +152,292 @@ class DocumentationWorkflow:
         builder.add_edge("upload_summary_to_s3", "end")
 
         return builder.compile()
+
+    def _build_interview_graph(self) -> StateGraph:
+        """
+        Build the interview graph between technical writer and codebase expert.
+        """
+        builder = StateGraph(DocumentationState)
+        
+        # Add nodes
+        builder.add_node("generate_question", self._generate_question)
+        builder.add_node("answer_question", self._answer_question)
+        builder.add_node("generate_report", self._generate_interview_report)
+        builder.add_node("generate_enhanced_report", self._generate_enhanced_report)
+        
+        # Set up edges
+        builder.add_edge(START, "generate_question")
+        builder.add_edge("generate_question", "answer_question")
+        builder.add_edge("generate_report", "generate_enhanced_report")
+        builder.add_edge("generate_enhanced_report", END)
+        
+        # Add conditional edge for interview loop
+        builder.add_conditional_edges(
+            "answer_question",
+            self._should_continue_interview,
+            {
+                "continue": "generate_question",
+                "complete": "generate_report"
+            }
+        )
+        
+        return builder.compile()
+    
+    def _generate_question(self, state: DocumentationState) -> DocumentationState:
+        """
+        Generate a question from the technical writer to the codebase expert.
+        """
+        try:
+            # Get the interview messages
+            messages = state.get("interview_messages", [])
+            
+            # Get codebase overview
+            final_summary = state.get("final_summary", "")
+            identified_topics = state.get("identified_topics", [])
+            topic_connections = state.get("topic_connections", [])
+            repo_description = state.get("repo_description", "")
+            
+            # Prepare the initial system prompt for the technical writer
+            if not messages:
+                system_content = f"""You are a technical writer interviewing a codebase expert to gather information for a comprehensive documentation report.
+
+CONTEXT ABOUT THE CODEBASE:
+Repository description: {repo_description}
+
+You have access to a preliminary analysis of the codebase which identified the following:
+
+TOPICS:
+{', '.join([t.get('topic', 'Unknown') for t in identified_topics[:10]])}
+
+Your goal is to gather detailed information about the codebase to create a comprehensive documentation report. You should ask questions that:
+1. Help understand the overall architecture and structure
+2. Clarify the purpose and functionality of key components
+3. Identify best practices for working with this codebase
+4. Uncover any nuances or special considerations for developers
+
+Ask one question at a time. Start with a high-level question to understand the overall structure, then drill down into specific areas.
+"""
+                messages = [
+                    {"role": "system", "content": system_content},
+                    {"role": "user", "content": "Hello! I'm writing documentation for this codebase. Could you help me understand it better by answering some questions?"}
+                ]
+                state["interview_messages"] = messages
+                return state
+            
+            # Construct LLM prompt to generate the next question
+            llm_messages = []
+            for message in messages:
+                if message["role"] == "system":
+                    llm_messages.append(SystemMessage(content=message["content"]))
+                elif message["role"] == "user":
+                    llm_messages.append(HumanMessage(content=message["content"]))
+                elif message["role"] == "assistant":
+                    llm_messages.append(AIMessage(content=message["content"]))
+            
+            # Add prompt to generate next question
+            llm_messages.append(HumanMessage(content="Based on what we've discussed, what's your next question?"))
+            
+            # Generate the next question
+            question_response = self.small_llm.invoke(llm_messages)
+            
+            # Add the new question to the messages
+            messages.append({"role": "assistant", "content": question_response.content})
+            
+            logger.info(f"Technical writer generated question: {question_response.content[:100]}...")
+            
+            # Update state with new messages
+            state["interview_messages"] = messages
+            return state
+            
+        except Exception as e:
+            logger.error(f"Error generating question: {e}")
+            # Add a fallback question
+            messages = state.get("interview_messages", [])
+            messages.append({
+                "role": "assistant", 
+                "content": "Could you explain the main components of this codebase and how they interact with each other?"
+            })
+            state["interview_messages"] = messages
+            return state
+    
+    def _answer_question(self, state: DocumentationState) -> DocumentationState:
+        """
+        Use the reflection bot to answer the technical writer's question.
+        """
+        try:
+            # Get the question from the last message
+            messages = state.get("interview_messages", [])
+            if not messages:
+                logger.error("No interview messages found")
+                return state
+                
+            # Get the last question from the technical writer
+            last_question = messages[-1]["content"]
+            
+            # Use the reflection bot to answer the question
+            reflection_bot = get_bot()
+            answer = reflection_bot.analyze(query=last_question)
+            
+            logger.info(f"Codebase expert answered: {answer[:100]}...")
+            
+            # Add the answer to the interview messages
+            messages.append({"role": "user", "content": answer})
+            state["interview_messages"] = messages
+            
+            # Increment the question count
+            state["interview_question_count"] = state.get("interview_question_count", 0) + 1
+            
+            return state
+            
+        except Exception as e:
+            logger.error(f"Error answering question: {e}")
+            # Add a fallback answer
+            messages = state.get("interview_messages", [])
+            messages.append({
+                "role": "user", 
+                "content": "I don't have enough information to answer that question comprehensively. Could you ask something more specific about the codebase structure or functionality?"
+            })
+            state["interview_messages"] = messages
+            state["interview_question_count"] = state.get("interview_question_count", 0) + 1
+            return state
+    
+    def _should_continue_interview(self, state: DocumentationState) -> str:
+        """
+        Decide whether to continue the interview or generate the report.
+        """
+        # Check question count (limit to 9 questions)
+        question_count = state.get("interview_question_count", 0)
+        
+        if question_count >= 9:
+            logger.info(f"Reached maximum question count ({question_count}), ending interview")
+            return "complete"
+        
+        # Check if the technical writer has indicated they have enough information
+        messages = state.get("interview_messages", [])
+        if messages:
+            last_answer = messages[-1]["content"].lower()
+            
+            completion_phrases = [
+                "thank you for your help",
+                "that's all i needed",
+                "i have enough information",
+                "this is very helpful",
+                "i think i understand now"
+            ]
+            
+            if any(phrase in last_answer for phrase in completion_phrases):
+                logger.info("Technical writer indicated interview completion")
+                return "complete"
+        
+        # Continue the interview
+        return "continue"
+    
+    def _generate_interview_report(self, state: DocumentationState) -> DocumentationState:
+        """
+        Generate a report based on the interview between the technical writer and codebase expert.
+        """
+        try:
+            # Get the interview messages
+            messages = state.get("interview_messages", [])
+            
+            # Format the interview transcript
+            transcript = ""
+            for message in messages:
+                role = "Technical Writer" if message["role"] == "assistant" else "Codebase Expert"
+                transcript += f"{role}: {message['content']}\n\n"
+            
+            # Create prompt for generating the report
+            report_prompt = f"""You are a senior technical writer tasked with creating a detailed documentation report based on an interview transcript.
+
+The transcript contains a conversation between a technical writer and a codebase expert discussing the architecture, components, and functionality of a software project.
+
+Your task is to create a comprehensive report that:
+1. Summarizes the key architectural components and their relationships
+2. Explains the main functionality and purpose of the codebase
+3. Highlights important implementation details and patterns
+4. Provides guidance for developers working with this codebase
+
+Focus on extracting and organizing the technical knowledge from the interview in a clear, structured format.
+
+INTERVIEW TRANSCRIPT:
+{transcript}
+
+Now, write a detailed technical documentation report based on this interview. Structure it with clear headings and sections.
+"""
+            
+            # Generate the report
+            report_response = self.large_llm.invoke(report_prompt)
+            
+            # Store the report in the state
+            state["interview_report"] = report_response.content
+            
+            logger.info("Generated interview report")
+            return state
+            
+        except Exception as e:
+            logger.error(f"Error generating interview report: {e}")
+            # Create a fallback report
+            state["interview_report"] = "Unable to generate interview report due to an error."
+            return state
+    
+    def _generate_enhanced_report(self, state: DocumentationState) -> DocumentationState:
+        """
+        Generate an enhanced final report combining the initial documentation and the interview report.
+        """
+        try:
+            # Get the initial documentation and interview report
+            final_summary = state.get("final_summary", "")
+            enhanced_markdown = state.get("enhanced_markdown", "")
+            interview_report = state.get("interview_report", "")
+            component_relationships = state.get("component_relationships_text", "")
+            
+            # Use the initial documentation if it exists, otherwise use the final summary
+            initial_doc = enhanced_markdown if enhanced_markdown else final_summary
+            
+            # Create prompt for generating the enhanced report
+            enhanced_prompt = f"""You are tasked with creating a comprehensive documentation for a codebase. You have two sources of information:
+
+1. INITIAL DOCUMENTATION: This was generated from an automated analysis of the codebase structure, topics, and relationships.
+
+2. INTERVIEW REPORT: This was created from an interview between a technical writer and a codebase expert, containing detailed insights about the architecture, functionality, and best practices.
+
+Your task is to merge these two sources into a cohesive, comprehensive documentation that provides a complete understanding of the codebase for AI coding agents. The final documentation should:
+
+1. Retain the structured sections from the initial documentation (Codebase Overview, File Structure, Component Relationships, etc.)
+2. Enhance each section with the deeper insights from the interview report
+3. Add any new sections that would improve understanding based on the interview insights
+4. Ensure information is organized logically and without duplication
+5. Make sure the Component Relationships section clearly explains how different parts of the codebase interact
+
+INITIAL DOCUMENTATION:
+{initial_doc}
+
+COMPONENT RELATIONSHIPS:
+{component_relationships}
+
+INTERVIEW REPORT:
+{interview_report}
+
+Create a complete, enhanced documentation that merges these sources:
+"""
+            
+            # Generate the enhanced report using the provider-specific LLM
+            enhanced_llm = get_provider_llm(use_large_model=True)
+            enhanced_response = enhanced_llm.invoke(enhanced_prompt)
+            
+            # Store the enhanced report in the state
+            state["enhanced_report"] = enhanced_response.content
+            
+            # Update the enhanced_markdown to use the new enhanced report
+            state["enhanced_markdown"] = enhanced_response.content
+            
+            logger.info("Generated enhanced final report")
+            return state
+            
+        except Exception as e:
+            logger.error(f"Error generating enhanced report: {e}")
+            # Keep the original enhanced_markdown if there was an error
+            return state
 
     def run(self) -> dict:
         self.timestamp = datetime.now().isoformat()
@@ -168,7 +456,6 @@ class DocumentationWorkflow:
             "final_summary": "",
             "repo_info": {},
             "messages": [],
-            "kg_context": [],
             "current_topic": "",
             "current_files": [],
             "identified_topics": [],
@@ -179,7 +466,10 @@ class DocumentationWorkflow:
             "component_relationships_text": "",
             "enhanced_markdown": "",
             "unclear_areas": [],
-            "kg_queries": []
+            "interview_messages": [],
+            "interview_question_count": 0,
+            "interview_report": "",
+            "enhanced_report": "",
         }
 
         # Log language information
@@ -196,6 +486,8 @@ class DocumentationWorkflow:
 
         final_state = None
         try:
+            # First, run the main documentation workflow
+            logger.info("Running main documentation workflow...")
             for i, state in enumerate(self.graph.stream(initial_state, stream_mode="values")):
                 # Get the current node we're processing (for better error reporting)
                 current_node = list(state.keys())[0] if isinstance(state, dict) and len(state) > 0 else "unknown"
@@ -218,8 +510,36 @@ class DocumentationWorkflow:
                 
                 final_state = state
             
-            # Successfully completed
-            logger.info("Documentation workflow completed successfully!")
+            if not final_state:
+                logger.error("Main documentation workflow failed to return a state")
+                return initial_state
+                
+            logger.info("Main documentation workflow completed successfully!")
+            
+            # Now, run the interview workflow
+            logger.info("Starting interview process...")
+            
+            for i, state in enumerate(self.interview_graph.stream(final_state, stream_mode="values")):
+                # Get the current node we're processing
+                current_node = list(state.keys())[0] if isinstance(state, dict) and len(state) > 0 else "unknown"
+                logger.info(f"Processing interview node {i}: {current_node}")
+                
+                final_state = state
+            
+            logger.info("Interview process completed successfully!")
+            
+            # Save the enhanced report
+            try:
+                if final_state and "enhanced_report" in final_state and final_state["enhanced_report"]:
+                    # Update the enhanced_markdown to use the enhanced report
+                    final_state["enhanced_markdown"] = final_state["enhanced_report"]
+                    
+                    # Call save_overall_documentation with the updated state
+                    save_overall_documentation(final_state)
+                    logger.info("Saved enhanced report as overall documentation")
+            except Exception as e:
+                logger.error(f"Error saving enhanced report: {e}")
+            
             return final_state
         except Exception as e:
             import traceback
