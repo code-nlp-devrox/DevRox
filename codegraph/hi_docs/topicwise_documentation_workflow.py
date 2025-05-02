@@ -876,117 +876,210 @@ alwaysApply: false
         # Upload overview documentation
         self._upload_to_s3(overall_markdown, f"{s3_prefix}overview.md")
 
+    def _create_rules_zip(self) -> None:
+        """
+        Creates a zip file of all content in {repo_owner}/{repo_name}/.cursor/rules
+        and stores it at {repo_owner}/{repo_name}/.cursor/rules.zip
+        
+        This function runs at the end of the workflow, even if other parts fail.
+        """
+        import tempfile
+        import zipfile
+        import os
+        
+        # Skip if no S3 bucket or repo info
+        if not s3_bucket:
+            logger.error("S3_BUCKET_NAME not set. Skipping zip creation.")
+            return
+        
+        if not self.repo_owner or not self.repo_name:
+            logger.error("Repository information missing. Skipping zip creation.")
+            return
+        
+        try:
+            # Define the source prefix (all rules content)
+            source_prefix = f"{self.repo_owner}/{self.repo_name}/.cursor/rules/"
+            
+            # Define the destination key for the zip file
+            destination_key = f"{self.repo_owner}/{self.repo_name}/.cursor/rules.zip"
+            
+            logger.info(f"Creating zip of all content in s3://{s3_bucket}/{source_prefix}")
+            
+            # Get list of all objects under the source prefix
+            objects = []
+            paginator = self.s3_client.get_paginator('list_objects_v2')
+            page_iterator = paginator.paginate(Bucket=s3_bucket, Prefix=source_prefix)
+            
+            for page in page_iterator:
+                if 'Contents' in page:
+                    for obj in page['Contents']:
+                        objects.append(obj['Key'])
+            
+            if not objects:
+                logger.warning(f"No objects found at s3://{s3_bucket}/{source_prefix}")
+                return
+            
+            logger.info(f"Found {len(objects)} objects to zip")
+            
+            # Create temporary directory for downloads and zip file
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                zip_path = os.path.join(tmp_dir, 'rules.zip')
+                
+                # Create zip file
+                with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zipf:
+                    for obj_key in objects:
+                        # Define local path while preserving directory structure
+                        # We remove the prefix to make the zip cleaner
+                        local_path = obj_key[len(source_prefix):]
+                        
+                        if local_path.endswith('/'):
+                            continue  # Skip directory entries
+                        
+                        # Create local directory structure if needed
+                        local_dir = os.path.dirname(os.path.join(tmp_dir, local_path))
+                        if local_dir and not os.path.exists(local_dir):
+                            os.makedirs(local_dir)
+                        
+                        # Download the object locally
+                        local_file_path = os.path.join(tmp_dir, local_path)
+                        self.s3_client.download_file(s3_bucket, obj_key, local_file_path)
+                        
+                        # Add to zip file with relative path
+                        zipf.write(local_file_path, local_path)
+                
+                # Upload the zip file back to S3
+                logger.info(f"Uploading rules.zip to s3://{s3_bucket}/{destination_key}")
+                self.s3_client.upload_file(zip_path, s3_bucket, destination_key)
+                logger.info(f"Successfully created rules.zip with {len(objects)} files")
+        
+        except Exception as e:
+            logger.error(f"Error creating rules.zip: {str(e)}", exc_info=True)
+
     def run(self) -> None:
         """Run the entire documentation workflow"""
-        # Load nested summary
-        nested_summary = self.load_nested_summary()
-        if not nested_summary:
-            logger.error("Failed to load nested summary. Exiting.")
-            return
+        try:
+            # Load nested summary
+            nested_summary = self.load_nested_summary()
+            if not nested_summary:
+                logger.error("Failed to load nested summary. Exiting.")
+                return
 
-        # Extract key components
-        self.overall_summary = nested_summary.get("overall_summary", "")
-        self.topics = nested_summary.get("topics", [])
-        
-        # Store topics with necessary information for interviews
-        self.topics_with_files = []
-        for topic in self.topics:
-            topic_title = topic.get("topic", "Unknown Topic")
-            topic_summary = topic.get("summary", "")
-            topic_files = topic.get("files", [])
+            # Extract key components
+            self.overall_summary = nested_summary.get("overall_summary", "")
+            self.topics = nested_summary.get("topics", [])
             
-            # Format files string for template
-            files_str = ", ".join(topic_files)
-            
-            # Create analysts with context-specific instructions
-            technical_analyst = Analyst(
-                role="Technical Architecture Analyst",
-                question_instructions=self.technical_analyst_template.format(
-                    overall_summary=self.overall_summary,
-                    component_title=topic_title,
-                    component_summary=topic_summary,
-                    files=files_str
-                )
-            )
-            
-            product_analyst = Analyst(
-                role="Product Features Analyst",
-                question_instructions=self.product_analyst_template.format(
-                    overall_summary=self.overall_summary,
-                    component_title=topic_title,
-                    component_summary=topic_summary,
-                    files=files_str
-                )
-            )
-            
-            # Add topic information to list
-            self.topics_with_files.append({
-                "topic": topic_title,
-                "summary": topic_summary,
-                "files": topic_files,
-                "technical_analyst": technical_analyst,
-                "product_analyst": product_analyst,
-                "is_subtopic": False,
-                "parent_topic": None
-            })
-            
-            # Process subtopics
-            for sub_topic in topic.get("sub_topics", []):
-                subtopic_title = sub_topic.get("sub_topic", "Unknown Sub-Topic")
-                subtopic_summary = sub_topic.get("summary", "")
-                subtopic_files = sub_topic.get("files", [])
+            # Store topics with necessary information for interviews
+            self.topics_with_files = []
+            for topic in self.topics:
+                topic_title = topic.get("topic", "Unknown Topic")
+                topic_summary = topic.get("summary", "")
+                topic_files = topic.get("files", [])
                 
                 # Format files string for template
-                subtopic_files_str = ", ".join(subtopic_files)
+                files_str = ", ".join(topic_files)
                 
-                # For subtopics, we include both topic and subtopic information
-                component_title = f"{subtopic_title} (part of {topic_title})"
-                component_summary = f"{subtopic_summary} - This is a component of the {topic_title} system, which {topic_summary}"
-                
-                # Create analysts for subtopic
-                subtopic_technical_analyst = Analyst(
+                # Create analysts with context-specific instructions
+                technical_analyst = Analyst(
                     role="Technical Architecture Analyst",
                     question_instructions=self.technical_analyst_template.format(
                         overall_summary=self.overall_summary,
-                        component_title=component_title,
-                        component_summary=component_summary,
-                        files=subtopic_files_str
+                        component_title=topic_title,
+                        component_summary=topic_summary,
+                        files=files_str
                     )
                 )
                 
-                subtopic_product_analyst = Analyst(
+                product_analyst = Analyst(
                     role="Product Features Analyst",
                     question_instructions=self.product_analyst_template.format(
                         overall_summary=self.overall_summary,
-                        component_title=component_title,
-                        component_summary=component_summary,
-                        files=subtopic_files_str
+                        component_title=topic_title,
+                        component_summary=topic_summary,
+                        files=files_str
                     )
                 )
                 
-                # Add subtopic information to list
+                # Add topic information to list
                 self.topics_with_files.append({
-                    "topic": subtopic_title,
-                    "summary": subtopic_summary,
-                    "files": subtopic_files,
-                    "technical_analyst": subtopic_technical_analyst,
-                    "product_analyst": subtopic_product_analyst,
-                    "is_subtopic": True,
-                    "parent_topic": topic_title
+                    "topic": topic_title,
+                    "summary": topic_summary,
+                    "files": topic_files,
+                    "technical_analyst": technical_analyst,
+                    "product_analyst": product_analyst,
+                    "is_subtopic": False,
+                    "parent_topic": None
                 })
-        
-        logger.info(f"Prepared {len(self.topics_with_files)} topics and subtopics for documentation")
-
-        # Process each topic and its subtopics
-        for topic in self.topics:
-            self.process_topic(topic, self.overall_summary)
+                
+                # Process subtopics
+                for sub_topic in topic.get("sub_topics", []):
+                    subtopic_title = sub_topic.get("sub_topic", "Unknown Sub-Topic")
+                    subtopic_summary = sub_topic.get("summary", "")
+                    subtopic_files = sub_topic.get("files", [])
+                    
+                    # Format files string for template
+                    subtopic_files_str = ", ".join(subtopic_files)
+                    
+                    # For subtopics, we include both topic and subtopic information
+                    component_title = f"{subtopic_title} (part of {topic_title})"
+                    component_summary = f"{subtopic_summary} - This is a component of the {topic_title} system, which {topic_summary}"
+                    
+                    # Create analysts for subtopic
+                    subtopic_technical_analyst = Analyst(
+                        role="Technical Architecture Analyst",
+                        question_instructions=self.technical_analyst_template.format(
+                            overall_summary=self.overall_summary,
+                            component_title=component_title,
+                            component_summary=component_summary,
+                            files=subtopic_files_str
+                        )
+                    )
+                    
+                    subtopic_product_analyst = Analyst(
+                        role="Product Features Analyst",
+                        question_instructions=self.product_analyst_template.format(
+                            overall_summary=self.overall_summary,
+                            component_title=component_title,
+                            component_summary=component_summary,
+                            files=subtopic_files_str
+                        )
+                    )
+                    
+                    # Add subtopic information to list
+                    self.topics_with_files.append({
+                        "topic": subtopic_title,
+                        "summary": subtopic_summary,
+                        "files": subtopic_files,
+                        "technical_analyst": subtopic_technical_analyst,
+                        "product_analyst": subtopic_product_analyst,
+                        "is_subtopic": True,
+                        "parent_topic": topic_title
+                    })
             
-        # Close Neo4j connection if it exists
-        if self.driver:
-            self.driver.close()
-            logger.info("Neo4j connection closed")
+            logger.info(f"Prepared {len(self.topics_with_files)} topics and subtopics for documentation")
 
-        logger.info("Documentation generation workflow completed")
+            # Process each topic and its subtopics
+            for topic in self.topics:
+                self.process_topic(topic, self.overall_summary)
+                
+            logger.info("Documentation generation workflow completed")
+            
+        except Exception as e:
+            logger.error(f"Error in documentation workflow: {str(e)}", exc_info=True)
+        
+        finally:
+            # Always create the rules.zip at the end
+            logger.info("Creating rules.zip file...")
+            self._create_rules_zip()
+            
+            # Always close the Neo4j connection if it exists
+            if self.driver:
+                try:
+                    self.driver.close()
+                    logger.info("Neo4j connection closed")
+                except Exception as e:
+                    logger.error(f"Error closing Neo4j connection: {e}")
+
+        logger.info("Workflow execution complete")
 
     def _generate_topic_section(self, topic, subtopics):
         formatted_text = f"# {topic}\n\n"

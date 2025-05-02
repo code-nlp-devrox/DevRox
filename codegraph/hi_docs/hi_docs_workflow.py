@@ -200,11 +200,7 @@ You have access to a preliminary analysis of the codebase which identified the f
 TOPICS:
 {', '.join([t.get('topic', 'Unknown') for t in identified_topics[:10]])}
 
-Your goal is to gather detailed information about the codebase to create a comprehensive documentation report. You should ask questions that:
-1. Help understand the overall architecture and structure
-2. Clarify the purpose and functionality of key components
-3. Identify best practices for working with this codebase
-4. Uncover any nuances or special considerations for developers
+Your goal is to gather detailed information about the codebase to create a comprehensive documentation report. You should ask questions that help understand the overall architecture and structure of the codebase. Clarify the purpose and functionality of key components.
 
 Ask one question at a time. Start with a high-level question to understand the overall structure, then drill down into specific areas.
 """
@@ -331,6 +327,37 @@ Ask one question at a time. Start with a high-level question to understand the o
             # Get the interview messages
             messages = state.get("interview_messages", [])
             
+            # Get file information from identified topics
+            identified_topics = state.get("identified_topics", [])
+            topic_files_info = ""
+            
+            # Add file information for each topic
+            if identified_topics:
+                topic_files_info = "TOPICS AND ASSOCIATED FILES:\n\n"
+                for topic in identified_topics:
+                    topic_name = topic.get("topic", "Unknown")
+                    files = topic.get("files", [])
+                    if files:
+                        topic_files_info += f"- {topic_name}:\n"
+                        for file in files[:10]:  # Limit to 10 files to avoid too much text
+                            topic_files_info += f"  - {file}\n"
+                        if len(files) > 10:
+                            topic_files_info += f"  - ...and {len(files) - 10} more files\n"
+                    
+                    # Include subtopics if available
+                    sub_topics = topic.get("sub_topics", [])
+                    for sub in sub_topics:
+                        sub_name = sub.get("sub_topic", "")
+                        sub_files = sub.get("files", [])
+                        if sub_name and sub_files:
+                            topic_files_info += f"  - Subtopic: {sub_name}:\n"
+                            for file in sub_files[:5]:  # Limit to 5 files per subtopic
+                                topic_files_info += f"    - {file}\n"
+                            if len(sub_files) > 5:
+                                topic_files_info += f"    - ...and {len(sub_files) - 5} more files\n"
+                
+                topic_files_info += "\n"
+            
             # Format the interview transcript
             transcript = ""
             for message in messages:
@@ -347,13 +374,16 @@ Your task is to create a comprehensive report that:
 2. Explains the main functionality and purpose of the codebase
 3. Highlights important implementation details and patterns
 4. Provides guidance for developers working with this codebase
+5. IMPORTANT: Include the specific files associated with each key component you identify
 
+{topic_files_info}
 Focus on extracting and organizing the technical knowledge from the interview in a clear, structured format.
 
 INTERVIEW TRANSCRIPT:
 {transcript}
 
 Now, write a detailed technical documentation report based on this interview. Structure it with clear headings and sections.
+For each component or module you document, include a list of the associated files to help developers locate the relevant code.
 """
             
             # Generate the report
@@ -382,6 +412,37 @@ Now, write a detailed technical documentation report based on this interview. St
             interview_report = state.get("interview_report", "")
             component_relationships = state.get("component_relationships_text", "")
             
+            # Get file information from identified topics
+            identified_topics = state.get("identified_topics", [])
+            topic_files_info = ""
+            
+            # Add file information for each topic
+            if identified_topics:
+                topic_files_info = "TOPICS AND ASSOCIATED FILES:\n\n"
+                for topic in identified_topics:
+                    topic_name = topic.get("topic", "Unknown")
+                    files = topic.get("files", [])
+                    if files:
+                        topic_files_info += f"- {topic_name}:\n"
+                        for file in files[:10]:  # Limit to 10 files to avoid too much text
+                            topic_files_info += f"  - {file}\n"
+                        if len(files) > 10:
+                            topic_files_info += f"  - ...and {len(files) - 10} more files\n"
+                    
+                    # Include subtopics if available
+                    sub_topics = topic.get("sub_topics", [])
+                    for sub in sub_topics:
+                        sub_name = sub.get("sub_topic", "")
+                        sub_files = sub.get("files", [])
+                        if sub_name and sub_files:
+                            topic_files_info += f"  - Subtopic: {sub_name}:\n"
+                            for file in sub_files[:5]:  # Limit to 5 files per subtopic
+                                topic_files_info += f"    - {file}\n"
+                            if len(sub_files) > 5:
+                                topic_files_info += f"    - ...and {len(sub_files) - 5} more files\n"
+                
+                topic_files_info += "\n"
+            
             # Use the initial documentation if it exists, otherwise use the final summary
             initial_doc = enhanced_markdown if enhanced_markdown else final_summary
             
@@ -392,6 +453,8 @@ Now, write a detailed technical documentation report based on this interview. St
 
 2. INTERVIEW REPORT: This was created from an interview between a technical writer and a codebase expert, containing detailed insights about the architecture, functionality, and best practices.
 
+{topic_files_info}
+
 Your task is to merge these two sources into a cohesive, comprehensive documentation that provides a complete understanding of the codebase for AI coding agents. The final documentation should:
 
 1. Retain the structured sections from the initial documentation (Codebase Overview, File Structure, Component Relationships, etc.)
@@ -399,6 +462,7 @@ Your task is to merge these two sources into a cohesive, comprehensive documenta
 3. Add any new sections that would improve understanding based on the interview insights
 4. Ensure information is organized logically and without duplication
 5. Make sure the Component Relationships section clearly explains how different parts of the codebase interact
+6. IMPORTANT: For each key component, module, or feature you document, include a "Files" subsection that lists the specific files associated with that component
 
 INITIAL DOCUMENTATION:
 {initial_doc}
@@ -409,7 +473,7 @@ COMPONENT RELATIONSHIPS:
 INTERVIEW REPORT:
 {interview_report}
 
-Create a complete, enhanced documentation that merges these sources:
+Create a complete, enhanced documentation that merges these sources, ensuring each key component includes its associated files. This will help developers and AI tools quickly locate relevant code.
 """
             
             # Generate the enhanced report using the provider-specific LLM
@@ -703,6 +767,7 @@ def save_overall_documentation(state: DocumentationState):
     """
     import os
     import boto3
+    import json
     
     # Get repository information
     repo_owner = os.getenv("REPO_OWNER", "")
@@ -718,12 +783,18 @@ def save_overall_documentation(state: DocumentationState):
     try:
         if isinstance(state, dict):
             markdown_content = state.get("enhanced_markdown", state.get("final_summary", ""))
+            interview_report = state.get("interview_report", "")
+            enhanced_report = state.get("enhanced_report", "")
         else:
             logger.error(f"State is not a dictionary but {type(state).__name__}")
             markdown_content = "Documentation content not available"
+            interview_report = ""
+            enhanced_report = ""
     except Exception as e:
         logger.error(f"Error retrieving markdown content: {e}")
         markdown_content = "Documentation content not available"
+        interview_report = ""
+        enhanced_report = ""
     
     if not markdown_content:
         logger.warning("No content available for overall documentation")
@@ -819,6 +890,43 @@ alwaysApply: true
             ContentType="text/markdown"
         )
         logger.info(f"Uploaded overall documentation in MD format to S3: {md_path}")
+        
+        # Update the nested_topics_summary.json file with the enhanced documentation
+        try:
+            # Path to the nested_topics_summary.json
+            json_path = f"{repo_owner}/{repo_name}/overall/nested_topics_summary.json"
+            
+            # First, try to load the existing file
+            try:
+                response = s3_client.get_object(Bucket=bucket, Key=json_path)
+                existing_content = response["Body"].read().decode("utf-8")
+                nested_summary = json.loads(existing_content)
+                logger.info(f"Successfully loaded existing nested_topics_summary.json for updating")
+            except Exception as e:
+                logger.warning(f"Could not load existing nested_topics_summary.json: {e}. Creating new.")
+                nested_summary = {"codebase_documentation": {}}
+            
+            # Update with the enhanced documentation
+            if interview_report:
+                nested_summary["interview_report"] = interview_report
+            
+            if enhanced_report:
+                nested_summary["enhanced_documentation"] = enhanced_report
+            
+            # Add timestamp for when the interview was completed
+            from datetime import datetime
+            nested_summary["interview_completed_at"] = datetime.now().isoformat()
+            
+            # Upload the updated JSON
+            s3_client.put_object(
+                Bucket=bucket,
+                Key=json_path,
+                Body=json.dumps(nested_summary, indent=2).encode("utf-8"),
+                ContentType="application/json"
+            )
+            logger.info(f"Updated nested_topics_summary.json with interview results: s3://{bucket}/{json_path}")
+        except Exception as e:
+            logger.error(f"Error updating nested_topics_summary.json: {e}", exc_info=True)
         
         # Note: We intentionally **do not** save any additional files (such as component
         # relationships) in the overall rules folder to keep it clean.  If other
