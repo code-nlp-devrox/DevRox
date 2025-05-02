@@ -108,6 +108,34 @@ def lambda_handler(event, context):
 
     # Extract user data directly from the event
     user_data = event  # The entire event is the user data
+    
+    # Set environment variables from apiKeys at the beginning of the function
+    api_keys = user_data.get('apiKeys', {})
+    
+    # Neo4j Database Credentials
+    if 'neo4j_uri' in api_keys:
+        os.environ['NEO4J_URI'] = api_keys.get('neo4j_uri')
+    if 'neo4j_user' in api_keys:
+        os.environ['NEO4J_USER'] = api_keys.get('neo4j_user')
+    if 'neo4j_password' in api_keys:
+        os.environ['NEO4J_PASSWORD'] = api_keys.get('neo4j_password')
+    
+    # AI API Keys
+    if 'openai' in api_keys:
+        os.environ['OPENAI_API_KEY'] = api_keys.get('openai')
+    if 'anthropic' in api_keys:
+        os.environ['ANTHROPIC_API_KEY'] = api_keys.get('anthropic')
+    if 'gemini' in api_keys:
+        os.environ['GOOGLE_API_KEY'] = api_keys.get('gemini')
+    
+    # Pinecone Vector Database Keys
+    if 'pinecone_api_key' in api_keys:
+        os.environ['PINECONE_API_KEY'] = api_keys.get('pinecone_api_key')
+    if 'pinecone_env' in api_keys:
+        os.environ['PINECONE_ENV'] = api_keys.get('pinecone_env')
+    if 'pinecone_index' in api_keys:
+        os.environ['PINECONE_INDEX'] = api_keys.get('pinecone_index')
+    
     cognito_user_id = user_data.get('cognitoUserId')
     branch = user_data.get('branch', 'main')
     clear_existing = user_data.get('clear_existing', False)
@@ -115,8 +143,9 @@ def lambda_handler(event, context):
     # Get language parameter - default to 'python' if not specified
     language = user_data.get('language', 'python').lower()
     
-    # Get LLM provider parameter - default to the system default if not specified
-    provider = user_data.get('provider', None)
+    # Get LLM provider parameter from llmPreferences instead of provider
+    llm_preferences = user_data.get('llmPreferences', {})
+    provider = llm_preferences.get('selectedProvider', None)
     
     # JavaScript specific parameters
     max_workers = user_data.get('max_workers', 10)
@@ -150,21 +179,6 @@ def lambda_handler(event, context):
             })
         }
 
-    # Get Neo4j credentials from environment
-    neo4j_uri = os.environ.get('NEO4J_URI')
-    neo4j_user = os.environ.get('NEO4J_USER')
-    neo4j_password = os.environ.get('NEO4J_PASSWORD')
-
-    if not all([neo4j_uri, neo4j_user, neo4j_password]):
-        logger.error("Missing required Neo4j environment variables")
-        return {
-            'statusCode': 500,
-            'body': json.dumps({
-                'success': False,
-                'error': 'Missing required Neo4j environment variables'
-            })
-        }
-
     # Get repository info directly from the event
     current_repo = user_data.get('currentRepo', {})
     repo_owner = current_repo.get('repoOwner')
@@ -179,6 +193,21 @@ def lambda_handler(event, context):
             'body': json.dumps({
                 'success': False,
                 'error': 'Repository information not found in event data'
+            })
+        }
+    
+    # Validate Neo4j credentials
+    neo4j_uri = os.environ.get('NEO4J_URI')
+    neo4j_user = os.environ.get('NEO4J_USER')
+    neo4j_password = os.environ.get('NEO4J_PASSWORD')
+
+    if not all([neo4j_uri, neo4j_user, neo4j_password]):
+        logger.error("Missing required Neo4j environment variables")
+        return {
+            'statusCode': 500,
+            'body': json.dumps({
+                'success': False,
+                'error': 'Missing required Neo4j environment variables'
             })
         }
 
@@ -242,9 +271,9 @@ def lambda_handler(event, context):
             processor = GitHubRepoProcessor(
                 github_repo=repository,
                 github_token=github_app_token,
-                neo4j_uri=neo4j_uri,
-                neo4j_user=neo4j_user,
-                neo4j_password=neo4j_password,
+                neo4j_uri=os.environ.get('NEO4J_URI'),
+                neo4j_user=os.environ.get('NEO4J_USER'),
+                neo4j_password=os.environ.get('NEO4J_PASSWORD'),
                 branch=branch,
                 clear_existing=clear_existing
             )
@@ -252,9 +281,9 @@ def lambda_handler(event, context):
             processor = GitHubJsRepoProcessor(
                 github_repo=repository,
                 github_token=github_app_token,
-                neo4j_uri=neo4j_uri,
-                neo4j_user=neo4j_user,
-                neo4j_password=neo4j_password,
+                neo4j_uri=os.environ.get('NEO4J_URI'),
+                neo4j_user=os.environ.get('NEO4J_USER'),
+                neo4j_password=os.environ.get('NEO4J_PASSWORD'),
                 branch=branch,
                 clear_existing=clear_existing,
                 max_workers=max_workers,
@@ -303,7 +332,7 @@ def lambda_handler(event, context):
                                 {'name': 'PINECONE_API_KEY', 'value': os.getenv("PINECONE_API_KEY", "")},
                                 {'name': 'PINECONE_ENV', 'value': os.getenv("PINECONE_ENV", "")},
                                 {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
-                                {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET", "")}
+                                {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET_NAME", "")}
                             ]
                         }
                     ]
