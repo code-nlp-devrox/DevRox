@@ -1974,29 +1974,18 @@ def upload_summary_to_s3(state: DocumentationState) -> DocumentationState:
         "analyzed_modules_count": len(state.get("modules", [])),
         "batch_count": len(state.get("batches", []))
     }
-    structured_summary["metadata"] = metadata
-    if state.get("unanswered_questions"):
-        structured_summary["unanswered_questions"] = state["unanswered_questions"]
-    if component_relationships_text:
-        structured_summary["component_relationships"] = component_relationships_text
-        
-    # Change path from repo_name/repo_owner to repo_owner/repo_name
-    json_key = f"{repo_owner}/{repo_name}/overall/nested_topics_summary.json"
-    try:
-        s3_client.put_object(
-            Bucket=s3_bucket_name,
-            Key=json_key,
-            Body=json.dumps(structured_summary, indent=2).encode("utf-8")
-        )
-        logger.info(f"Uploaded JSON summary to s3://{s3_bucket_name}/{json_key}")
-    except Exception as e:
-        logger.error(f"Error uploading JSON summary to S3: {e}")
-
+    
+    # Note: We no longer save the structured_summary to S3 here
+    # It will be generated and saved after the interview in save_overall_documentation
+    logger.info("Skipping upload of nested_topics_summary.json - will be generated after interview")
+    
+    # We'll still create markdown for the documentation
     md_content = convert_summary_to_markdown(
         final_summary_text,
         metadata,
         state.get("unanswered_questions", [])
     )
+    
     # Change path from repo_name/repo_owner to repo_owner/repo_name
     md_key = f"{repo_owner}/{repo_name}/overall/codebase_documentation.md"
     try:

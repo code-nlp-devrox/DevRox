@@ -893,40 +893,60 @@ alwaysApply: true
         
         # Update the nested_topics_summary.json file with the enhanced documentation
         try:
+            # Import helper function
+            from codegraph.hi_docs.helpers import parse_final_summary
+            
             # Path to the nested_topics_summary.json
             json_path = f"{repo_owner}/{repo_name}/overall/nested_topics_summary.json"
             
-            # First, try to load the existing file
-            try:
-                response = s3_client.get_object(Bucket=bucket, Key=json_path)
-                existing_content = response["Body"].read().decode("utf-8")
-                nested_summary = json.loads(existing_content)
-                logger.info(f"Successfully loaded existing nested_topics_summary.json for updating")
-            except Exception as e:
-                logger.warning(f"Could not load existing nested_topics_summary.json: {e}. Creating new.")
-                nested_summary = {"codebase_documentation": {}}
-            
-            # Update with the enhanced documentation
-            if interview_report:
-                nested_summary["interview_report"] = interview_report
-            
+            # Generate the structured summary based on the enhanced report
             if enhanced_report:
-                nested_summary["enhanced_documentation"] = enhanced_report
-            
-            # Add timestamp for when the interview was completed
-            from datetime import datetime
-            nested_summary["interview_completed_at"] = datetime.now().isoformat()
-            
-            # Upload the updated JSON
-            s3_client.put_object(
-                Bucket=bucket,
-                Key=json_path,
-                Body=json.dumps(nested_summary, indent=2).encode("utf-8"),
-                ContentType="application/json"
-            )
-            logger.info(f"Updated nested_topics_summary.json with interview results: s3://{bucket}/{json_path}")
+                # Parse the enhanced report to extract topics, connections, and overall summary
+                structured_summary = parse_final_summary(enhanced_report)
+                
+                # Add additional information
+                if "codebase_documentation" in structured_summary:
+                    structured_summary["interview_report"] = interview_report
+                    structured_summary["enhanced_documentation"] = enhanced_report
+                    
+                    # Add metadata
+                    metadata = {
+                        "repository": {
+                            "name": repo_name,
+                            "owner": repo_owner,
+                            "description": repo_description
+                        },
+                        "generated_at": datetime.now().isoformat(),
+                        "interview_completed_at": datetime.now().isoformat(),
+                        "has_interview": True
+                    }
+                    structured_summary["metadata"] = metadata
+                    
+                    # Get identified_topics from state if available
+                    if isinstance(state, dict) and "identified_topics" in state:
+                        # If we couldn't extract topics from the enhanced report, use the ones from state
+                        if not structured_summary["codebase_documentation"].get("topics"):
+                            structured_summary["codebase_documentation"]["topics"] = state["identified_topics"]
+                            logger.info("Used topics from state as fallback")
+                    
+                    # Get component_relationships from state if available
+                    if isinstance(state, dict) and "component_relationships_text" in state:
+                        structured_summary["component_relationships"] = state["component_relationships_text"]
+                    
+                    # Upload the JSON
+                    s3_client.put_object(
+                        Bucket=bucket,
+                        Key=json_path,
+                        Body=json.dumps(structured_summary, indent=2).encode("utf-8"),
+                        ContentType="application/json"
+                    )
+                    logger.info(f"Generated and uploaded nested_topics_summary.json with interview results: s3://{bucket}/{json_path}")
+                else:
+                    logger.warning("Could not extract codebase_documentation structure from enhanced report")
+            else:
+                logger.warning("No enhanced report available for generating nested_topics_summary.json")
         except Exception as e:
-            logger.error(f"Error updating nested_topics_summary.json: {e}", exc_info=True)
+            logger.error(f"Error generating and uploading nested_topics_summary.json: {e}", exc_info=True)
         
         # Note: We intentionally **do not** save any additional files (such as component
         # relationships) in the overall rules folder to keep it clean.  If other
