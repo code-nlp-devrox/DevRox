@@ -38,7 +38,7 @@ logger = logging.getLogger(__name__)
 s3_bucket = os.getenv("S3_BUCKET_NAME")
 REPO_NAME = os.getenv("REPO_NAME")
 REPO_OWNER = os.getenv("REPO_OWNER")
-s3_prefix = f"{REPO_NAME}/{REPO_OWNER}/topicwise/"
+s3_prefix = f"{REPO_OWNER}/{REPO_NAME}/topicwise/"
 
 
 class Analyst(BaseModel):
@@ -328,6 +328,9 @@ class TopicDocumentationWorkflow:
     Workflow for generating topic-wise documentation.
     """
     def __init__(self):
+        """
+        Initialize the high-level documentation workflow.
+        """
         # Initialize the reflection bot
         import time
         start_time = time.time()
@@ -336,6 +339,9 @@ class TopicDocumentationWorkflow:
         self.driver = GraphDatabase.driver(
             NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD)
         )
+        
+        # Initialize S3 client
+        self.s3_client = boto3.client("s3")
         
         # Setup LLMs
         provider = os.getenv("PROVIDER")
@@ -361,9 +367,10 @@ class TopicDocumentationWorkflow:
     def load_nested_summary(self) -> Dict[str, Any]:
         """
         Loads the nested documentation JSON from S3.
-        The JSON file is expected at 'codebase/nested_topics_summary.json'.
+        The JSON file is expected at '{repo_owner}/{repo_name}/overall/nested_topics_summary.json'.
         """
-        s3_key = f"{REPO_NAME}/{REPO_OWNER}/overall/nested_topics_summary.json"
+        s3_key = f"{self.repo_owner}/{self.repo_name}/overall/nested_topics_summary.json"
+        
         if not s3_bucket:
             logger.error("S3_BUCKET environment variable not set.")
             return {}

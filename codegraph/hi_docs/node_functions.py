@@ -1,6 +1,7 @@
 import os
 import json
 import logging
+import re
 from typing import Dict, Any, List
 from neo4j import GraphDatabase
 from codegraph.codegraph.config import NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD
@@ -1077,17 +1078,6 @@ def aggregate_batches(state: DocumentationState) -> DocumentationState:
                 combined_text += "\n"
         combined_text += "\n"
     
-    # Add topic connections if available
-    if state.get("topic_connections"):
-        combined_text += "Topic Connections:\n"
-        for connection in state.get("topic_connections"):
-            source = connection.get("source", "")
-            target = connection.get("target", "")
-            relationship = connection.get("connection", "")
-            
-            combined_text += f"- {source} {relationship} {target}\n"
-        combined_text += "\n"
-    
     # Add summaries organized by cluster
     combined_text += "Summaries by Cluster:\n\n"
     
@@ -1308,32 +1298,46 @@ def clarify_topics(state: DocumentationState) -> DocumentationState:
 
 
 def generate_final_summary(state: DocumentationState) -> DocumentationState:
+    """
+    Generate a comprehensive codebase summary focused on textual relationships
+    rather than using knowledge graph queries.
+    
+    This function creates documentation specifically designed for AI coding agents.
+    """
     llm = state["llm"]
     repo_description = state.get("repo_description", "")
     repo_info = state.get("repo_info", {})
-    clarifications = state.get("clarifications", [])
     identified_topics = state.get("identified_topics", [])
-    topic_connections = state.get("topic_connections", [])
-
+    batches = state.get("batches", [])
+    global_summary = state.get("global_summary", "")
+    
+    # Repository context information
     repo_context = ""
     if repo_description:
         repo_context = f"Repository Description: {repo_description}\n\n"
     if repo_info:
-        repo_context += (
-            f"Repository Info: {repo_info.get('name', '')} ({repo_info.get('language', '')})\n"
-            f"File count: {repo_info.get('file_count', 0)}\n\n"
-        )
-
-    clarifications_text = ""
-    if clarifications:
-        clarifications_text = "Additional Clarifications:\n\n"
-        for c in clarifications:
-            clarifications_text += (
-                f"Topic: {c['topic']}\n"
-                f"Query: {c['query']}\n"
-                f"Answer: {c['clarification']}\n\n"
+        if isinstance(repo_info, dict):
+            repo_context += (
+                f"Repository Info: {repo_info.get('name', '')} ({repo_info.get('language', '')})\n"
+                f"File count: {repo_info.get('file_count', 0)}\n\n"
             )
-
+        else:
+            logger.warning(f"repo_info is not a dictionary but {type(repo_info).__name__}")
+    
+    # Process batch information for a better understanding of the codebase
+    batch_summaries = []
+    for idx, batch in enumerate(batches):
+        # Extract modules from the batch
+        modules_in_batch = batch.get("modules", []) if isinstance(batch, dict) else []
+        if modules_in_batch:
+            batch_info = {
+                "index": idx,
+                "files": [m.get("file_path", "") for m in modules_in_batch],
+                "summary": batch.get("summary", "")
+            }
+            batch_summaries.append(batch_info)
+    
+    # Topics information
     topics_text = ""
     if identified_topics:
         topics_text = "Identified Topics:\n\n"
@@ -1343,22 +1347,13 @@ def generate_final_summary(state: DocumentationState) -> DocumentationState:
                 f"   Summary: {t.get('summary', '')}\n"
                 f"   Files: {', '.join(t.get('files', [])[:5])}\n\n"
             )
-
-    connections_text = ""
-    if topic_connections:
-        connections_text = "Identified Topic Connections:\n\n"
-        for i, conn in enumerate(topic_connections, 1):
-            connections_text += (
-                f"{i}. Between {conn.get('topic1', 'Unknown')} and {conn.get('topic2', 'Unknown')}:\n"
-                f"   {conn.get('connection', '')}\n\n"
-            )
-
+    
     # Get S3 bucket and repository information for documentation paths
     s3_bucket = os.environ.get("S3_BUCKET_NAME", "")
     repo_name = os.environ.get("REPO_NAME", "")
     repo_owner = os.environ.get("REPO_OWNER", "")
     
-    # Documentation paths
+    # Documentation paths information
     doc_paths_info = f"""
 ## Documentation Locations
 
@@ -1374,11 +1369,31 @@ This high-level documentation provides an overview of the entire codebase. For m
    - Purpose: Functional documentation organized by logical topics/features rather than file structure
    - Usage: Reference when you need to understand a specific feature or component that spans multiple files
 
-3. **Knowledge Graph**
-   - Contains detailed code relationships and can be queried for specific information about dependencies, function calls, etc.
-   - Especially useful for understanding cross-file relationships
+3. **AI Agent Usage Guide**
+   - Contains best practices for AI agents interacting with this codebase
+   - Use this guide to understand how to efficiently navigate and modify the codebase
 """
 
+    # Build batch summary text
+    batch_analysis = ""
+    if batch_summaries:
+        batch_analysis = "Batch Analysis:\n\n"
+        for batch in batch_summaries:
+            batch_idx = batch.get("index", 0)
+            files = batch.get("files", [])
+            summary = batch.get("summary", "")
+            
+            if files:
+                file_examples = files[:5]
+                file_str = ", ".join(file_examples)
+                if len(files) > 5:
+                    file_str += f", and {len(files) - 5} more files"
+                
+                batch_analysis += f"Batch {batch_idx + 1}: {file_str}\n"
+                if summary:
+                    batch_analysis += f"Summary: {summary}\n\n"
+    
+    # Create the prompt for generating the final summary
     prompt = f"""
 {repo_context}Based on all the information provided, create a comprehensive codebase documentation guide for AI coding agents. 
 
@@ -1421,11 +1436,10 @@ Provide specific instructions for AI coding agents on how to effectively use thi
 
 Base your documentation on the following information:
 {topics_text}
-{connections_text}
-{clarifications_text}
+{batch_analysis}
 
 Global Summaries:
-{state.get('global_summary', '')}
+{global_summary}
 """
 
     try:
@@ -1436,6 +1450,7 @@ Global Summaries:
         logger.info("Generated final aggregated summary with AI agent guidance.")
     except Exception as e:
         logger.error(f"Error generating final summary: {e}")
+        # Fallback to global summary if there's an error
         state["final_summary"] = state.get("global_summary", "")
 
     return state
@@ -1447,9 +1462,8 @@ def generate_component_relationships(state: DocumentationState) -> Documentation
     stores it in state["component_relationships_text"].
     """
     identified_topics = state.get("identified_topics", [])
-    topic_connections = state.get("topic_connections", [])
-
-    # Parse final summary for additional connections if needed
+    
+    # Parse final summary for connections
     final_summary_text = state.get("final_summary", "")
     structured_summary = parse_final_summary(final_summary_text)
     codebase_doc = structured_summary.get("codebase_documentation", {})
@@ -1460,15 +1474,29 @@ def generate_component_relationships(state: DocumentationState) -> Documentation
     all_topic_names = set()
     component_relationships = []
 
-    # Combine identified topics + final topics
+    # Process identified topics
     for t in identified_topics:
         all_topic_names.add(t["topic"])
+        
+        # Process subtopics
         for st in t.get("sub_topics", []):
             subname = st.get("sub_topic", "")
             if subname:
                 all_topic_names.add(subname)
                 component_relationships.append(f"- {t['topic']} contains {subname}")
+        
+        # Look for relationships based on file dependencies
+        topic_files = set(t.get("files", []))
+        for other_topic in identified_topics:
+            if t["topic"] == other_topic["topic"]:
+                continue
+                
+            other_files = set(other_topic.get("files", []))
+            # Check for overlap or known relationships
+            if topic_files.intersection(other_files):
+                component_relationships.append(f"- {t['topic']} shares files with {other_topic['topic']}")
 
+    # Process topics from final summary
     for t in final_topics:
         topic_name = t.get("topic", "")
         if topic_name:
@@ -1479,21 +1507,29 @@ def generate_component_relationships(state: DocumentationState) -> Documentation
                 all_topic_names.add(subname)
                 component_relationships.append(f"- {topic_name} contains {subname}")
 
-    # Combine identified connections + final connections
-    for c in topic_connections:
-        t1 = c.get("topic1", "")
-        t2 = c.get("topic2", "")
-        connection = c.get("connection", "")
-        if t1 and t2:
-            if connection and connection != "related":
-                component_relationships.append(f"- {t1} {connection} {t2}")
-            else:
-                component_relationships.append(f"- {t1} is related to {t2}")
-
-    # Add final connections from the summary
+    # Add connections from the final summary
     for ctext in final_connections:
         if ctext not in component_relationships:
             component_relationships.append(f"- {ctext}")
+    
+    # Extract relationships from the Component Relationships section in final_summary
+    component_section_pattern = r"## (?:6\.|[Cc]omponent) [Rr]elationships\s+(.*?)(?:\n##|\Z)"
+    component_section_match = re.search(component_section_pattern, final_summary_text, re.DOTALL)
+    
+    if component_section_match:
+        component_section = component_section_match.group(1).strip()
+        # Extract bullet points or relationship statements
+        for line in component_section.split('\n'):
+            line = line.strip()
+            if line.startswith('-') or line.startswith('*'):
+                relationship = line[1:].strip()
+                if relationship and relationship not in component_relationships:
+                    component_relationships.append(f"- {relationship}")
+            elif ' ' in line and not line.startswith('#'):
+                # Potential relationship statement
+                relationship = line.strip()
+                if relationship and relationship not in component_relationships:
+                    component_relationships.append(f"- {relationship}")
 
     # Sort relationships for readability and remove duplicates
     component_relationships = sorted(list(set(component_relationships)))
@@ -1725,11 +1761,11 @@ def enhance_markdown_with_relationships(state: DocumentationState) -> Documentat
         
         try:
             markdown.append(f"1. **File-level Documentation**\n")
-            markdown.append(f"   - Location: s3://{docs_s3_bucket}/{docs_repo_name}/{docs_repo_owner}/module/\n")
+            markdown.append(f"   - Location: s3://{docs_s3_bucket}/{docs_repo_owner}/{docs_repo_name}/module/\n")
             markdown.append(f"   - Purpose: Detailed documentation of individual files, their purpose, and how they integrate with the rest of the codebase\n")
             markdown.append(f"   - Usage: Reference when you need to understand a specific file's implementation details, dependencies, and API\n\n")
             markdown.append(f"2. **Topic-wise Documentation**\n")
-            markdown.append(f"   - Location: s3://{docs_s3_bucket}/{docs_repo_name}/{docs_repo_owner}/topicwise/\n")
+            markdown.append(f"   - Location: s3://{docs_s3_bucket}/{docs_repo_owner}/{docs_repo_name}/topicwise/\n")
             markdown.append(f"   - Purpose: Functional documentation organized by logical topics/features rather than file structure\n")
             markdown.append(f"   - Usage: Reference when you need to understand a specific feature or component that spans multiple files\n\n")
             markdown.append(f"3. **Knowledge Graph**\n")
@@ -1782,7 +1818,8 @@ def enhance_markdown_with_relationships(state: DocumentationState) -> Documentat
             
             # Try the upload with converted strings
             s3_client = boto3.client("s3")
-            md_key = f"{upload_repo_name}/{upload_repo_owner}/overall/enhanced_documentation.md"
+            # Change path from repo_name/repo_owner to repo_owner/repo_name
+            md_key = f"{upload_repo_owner}/{upload_repo_name}/overall/enhanced_documentation.md"
             s3_client.put_object(
                 Bucket=upload_bucket,
                 Key=md_key,
@@ -1793,7 +1830,8 @@ def enhance_markdown_with_relationships(state: DocumentationState) -> Documentat
         else:
             # All parameters are valid
             s3_client = boto3.client("s3")
-            md_key = f"{upload_repo_name}/{upload_repo_owner}/overall/enhanced_documentation.md"
+            # Change path from repo_name/repo_owner to repo_owner/repo_name
+            md_key = f"{upload_repo_owner}/{upload_repo_name}/overall/enhanced_documentation.md"
             s3_client.put_object(
                 Bucket=upload_bucket,
                 Key=md_key,
@@ -1843,15 +1881,6 @@ def store_summary(state: DocumentationState) -> DocumentationState:
     MERGE (t1)-[:CONNECTS_TO {description: $description}]->(t2)
     """
 
-    unanswered_query = """
-    MATCH (ts:TOPICS_SUMMARY {id: 1})
-    CREATE (q:UNANSWERED_QUESTION {
-        question: $question,
-        context: $context
-    })
-    CREATE (ts)-[:HAS_OPEN_QUESTION]->(q)
-    """
-
     try:
         with driver.session() as session:
             if not enhanced_markdown:
@@ -1869,7 +1898,7 @@ def store_summary(state: DocumentationState) -> DocumentationState:
                 markdown_summary = convert_summary_to_markdown(
                     final_summary_text,
                     metadata,
-                    state.get("unanswered_questions", [])
+                    []  # Empty list for unanswered questions
                 )
             else:
                 markdown_summary = enhanced_markdown
@@ -1905,29 +1934,9 @@ def store_summary(state: DocumentationState) -> DocumentationState:
 
             connections = structured_summary.get("codebase_documentation", {}).get("topic_connections", [])
             for ctext in connections:
-                # naive approach: find any two topics in ctext
-                # omitted for brevity
+                # Implementation for processing connections from structured_summary
+                # This is simplified as it doesn't rely on topic_connections
                 pass
-
-            for c in state.get("topic_connections", []):
-                t1 = c.get("topic1", "")
-                t2 = c.get("topic2", "")
-                conn_text = c.get("connection", "")
-                if t1 and t2 and conn_text:
-                    try:
-                        session.run(connection_query, topic1=t1, topic2=t2, description=conn_text)
-                    except Exception as e:
-                        logger.warning(f"Error storing connection '{t1}'<->'{t2}': {e}")
-
-            for q in state.get("unanswered_questions", []):
-                try:
-                    session.run(
-                        unanswered_query,
-                        question=q.get("question", ""),
-                        context=q.get("context", "")
-                    )
-                except Exception as e:
-                    logger.warning(f"Error storing unanswered question: {e}")
 
         logger.info("Stored final summary, markdown, and component relationships in the KG.")
     except Exception as e:
@@ -1971,7 +1980,8 @@ def upload_summary_to_s3(state: DocumentationState) -> DocumentationState:
     if component_relationships_text:
         structured_summary["component_relationships"] = component_relationships_text
         
-    json_key = f"{repo_name}/{repo_owner}/overall/nested_topics_summary.json"
+    # Change path from repo_name/repo_owner to repo_owner/repo_name
+    json_key = f"{repo_owner}/{repo_name}/overall/nested_topics_summary.json"
     try:
         s3_client.put_object(
             Bucket=s3_bucket_name,
@@ -1987,7 +1997,8 @@ def upload_summary_to_s3(state: DocumentationState) -> DocumentationState:
         metadata,
         state.get("unanswered_questions", [])
     )
-    md_key = f"{repo_name}/{repo_owner}/overall/codebase_documentation.md"
+    # Change path from repo_name/repo_owner to repo_owner/repo_name
+    md_key = f"{repo_owner}/{repo_name}/overall/codebase_documentation.md"
     try:
         s3_client.put_object(
             Bucket=s3_bucket_name,
@@ -2001,7 +2012,8 @@ def upload_summary_to_s3(state: DocumentationState) -> DocumentationState:
         
     # Upload component relationships text as a separate file
     if component_relationships_text:
-        rel_key = f"{repo_name}/{repo_owner}/overall/component_relationships.txt"
+        # Change path from repo_name/repo_owner to repo_owner/repo_name
+        rel_key = f"{repo_owner}/{repo_name}/overall/component_relationships.txt"
         try:
             s3_client.put_object(
                 Bucket=s3_bucket_name,

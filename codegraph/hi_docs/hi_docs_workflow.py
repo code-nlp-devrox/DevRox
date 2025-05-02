@@ -17,10 +17,7 @@ from .node_functions import (
     create_batches,
     process_batches,
     extract_topics_from_summaries,
-    analyze_topic_connections,
     aggregate_batches,
-    identify_unclear_topics,
-    clarify_topics,
     generate_final_summary,
     generate_component_relationships,
     enhance_markdown_with_relationships,
@@ -123,10 +120,7 @@ class DocumentationWorkflow:
         builder.add_node("create_batches", create_batches)
         builder.add_node("process_batches", process_batches)
         builder.add_node("extract_topics_from_summaries", extract_topics_from_summaries)
-        builder.add_node("analyze_topic_connections", analyze_topic_connections)
         builder.add_node("aggregate_batches", aggregate_batches)
-        builder.add_node("identify_unclear_topics", identify_unclear_topics)
-        builder.add_node("clarify_topics", clarify_topics)
         builder.add_node("generate_final_summary", generate_final_summary)
         builder.add_node("generate_component_relationships", generate_component_relationships)
         builder.add_node("enhance_markdown_with_relationships", enhance_markdown_with_relationships)
@@ -140,11 +134,8 @@ class DocumentationWorkflow:
         builder.add_edge("load_modules", "create_batches")
         builder.add_edge("create_batches", "process_batches")
         builder.add_edge("process_batches", "extract_topics_from_summaries")
-        builder.add_edge("extract_topics_from_summaries", "analyze_topic_connections")
-        builder.add_edge("analyze_topic_connections", "aggregate_batches")
-        builder.add_edge("aggregate_batches", "identify_unclear_topics")
-        builder.add_edge("identify_unclear_topics", "clarify_topics")
-        builder.add_edge("clarify_topics", "generate_final_summary")
+        builder.add_edge("extract_topics_from_summaries", "aggregate_batches")
+        builder.add_edge("aggregate_batches", "generate_final_summary")
         builder.add_edge("generate_final_summary", "generate_component_relationships")
         builder.add_edge("generate_component_relationships", "enhance_markdown_with_relationships")
         builder.add_edge("enhance_markdown_with_relationships", "store_summary")
@@ -278,10 +269,10 @@ Ask one question at a time. Start with a high-level question to understand the o
             reflection_bot = get_bot()
             answer = reflection_bot.analyze(query=last_question)
             
-            logger.info(f"Codebase expert answered: {answer[:100]}...")
+            logger.info(f"Codebase expert answered: {str(answer)[:100]}...")
             
             # Add the answer to the interview messages
-            messages.append({"role": "user", "content": answer})
+            messages.append({"role": "user", "content": str(answer)})
             state["interview_messages"] = messages
             
             # Increment the question count
@@ -459,13 +450,8 @@ Create a complete, enhanced documentation that merges these sources:
             "current_topic": "",
             "current_files": [],
             "identified_topics": [],
-            "topic_connections": [],
-            "asked_questions": [],
-            "unanswered_questions": [],
-            "clarifications": [],
             "component_relationships_text": "",
             "enhanced_markdown": "",
-            "unclear_areas": [],
             "interview_messages": [],
             "interview_question_count": 0,
             "interview_report": "",
@@ -498,6 +484,11 @@ Create a complete, enhanced documentation that merges these sources:
                     repo_info = state.get("repo_info", {})
                     if not isinstance(repo_info, dict):
                         logger.warning(f"At node {current_node}: repo_info is not a dictionary but {type(repo_info)}")
+                    
+                    if current_node == "process_batches":
+                        logger.info(f"Processing {len(state.get('batches', []))} batches")
+                    elif current_node == "extract_topics_from_summaries":
+                        logger.info(f"Processing {len(state.get('batch_summaries', []))} batch summaries")
                     
                     # Check dictionary fields that might cause issues
                     for field in ["repo_info", "language_info", "metadata"]:
