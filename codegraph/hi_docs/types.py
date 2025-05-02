@@ -39,9 +39,9 @@ class DocumentationState(TypedDict, total=False):
     unanswered_questions: List[Dict[str, Any]]
     timestamp: str
     clarifications: List[Dict[str, Any]]
-    mermaid_graph: str
-    mermaid_image_url: str
+    component_relationships_text: str
     enhanced_markdown: str
     unclear_areas: List[Dict[str, Any]]
     kg_queries: List[Dict[str, Any]]
     cluster_structure: Dict[str, Any]
+    language_info: Dict[str, str]

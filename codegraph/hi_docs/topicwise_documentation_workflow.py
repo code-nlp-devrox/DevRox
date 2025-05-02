@@ -82,9 +82,9 @@ class InterviewGraphBuilder:
         provider = os.getenv("PROVIDER")
         
         # Use small model for the interview questions/flow - simpler task
-        self.small_llm = get_provider_llm(use_large_model=False, provider=provider)
+        self.small_llm = get_provider_llm(use_large_model=False)
         # Large model for complex documentation generation
-        self.large_llm = get_provider_llm(use_large_model=True, provider=provider)
+        self.large_llm = get_provider_llm(use_large_model=True)
         self.builder = StateGraph(InterviewState)
         self.memory = MemorySaver()
         self._setup_nodes()
@@ -322,8 +322,8 @@ class TopicDocumentationWorkflow:
         provider = os.getenv("PROVIDER")
         
         # Initialize both small and large LLMs for different complexity tasks
-        self.small_llm = get_provider_llm(use_large_model=False, provider=provider)
-        self.large_llm = get_provider_llm(use_large_model=True, provider=provider)
+        self.small_llm = get_provider_llm(use_large_model=False)
+        self.large_llm = get_provider_llm(use_large_model=True)
         self.s3_client = boto3.client("s3")
         
         # Initialize Neo4j driver

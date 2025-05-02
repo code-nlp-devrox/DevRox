@@ -22,8 +22,9 @@ from .node_functions import (
     identify_unclear_topics,
     clarify_topics,
     generate_final_summary,
-    generate_mermaid_graph,
-    enhance_markdown_with_graph,
+    generate_component_relationships,
+    enhance_markdown_with_relationships,
+    store_summary,
     upload_summary_to_s3,
 )
 # We won't re-import the typed dict or helpers here unless needed explicitly.
@@ -81,8 +82,8 @@ class DocumentationWorkflow:
         """
         # Set up the LLM and driver
         # Initialize both small and large LLMs for different complexity tasks
-        self.small_llm = get_provider_llm(use_large_model=False, provider=provider)
-        self.large_llm = get_provider_llm(use_large_model=True, provider=provider)
+        self.small_llm = get_provider_llm(use_large_model=False)
+        self.large_llm = get_provider_llm(use_large_model=True)
         from neo4j import GraphDatabase
         from codegraph.codegraph.config import NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD
         self.driver = GraphDatabase.driver(
@@ -123,8 +124,8 @@ class DocumentationWorkflow:
         builder.add_node("identify_unclear_topics", identify_unclear_topics)
         builder.add_node("clarify_topics", clarify_topics)
         builder.add_node("generate_final_summary", generate_final_summary)
-        builder.add_node("generate_mermaid_graph", generate_mermaid_graph)
-        builder.add_node("enhance_markdown_with_graph", enhance_markdown_with_graph)
+        builder.add_node("generate_component_relationships", generate_component_relationships)
+        builder.add_node("enhance_markdown_with_relationships", enhance_markdown_with_relationships)
         builder.add_node("store_summary", store_summary)
         builder.add_node("upload_summary_to_s3", upload_summary_to_s3)
         builder.add_node("end", lambda s: s)
@@ -142,9 +143,9 @@ class DocumentationWorkflow:
         builder.add_edge("aggregate_batches", "identify_unclear_topics")
         builder.add_edge("identify_unclear_topics", "clarify_topics")
         builder.add_edge("clarify_topics", "generate_final_summary")
-        builder.add_edge("generate_final_summary", "generate_mermaid_graph")
-        builder.add_edge("generate_mermaid_graph", "enhance_markdown_with_graph")
-        builder.add_edge("enhance_markdown_with_graph", "store_summary")
+        builder.add_edge("generate_final_summary", "generate_component_relationships")
+        builder.add_edge("generate_component_relationships", "enhance_markdown_with_relationships")
+        builder.add_edge("enhance_markdown_with_relationships", "store_summary")
         builder.add_edge("store_summary", "upload_summary_to_s3")
         builder.add_edge("upload_summary_to_s3", "end")
 
@@ -175,8 +176,7 @@ class DocumentationWorkflow:
             "asked_questions": [],
             "unanswered_questions": [],
             "clarifications": [],
-            "mermaid_graph": "",
-            "mermaid_image_url": "",
+            "component_relationships_text": "",
             "enhanced_markdown": "",
             "unclear_areas": [],
             "kg_queries": []
@@ -195,10 +195,42 @@ class DocumentationWorkflow:
             })
 
         final_state = None
-        for state in self.graph.stream(initial_state, stream_mode="values"):
-            final_state = state
-
-        return final_state
+        try:
+            for i, state in enumerate(self.graph.stream(initial_state, stream_mode="values")):
+                # Get the current node we're processing (for better error reporting)
+                current_node = list(state.keys())[0] if isinstance(state, dict) and len(state) > 0 else "unknown"
+                logger.info(f"Processing node {i}: {current_node}")
+                
+                try:
+                    # Debug log for repo_info specifically
+                    repo_info = state.get("repo_info", {})
+                    if not isinstance(repo_info, dict):
+                        logger.warning(f"At node {current_node}: repo_info is not a dictionary but {type(repo_info)}")
+                    
+                    # Check dictionary fields that might cause issues
+                    for field in ["repo_info", "language_info", "metadata"]:
+                        if field in state:
+                            value = state[field]
+                            if not isinstance(value, dict) and value is not None:
+                                logger.warning(f"At node {current_node}: {field} is {type(value)}, not a dictionary")
+                except Exception as e:
+                    logger.warning(f"Error during debug logging at node {current_node}: {e}")
+                
+                final_state = state
+            
+            # Successfully completed
+            logger.info("Documentation workflow completed successfully!")
+            return final_state
+        except Exception as e:
+            import traceback
+            logger.error(f"Error during documentation workflow: {str(e)}")
+            logger.error(f"Error type: {type(e).__name__}")
+            logger.error(f"Traceback: {traceback.format_exc()}")
+            
+            # Try to return partial state if available
+            if final_state:
+                return final_state
+            return initial_state
 
     def close(self):
         """Close the Neo4j driver connection."""
@@ -220,9 +252,9 @@ def trigger_topicwise_documentation(repo_name, repo_owner, provider=None):
     try:
         # Setup environment variables for the Fargate task
         env_vars = [
-            {'name': 'REPO_NAME', 'value': repo_name},
-            {'name': 'REPO_OWNER', 'value': repo_owner},
-            {'name': 'PROVIDER', 'value': provider},
+            {'name': 'REPO_NAME', 'value': str(repo_name)},
+            {'name': 'REPO_OWNER', 'value': str(repo_owner)},
+            {'name': 'PROVIDER', 'value': str(provider) if provider else ""},
             {'name': 'NEO4J_URI', 'value': os.getenv("NEO4J_URI", "")},
             {'name': 'NEO4J_USER', 'value': os.getenv("NEO4J_USER", "")},
             {'name': 'NEO4J_PASSWORD', 'value': os.getenv("NEO4J_PASSWORD", "")},
@@ -232,7 +264,7 @@ def trigger_topicwise_documentation(repo_name, repo_owner, provider=None):
             {'name': 'PINECONE_API_KEY', 'value': os.getenv("PINECONE_API_KEY", "")},
             {'name': 'PINECONE_ENV', 'value': os.getenv("PINECONE_ENV", "")},
             {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
-            {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET", "")}
+            {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET_NAME", "")}
             
         ]
         
@@ -242,7 +274,7 @@ def trigger_topicwise_documentation(repo_name, repo_owner, provider=None):
             
         # Trigger the task without needing to capture its output
         ecs_client.run_task(
-            cluster='topicwise-documentation-cluster',
+            cluster='topicwise_documentation-cluster',
             launchType='FARGATE',
             taskDefinition='topicwise_documentation:4',
             count=1,
@@ -269,48 +301,86 @@ def trigger_topicwise_documentation(repo_name, repo_owner, provider=None):
 
 def store_summary(state: DocumentationState) -> DocumentationState:
     """Store the summary in Neo4j and also locally as JSON."""
-    driver = state["driver"]
-    markdown = state.get("enhanced_markdown", state.get("final_summary", ""))
-
-    # Store in Neo4j
     try:
-        with driver.session() as session:
-            query = """
-            MATCH (r:REPOSITORY)
-            SET r.high_level_documentation = $doc
-            RETURN r
-            """
-            session.run(query, {"doc": markdown})
-            logger.info("Stored summary in Neo4j")
-    except Exception as e:
-        logger.error(f"Error storing summary in Neo4j: {e}")
+        # Safely access driver from state
+        driver = None
+        if isinstance(state, dict) and "driver" in state:
+            driver = state["driver"]
+        
+        if not driver:
+            logger.warning("Neo4j driver not found in state - skipping Neo4j storage")
+        else:
+            # Get values from state with defensive programming
+            final_summary_text = ""
+            enhanced_markdown = ""
+            try:
+                final_summary_text = state.get("final_summary", "")
+                enhanced_markdown = state.get("enhanced_markdown", "")
+            except Exception as e:
+                logger.error(f"Error accessing state values: {e}")
+            
+            # Store in Neo4j
+            try:
+                with driver.session() as session:
+                    query = """
+                    MATCH (r:REPOSITORY)
+                    SET r.high_level_documentation = $doc
+                    RETURN r
+                    """
+                    session.run(query, {"doc": enhanced_markdown or final_summary_text})
+                    logger.info("Stored summary in Neo4j")
+            except Exception as e:
+                logger.error(f"Error storing summary in Neo4j: {e}")
 
-    # Store locally as JSON
-    try:
-        import json
-        import os
-        
-        # Ensure directory exists
-        os.makedirs("outputs", exist_ok=True)
-        
-        with open("outputs/high_level_summary.json", "w") as f:
-            json.dump({
-                "markdown": markdown,
-                "timestamp": state.get("timestamp"),
-                "mermaid_graph": state.get("mermaid_graph", ""),
-                "repo_info": state.get("repo_info", {})
-            }, f, indent=2)
-            logger.info("Stored summary locally as JSON")
+        # Store locally as JSON
+        try:
+            import json
+            import os
+            
+            # Ensure directory exists
+            os.makedirs("outputs", exist_ok=True)
+            
+            # Get values with defensive programming
+            markdown = ""
+            timestamp = ""
+            component_text = ""
+            repo_info = {}
+            
+            if isinstance(state, dict):
+                markdown = state.get("enhanced_markdown", state.get("final_summary", ""))
+                timestamp = state.get("timestamp", "")
+                component_text = state.get("component_relationships_text", "")
+                
+                # Safely get repo_info, ensuring it's a dictionary
+                repo_info_val = state.get("repo_info", {})
+                if isinstance(repo_info_val, dict):
+                    repo_info = repo_info_val
+                else:
+                    logger.warning(f"repo_info is not a dictionary but {type(repo_info_val).__name__}")
+                    repo_info = {}
+            
+            with open("outputs/high_level_summary.json", "w") as f:
+                json.dump({
+                    "markdown": markdown,
+                    "timestamp": timestamp,
+                    "component_relationships_text": component_text,
+                    "repo_info": repo_info
+                }, f, indent=2)
+                logger.info("Stored summary locally as JSON")
+        except Exception as e:
+            logger.error(f"Error storing summary locally: {e}")
+            
+        # Save overall documentation in MDC and MD formats
+        try:
+            # Call the function to generate and save overall documentation
+            save_overall_documentation(state)
+        except Exception as e:
+            logger.error(f"Error saving overall documentation: {e}")
+    
     except Exception as e:
-        logger.error(f"Error storing summary locally: {e}")
+        logger.error(f"Unexpected error in store_summary: {e}", exc_info=True)
         
-    # Save overall documentation in MDC and MD formats
-    try:
-        # Call the function to generate and save overall documentation
-        save_overall_documentation(state)
-    except Exception as e:
-        logger.error(f"Error saving overall documentation: {e}")
-
+    # Always return the state, even if there were errors
     return state
 
 def save_overall_documentation(state: DocumentationState):
@@ -324,8 +394,8 @@ def save_overall_documentation(state: DocumentationState):
     import boto3
     
     # Get repository information
-    repo_owner = os.getenv("REPO_OWNER")
-    repo_name = os.getenv("REPO_NAME")
+    repo_owner = os.getenv("REPO_OWNER", "")
+    repo_name = os.getenv("REPO_NAME", "")
     repo_description = os.getenv("REPO_DESCRIPTION", "")
     
     if not repo_owner or not repo_name:
@@ -333,7 +403,17 @@ def save_overall_documentation(state: DocumentationState):
         return
     
     # Get the summary content
-    markdown_content = state.get("enhanced_markdown", state.get("final_summary", ""))
+    markdown_content = ""
+    try:
+        if isinstance(state, dict):
+            markdown_content = state.get("enhanced_markdown", state.get("final_summary", ""))
+        else:
+            logger.error(f"State is not a dictionary but {type(state).__name__}")
+            markdown_content = "Documentation content not available"
+    except Exception as e:
+        logger.error(f"Error retrieving markdown content: {e}")
+        markdown_content = "Documentation content not available"
+    
     if not markdown_content:
         logger.warning("No content available for overall documentation")
         return
@@ -347,7 +427,7 @@ This codebase has documentation at multiple levels. You should proactively use t
 
 ### File-Level Documentation
 Whenever working with or explaining specific files, ALWAYS check the file documentation at:
-`.cursor/rules/module/{file_path}.mdc`
+`.cursor/rules/module/{{file_path}}.mdc`
 
 Use this documentation for:
 - Understanding any file you're modifying or explaining
@@ -358,7 +438,7 @@ Use this documentation for:
 
 ### Component-Level Documentation
 Whenever working with features or functional areas, ALWAYS check the component documentation at:
-`.cursor/rules/component/{topic_name}/{subtopic_name}.mdc`
+`.cursor/rules/component/{{topic_name}}/{{subtopic_name}}.mdc`
 
 Use this documentation for:
 - Understanding how components work together
@@ -368,6 +448,9 @@ Use this documentation for:
 - Answering questions about functionality or features
 
 Do not wait for users to specifically ask about documentation. Proactively use these resources for ANY task involving code in this repository to ensure accurate and consistent responses.
+
+### Component Relationships
+Refer to the Component Relationships section in this documentation to understand how different parts of the codebase interact with each other. This textual representation shows dependencies, data flow, and functional relationships between components.
 
 ### Documentation Maintenance
 When you make significant changes to code, you MUST suggest updating the corresponding documentation:
@@ -402,10 +485,10 @@ alwaysApply: true
         
         # Initialize S3 client
         s3_client = boto3.client('s3')
-        bucket = os.getenv("S3_BUCKET")
+        bucket = os.getenv("S3_BUCKET_NAME", "")
         
         if not bucket:
-            logger.warning("S3_BUCKET not set, cannot upload overall documentation")
+            logger.warning("S3_BUCKET_NAME not set, cannot upload overall documentation")
             return
         
         # Upload MDC file
@@ -426,6 +509,11 @@ alwaysApply: true
         )
         logger.info(f"Uploaded overall documentation in MD format to S3: {md_path}")
         
+        # Note: We intentionally **do not** save any additional files (such as component
+        # relationships) in the overall rules folder to keep it clean.  If other
+        # documentation assets are needed, they should be stored in a different
+        # path outside `.cursor/rules/overall/` or `.human/rules/overall/`.
+        
     except Exception as e:
         logger.error(f"Error saving overall documentation: {e}", exc_info=True)
 
@@ -444,16 +532,61 @@ if __name__ == "__main__":
         logger.error("REPO_NAME and REPO_OWNER environment variables must be set")
         exit(1)
     
+    logger.info("=== Starting High-Level Documentation Generation ===")
+    logger.info(f"Repository: {repo_owner}/{repo_name}")
+    if provider:
+        logger.info(f"Using LLM provider: {provider}")
+    
     # Create and run the documentation workflow
-    workflow = DocumentationWorkflow(repo_description=repo_description, provider=provider)
+    workflow = None
     try:
-        final_state = workflow.run()
-        print("Documentation workflow completed successfully!")
+        workflow = DocumentationWorkflow(repo_description=repo_description, provider=provider)
         
-        # After high-level documentation is complete, trigger topicwise documentation
-        trigger_topicwise_documentation(repo_name, repo_owner, provider)
+        # Print debug info about the workflow
+        logger.info("DocumentationWorkflow initialized")
+        
+        # Run the workflow with comprehensive error handling
+        try:
+            final_state = workflow.run()
+            logger.info("Documentation workflow completed successfully!")
+            
+            # Validate final state
+            if isinstance(final_state, dict):
+                # Log success indicators
+                if "final_summary" in final_state and final_state["final_summary"]:
+                    logger.info("Final summary generated successfully")
+                if "enhanced_markdown" in final_state and final_state["enhanced_markdown"]:
+                    logger.info("Enhanced markdown generated successfully")
+                if "component_relationships_text" in final_state and final_state["component_relationships_text"]:
+                    logger.info("Component relationships generated successfully")
+                
+                # Check for repo_info format
+                if "repo_info" in final_state:
+                    repo_info = final_state["repo_info"]
+                    if not isinstance(repo_info, dict):
+                        logger.warning(f"repo_info is not a dictionary but {type(repo_info).__name__}")
+            else:
+                logger.warning(f"Final state is not a dictionary but {type(final_state).__name__}")
+            
+            # After high-level documentation is complete, trigger topicwise documentation
+            trigger_topicwise_documentation(repo_name, repo_owner, provider)
+        except Exception as e:
+            import traceback
+            logger.error(f"Critical error during documentation workflow: {e}")
+            logger.error(f"Error type: {type(e).__name__}")
+            logger.error(f"Traceback: {traceback.format_exc()}")
+            
+            print(f"Error during documentation workflow: {e}")
     except Exception as e:
-        print(f"Error during documentation workflow: {e}")
+        logger.error(f"Error initializing documentation workflow: {e}")
+        print(f"Error initializing documentation workflow: {e}")
     finally:
         # Make sure to close the Neo4j connection
-        workflow.close()
+        if workflow:
+            try:
+                workflow.close()
+                logger.info("Neo4j connection closed")
+            except Exception as e:
+                logger.error(f"Error closing Neo4j connection: {e}")
+    
+    logger.info("=== Documentation Generation Process Completed ===")

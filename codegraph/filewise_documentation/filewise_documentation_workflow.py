@@ -573,15 +573,22 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
             comprehensive_report_raw = reports
             concise_report_raw = ""
 
-        # Always coerce to string in case langchain objects slip through
-        human_doc = str(comprehensive_report_raw) if comprehensive_report_raw is not None else ""
-        coding_tool_doc = str(concise_report_raw) if concise_report_raw is not None else ""
+        # We want the YAML front-matter header to be present only in the `.mdc` file.
+        # `comprehensive_report_raw` already contains the header (added in STORMWorkflow),
+        # while `concise_report_raw` does **not**.  So:
+        #   • coding_tool_doc (.mdc)  ← comprehensive_report_raw  (WITH header)
+        #   • human_doc (.md)        ← concise_report_raw       (NO header)
+
+        coding_tool_doc = str(comprehensive_report_raw) if comprehensive_report_raw is not None else ""
+        human_doc = str(concise_report_raw) if concise_report_raw is not None else ""
 
         logger.info(f"Storm workflow finished for {file_path}")
         logger.debug(f"Generated human doc length: {len(human_doc) if human_doc else 0}")
         logger.debug(f"Generated coding tool doc length: {len(coding_tool_doc) if coding_tool_doc else 0}")
 
-        # Save human documentation to S3 at .human/rules/module/{file_path}.md
+        # ------------------------------------------------------------
+        # Save human-oriented documentation (NO header) -> .human/rules/module/
+        # ------------------------------------------------------------
         if human_doc:
             human_doc_key = f"{repo_owner}/{repo_name}/.human/rules/module/{file_path}.md"
             
@@ -616,7 +623,9 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
         else:
             logger.warning(f"No human doc generated for {file_path}")
             
-        # Save coding tool documentation to S3 at .cursor/rules/module/{file_path}.mdc
+        # ------------------------------------------------------------
+        # Save Cursor (.mdc) documentation (WITH header) -> .cursor/rules/module/
+        # ------------------------------------------------------------
         if coding_tool_doc:
             coding_tool_doc_key = f"{repo_owner}/{repo_name}/.cursor/rules/module/{file_path}.mdc"
             

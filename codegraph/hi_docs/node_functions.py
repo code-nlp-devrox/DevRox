@@ -483,19 +483,30 @@ def identify_kg_queries(state: DocumentationState) -> DocumentationState:
     kg_queries = []
 
     for idx, batch in enumerate(batches):
-        batch_files = [m["file_path"] for m in batch]
+        # Ensure we are iterating over the list of modules, not the batch dict's keys
+        modules_in_batch = batch.get("modules", []) if isinstance(batch, dict) else []
+        batch_files = [m.get("file_path", "") for m in modules_in_batch]
         batch_sample = "\n".join([f"- {fp}" for fp in batch_files[:5]])
         if len(batch_files) > 5:
             batch_sample += f"\n- ... and {len(batch_files) - 5} more"
 
         batch_relationships = []
-        for module in batch:
-            file_path = module["file_path"]
-            deps = module.get("dependencies", [])
-            if deps:
-                deps_str = ", ".join(deps[:5])
-                if len(deps) > 5:
-                    deps_str += f", and {len(deps) - 5} more"
+        for module in modules_in_batch:
+            file_path = module.get("file_path", "")
+            # dependencies may be list of dicts or strings; normalize to file_path strings
+            raw_deps = module.get("dependencies", [])
+            dep_paths: List[str] = []
+            for dep in raw_deps:
+                if isinstance(dep, str):
+                    dep_paths.append(dep)
+                elif isinstance(dep, dict):
+                    dp = dep.get("file_path") or dep.get("dependency_path") or ""
+                    if dp:
+                        dep_paths.append(dp)
+            if dep_paths:
+                deps_str = ", ".join(dep_paths[:5])
+                if len(dep_paths) > 5:
+                    deps_str += f", and {len(dep_paths) - 5} more"
                 batch_relationships.append(f"- {file_path} depends on: {deps_str}")
 
             classes = module.get("classes", [])
@@ -739,7 +750,16 @@ def process_batches(state: DocumentationState) -> DocumentationState:
 
 def extract_topics_from_summaries(state: DocumentationState) -> DocumentationState:
     llm = state["llm"]
-    batch_summaries = state.get("batch_summaries", [])
+    raw_batch_summaries = state.get("batch_summaries", [])
+
+    # Convert any dict-style batch summaries to their text component
+    batch_summaries: List[str] = []
+    for item in raw_batch_summaries:
+        if isinstance(item, dict):
+            batch_summaries.append(item.get("summary", ""))
+        else:
+            batch_summaries.append(str(item))
+
     all_summaries = "\n\n===BATCH SEPARATOR===\n\n".join(batch_summaries)
 
     prompt = """
@@ -820,7 +840,16 @@ Return JSON in the form:
 
 def extract_topics_from_summaries_fallback(state: DocumentationState) -> DocumentationState:
     llm = state["llm"]
-    batch_summaries = state.get("batch_summaries", [])
+    raw_batch_summaries = state.get("batch_summaries", [])
+
+    # Convert any dict-style batch summaries to their text component
+    batch_summaries: List[str] = []
+    for item in raw_batch_summaries:
+        if isinstance(item, dict):
+            batch_summaries.append(item.get("summary", ""))
+        else:
+            batch_summaries.append(str(item))
+
     all_summaries = "\n\n===BATCH SEPARATOR===\n\n".join(batch_summaries)
 
     prompt = """
@@ -984,11 +1013,18 @@ def aggregate_batches(state: DocumentationState) -> DocumentationState:
     This ensures semantically related files are described together for a more cohesive documentation.
     """
     llm = state["llm"]
-    batch_summaries = state.get("batch_summaries", [])
-    repo_description = state.get("repo_description", "")
-    identified_topics = state.get("identified_topics", [])
-    topic_connections = state.get("topic_connections", [])
-    
+    raw_batch_summaries = state.get("batch_summaries", [])
+
+    # Convert any dict-style batch summaries to their text component
+    batch_summaries: List[str] = []
+    for item in raw_batch_summaries:
+        if isinstance(item, dict):
+            batch_summaries.append(item.get("summary", ""))
+        else:
+            batch_summaries.append(str(item))
+
+    all_summaries = "\n\n===BATCH SEPARATOR===\n\n".join(batch_summaries)
+
     if not batch_summaries:
         logger.warning("No batch summaries to aggregate.")
         state["global_summary"] = "No content available for summary generation."
@@ -1022,13 +1058,13 @@ def aggregate_batches(state: DocumentationState) -> DocumentationState:
     combined_text = ""
     
     # Add repo description if available
-    if repo_description:
-        combined_text += f"Repository Description: {repo_description}\n\n"
+    if state.get("repo_description"):
+        combined_text += f"Repository Description: {state.get('repo_description')}\n\n"
     
     # Add identified topics if available
-    if identified_topics:
+    if state.get("identified_topics"):
         combined_text += "Identified Topics:\n"
-        for topic in identified_topics:
+        for topic in state.get("identified_topics"):
             topic_name = topic.get("topic", "")
             topic_files = topic.get("files", [])
             topic_desc = topic.get("description", "")
@@ -1042,9 +1078,9 @@ def aggregate_batches(state: DocumentationState) -> DocumentationState:
         combined_text += "\n"
     
     # Add topic connections if available
-    if topic_connections:
+    if state.get("topic_connections"):
         combined_text += "Topic Connections:\n"
-        for connection in topic_connections:
+        for connection in state.get("topic_connections"):
             source = connection.get("source", "")
             target = connection.get("target", "")
             relationship = connection.get("connection", "")
@@ -1484,25 +1520,70 @@ def enhance_markdown_with_relationships(state: DocumentationState) -> Documentat
     formatted specifically for AI agents with enhanced navigation and structure.
     Stored in state["enhanced_markdown"].
     """
-    final_summary_text = state.get("final_summary", "")
-    structured_summary = parse_final_summary(final_summary_text)
-    codebase_doc = structured_summary.get("codebase_documentation", {})
-    component_relationships_text = state.get("component_relationships_text", "")
-
-    # Get S3 bucket and repository information for documentation paths
-    s3_bucket = os.environ.get("S3_BUCKET_NAME", "")
-    repo_name = os.environ.get("REPO_NAME", "")
-    repo_owner = os.environ.get("REPO_OWNER", "")
+    # Add diagnostic logging to help debug issues
+    logger.info("Starting enhance_markdown_with_relationships function")
     
-    metadata = {
-        "repository": state.get("repo_info", {}),
-        "generated_at": state.get("timestamp", ""),
-        "analyzed_modules_count": len(state.get("modules", [])),
-        "batch_count": len(state.get("batches", [])),
-        "s3_bucket": s3_bucket,
-        "repo_name": repo_name,
-        "repo_owner": repo_owner
-    }
+    try:
+        final_summary_text = state.get("final_summary", "")
+        logger.debug(f"Final summary text length: {len(final_summary_text)}")
+        
+        structured_summary = parse_final_summary(final_summary_text)
+        if not isinstance(structured_summary, dict):
+            logger.warning(f"structured_summary is not a dictionary but {type(structured_summary).__name__}")
+            structured_summary = {}
+            
+        codebase_doc = structured_summary.get("codebase_documentation", {})
+        if not isinstance(codebase_doc, dict):
+            logger.warning(f"codebase_doc is not a dictionary but {type(codebase_doc).__name__}")
+            codebase_doc = {}
+            
+        component_relationships_text = state.get("component_relationships_text", "")
+        logger.debug(f"Component relationships text length: {len(component_relationships_text)}")
+
+        # Get S3 bucket and repository information for documentation paths - get once and reuse
+        s3_bucket_name = os.environ.get("S3_BUCKET_NAME", "")
+        repo_name = os.environ.get("REPO_NAME", "")
+        repo_owner = os.environ.get("REPO_OWNER", "")
+        
+        logger.debug(f"Environment variables: S3_BUCKET_NAME={s3_bucket_name}, REPO_NAME={repo_name}, REPO_OWNER={repo_owner}")
+        
+        # Get repo_info safely
+        repo_info = state.get("repo_info", {})
+        if not isinstance(repo_info, dict):
+            logger.warning(f"repo_info is not a dictionary but {type(repo_info).__name__}")
+            repo_info = {}
+            
+        metadata = {
+            "repository": repo_info,
+            "generated_at": state.get("timestamp", ""),
+            "analyzed_modules_count": len(state.get("modules", [])),
+            "batch_count": len(state.get("batches", [])),
+            "s3_bucket_name": s3_bucket_name,
+            "repo_name": repo_name,
+            "repo_owner": repo_owner
+        }
+        
+        # Ensure we have valid metadata
+        logger.debug(f"Metadata: {metadata}")
+    except Exception as e:
+        logger.error(f"Error initializing enhance_markdown_with_relationships: {e}")
+        # Create fallback values for the rest of the function
+        final_summary_text = ""
+        structured_summary = {}
+        codebase_doc = {}
+        component_relationships_text = ""
+        s3_bucket_name = ""
+        repo_name = ""
+        repo_owner = ""
+        metadata = {
+            "repository": {},
+            "generated_at": "",
+            "analyzed_modules_count": 0,
+            "batch_count": 0,
+            "s3_bucket_name": "",
+            "repo_name": "",
+            "repo_owner": ""
+        }
 
     # Build a custom markdown with the existing summary
     markdown = []
@@ -1526,11 +1607,18 @@ def enhance_markdown_with_relationships(state: DocumentationState) -> Documentat
     # Add metadata
     if metadata:
         markdown.append("## Metadata\n")
-        if "repository" in metadata:
-            repo = metadata["repository"]
-            markdown.append(f"**Repository:** {repo.get('name', 'Unknown')}\n")
-            markdown.append(f"**Language:** {repo.get('language', 'Unknown')}\n")
-            markdown.append(f"**Total Files:** {repo.get('file_count', 0)}\n")
+        repo_info = metadata.get("repository", {})
+        # Make sure repo_info is a dictionary before accessing it with get()
+        if isinstance(repo_info, dict):
+            markdown.append(f"**Repository:** {repo_info.get('name', 'Unknown')}\n")
+            markdown.append(f"**Language:** {repo_info.get('language', 'Unknown')}\n")
+            markdown.append(f"**Total Files:** {repo_info.get('file_count', 0)}\n")
+        else:
+            # Handle case where repo_info is not a dictionary
+            markdown.append(f"**Repository:** Unknown\n")
+            markdown.append(f"**Language:** Unknown\n")
+            markdown.append(f"**Total Files:** Unknown\n")
+            
         if "generated_at" in metadata:
             markdown.append(f"**Generated At:** {metadata['generated_at']}\n")
         if "analyzed_modules_count" in metadata:
@@ -1568,7 +1656,14 @@ def enhance_markdown_with_relationships(state: DocumentationState) -> Documentat
             markdown.append("## File Structure Guide\n\n")
             markdown.append("This is a high-level overview of the codebase file structure based on the identified topics and their associated files:\n\n")
             markdown.append("```\n")
-            markdown.append(f"{repo.get('name', 'codebase')}/\n")
+            
+            # Get repository name from metadata safely
+            repo_info = metadata.get("repository", {})
+            repo_name = "codebase"
+            if isinstance(repo_info, dict):
+                repo_name = repo_info.get("name", "codebase")
+            
+            markdown.append(f"{repo_name}/\n")
             
             # Group files by directory
             dir_structure = {}
@@ -1611,17 +1706,39 @@ def enhance_markdown_with_relationships(state: DocumentationState) -> Documentat
     if not any("Documentation Locations" in section for section in sections):
         markdown.append("## Documentation Locations\n\n")
         markdown.append("This high-level documentation provides an overview of the entire codebase. For more detailed information, refer to:\n\n")
-        markdown.append(f"1. **File-level Documentation**\n")
-        markdown.append(f"   - Location: s3://{s3_bucket}/{repo_name}/{repo_owner}/module/\n")
-        markdown.append(f"   - Purpose: Detailed documentation of individual files, their purpose, and how they integrate with the rest of the codebase\n")
-        markdown.append(f"   - Usage: Reference when you need to understand a specific file's implementation details, dependencies, and API\n\n")
-        markdown.append(f"2. **Topic-wise Documentation**\n")
-        markdown.append(f"   - Location: s3://{s3_bucket}/{repo_name}/{repo_owner}/topicwise/\n")
-        markdown.append(f"   - Purpose: Functional documentation organized by logical topics/features rather than file structure\n")
-        markdown.append(f"   - Usage: Reference when you need to understand a specific feature or component that spans multiple files\n\n")
-        markdown.append(f"3. **Knowledge Graph**\n")
-        markdown.append(f"   - Contains detailed code relationships and can be queried for specific information about dependencies, function calls, etc.\n")
-        markdown.append(f"   - Especially useful for understanding cross-file relationships\n\n")
+        
+        # Get repo information safely from environment or metadata - use completely unique variable names
+        docs_s3_bucket = s3_bucket_name or "your-bucket"
+        docs_repo_name = os.environ.get("REPO_NAME", "") or metadata.get("repo_name", "your-repo")
+        docs_repo_owner = os.environ.get("REPO_OWNER", "") or metadata.get("repo_owner", "your-owner")
+        
+        # Ensure all values are strings to prevent "string indices must be integers" error
+        if not isinstance(docs_s3_bucket, str):
+            logger.warning(f"S3 bucket name is not a string but {type(docs_s3_bucket).__name__}, converting to string")
+            docs_s3_bucket = str(docs_s3_bucket)
+        if not isinstance(docs_repo_name, str):
+            logger.warning(f"Repository name is not a string but {type(docs_repo_name).__name__}, converting to string")
+            docs_repo_name = str(docs_repo_name)
+        if not isinstance(docs_repo_owner, str):
+            logger.warning(f"Repository owner is not a string but {type(docs_repo_owner).__name__}, converting to string")
+            docs_repo_owner = str(docs_repo_owner)
+        
+        try:
+            markdown.append(f"1. **File-level Documentation**\n")
+            markdown.append(f"   - Location: s3://{docs_s3_bucket}/{docs_repo_name}/{docs_repo_owner}/module/\n")
+            markdown.append(f"   - Purpose: Detailed documentation of individual files, their purpose, and how they integrate with the rest of the codebase\n")
+            markdown.append(f"   - Usage: Reference when you need to understand a specific file's implementation details, dependencies, and API\n\n")
+            markdown.append(f"2. **Topic-wise Documentation**\n")
+            markdown.append(f"   - Location: s3://{docs_s3_bucket}/{docs_repo_name}/{docs_repo_owner}/topicwise/\n")
+            markdown.append(f"   - Purpose: Functional documentation organized by logical topics/features rather than file structure\n")
+            markdown.append(f"   - Usage: Reference when you need to understand a specific feature or component that spans multiple files\n\n")
+            markdown.append(f"3. **Knowledge Graph**\n")
+            markdown.append(f"   - Contains detailed code relationships and can be queried for specific information about dependencies, function calls, etc.\n")
+            markdown.append(f"   - Especially useful for understanding cross-file relationships\n\n")
+        except Exception as e:
+            logger.error(f"Error adding documentation locations: {e}")
+            # Add fallback documentation locations if there was an error
+            markdown.append("Documentation locations could not be generated due to an error. Please check environment variables.\n\n")
 
     # Add AI Agent Usage Guide if not already included
     if not any("AI Agent Usage Guide" in section for section in sections):
@@ -1648,22 +1765,44 @@ def enhance_markdown_with_relationships(state: DocumentationState) -> Documentat
     state["enhanced_markdown"] = "\n".join(markdown)
 
     # Optionally upload to S3
-    s3_bucket = os.environ.get("S3_BUCKET_NAME")
-    if s3_bucket:
-        repo_name = os.getenv("REPO_NAME")
-        repo_owner = os.getenv("REPO_OWNER")
-        try:
+    try:
+        # Use unique variable names for the upload section to avoid confusion
+        upload_bucket = os.environ.get("S3_BUCKET_NAME", "")
+        upload_repo_name = os.environ.get("REPO_NAME", "")
+        upload_repo_owner = os.environ.get("REPO_OWNER", "")
+        
+        # Ensure we have all required values and they are strings
+        if not upload_bucket or not upload_repo_name or not upload_repo_owner:
+            logger.warning("Missing required S3 upload information, skipping upload")
+        elif not isinstance(upload_bucket, str) or not isinstance(upload_repo_name, str) or not isinstance(upload_repo_owner, str):
+            logger.warning("S3 upload parameters must be strings, attempting to convert")
+            upload_bucket = str(upload_bucket) 
+            upload_repo_name = str(upload_repo_name)
+            upload_repo_owner = str(upload_repo_owner)
+            
+            # Try the upload with converted strings
             s3_client = boto3.client("s3")
-            md_key = f"{repo_name}/{repo_owner}/overall/enhanced_documentation.md"
+            md_key = f"{upload_repo_name}/{upload_repo_owner}/overall/enhanced_documentation.md"
             s3_client.put_object(
-                Bucket=s3_bucket,
+                Bucket=upload_bucket,
                 Key=md_key,
                 Body=state["enhanced_markdown"].encode("utf-8"),
                 ContentType="text/markdown"
             )
-            logger.info(f"Uploaded enhanced Markdown to s3://{s3_bucket}/{md_key}")
-        except Exception as e:
-            logger.error(f"Error uploading enhanced Markdown: {e}")
+            logger.info(f"Uploaded enhanced Markdown to s3://{upload_bucket}/{md_key}")
+        else:
+            # All parameters are valid
+            s3_client = boto3.client("s3")
+            md_key = f"{upload_repo_name}/{upload_repo_owner}/overall/enhanced_documentation.md"
+            s3_client.put_object(
+                Bucket=upload_bucket,
+                Key=md_key,
+                Body=state["enhanced_markdown"].encode("utf-8"),
+                ContentType="text/markdown"
+            )
+            logger.info(f"Uploaded enhanced Markdown to s3://{upload_bucket}/{md_key}")
+    except Exception as e:
+        logger.error(f"Error uploading enhanced Markdown: {e}")
 
     return state
 
@@ -1716,8 +1855,13 @@ def store_summary(state: DocumentationState) -> DocumentationState:
     try:
         with driver.session() as session:
             if not enhanced_markdown:
+                # Ensure repo_info is a dictionary
+                repo_info = state.get("repo_info", {})
+                if not isinstance(repo_info, dict):
+                    repo_info = {}
+                    
                 metadata = {
-                    "repository": state.get("repo_info", {}),
+                    "repository": repo_info,
                     "generated_at": state.get("timestamp", ""),
                     "analyzed_modules_count": len(state.get("modules", [])),
                     "batch_count": len(state.get("batches", []))
@@ -1792,11 +1936,17 @@ def store_summary(state: DocumentationState) -> DocumentationState:
 
 
 def upload_summary_to_s3(state: DocumentationState) -> DocumentationState:
-    s3_bucket = os.environ.get("S3_BUCKET_NAME")
-    repo_name = os.getenv("REPO_NAME")
-    repo_owner = os.getenv("REPO_OWNER")
-    if not s3_bucket:
+    s3_bucket_name = os.environ.get("S3_BUCKET_NAME", "")
+    repo_name = os.getenv("REPO_NAME", "")
+    repo_owner = os.getenv("REPO_OWNER", "")
+    
+    if not s3_bucket_name:
         logger.error("S3_BUCKET_NAME not set. Skipping S3 upload.")
+        return state
+
+    # Fail gracefully if repo info is missing
+    if not repo_name or not repo_owner:
+        logger.warning("REPO_NAME or REPO_OWNER not set, skipping S3 upload")
         return state
 
     s3_client = boto3.client("s3")
@@ -1804,8 +1954,13 @@ def upload_summary_to_s3(state: DocumentationState) -> DocumentationState:
     structured_summary = parse_final_summary(final_summary_text)
     component_relationships_text = state.get("component_relationships_text", "")
 
+    # Ensure repo_info is a dictionary 
+    repo_info = state.get("repo_info", {})
+    if not isinstance(repo_info, dict):
+        repo_info = {}
+        
     metadata = {
-        "repository": state.get("repo_info", {}),
+        "repository": repo_info,
         "generated_at": state.get("timestamp", ""),
         "analyzed_modules_count": len(state.get("modules", [])),
         "batch_count": len(state.get("batches", []))
@@ -1815,15 +1970,15 @@ def upload_summary_to_s3(state: DocumentationState) -> DocumentationState:
         structured_summary["unanswered_questions"] = state["unanswered_questions"]
     if component_relationships_text:
         structured_summary["component_relationships"] = component_relationships_text
-
+        
     json_key = f"{repo_name}/{repo_owner}/overall/nested_topics_summary.json"
     try:
         s3_client.put_object(
-            Bucket=s3_bucket,
+            Bucket=s3_bucket_name,
             Key=json_key,
             Body=json.dumps(structured_summary, indent=2).encode("utf-8")
         )
-        logger.info(f"Uploaded JSON summary to s3://{s3_bucket}/{json_key}")
+        logger.info(f"Uploaded JSON summary to s3://{s3_bucket_name}/{json_key}")
     except Exception as e:
         logger.error(f"Error uploading JSON summary to S3: {e}")
 
@@ -1835,12 +1990,12 @@ def upload_summary_to_s3(state: DocumentationState) -> DocumentationState:
     md_key = f"{repo_name}/{repo_owner}/overall/codebase_documentation.md"
     try:
         s3_client.put_object(
-            Bucket=s3_bucket,
+            Bucket=s3_bucket_name,
             Key=md_key,
             Body=md_content.encode("utf-8"),
             ContentType="text/markdown"
         )
-        logger.info(f"Uploaded Markdown summary to s3://{s3_bucket}/{md_key}")
+        logger.info(f"Uploaded Markdown summary to s3://{s3_bucket_name}/{md_key}")
     except Exception as e:
         logger.error(f"Error uploading Markdown summary: {e}")
         
@@ -1849,12 +2004,12 @@ def upload_summary_to_s3(state: DocumentationState) -> DocumentationState:
         rel_key = f"{repo_name}/{repo_owner}/overall/component_relationships.txt"
         try:
             s3_client.put_object(
-                Bucket=s3_bucket,
+                Bucket=s3_bucket_name,
                 Key=rel_key,
                 Body=component_relationships_text.encode("utf-8"),
                 ContentType="text/plain"
             )
-            logger.info(f"Uploaded component relationships to s3://{s3_bucket}/{rel_key}")
+            logger.info(f"Uploaded component relationships to s3://{s3_bucket_name}/{rel_key}")
         except Exception as e:
             logger.error(f"Error uploading component relationships: {e}")
 
