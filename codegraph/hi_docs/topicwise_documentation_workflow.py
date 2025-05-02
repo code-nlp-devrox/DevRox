@@ -1273,7 +1273,7 @@ alwaysApply: false
                 "files": files,
                 "overall_summary": self.overall_summary,
                 "is_subtopic": is_subtopic,
-                "max_num_turns": 4 if is_subtopic else 6,  # Fewer turns for subtopics
+                "max_num_turns": 3 if is_subtopic else 4,  # Fewer turns for subtopics
                 "messages": [],
                 "references": {},
                 "context": [],
@@ -1359,7 +1359,7 @@ alwaysApply: false
                 "files": files,
                 "overall_summary": self.overall_summary,
                 "is_subtopic": is_subtopic,
-                "max_num_turns": 4 if is_subtopic else 6,  # Fewer turns for subtopics
+                "max_num_turns": 3 if is_subtopic else 4,  # Fewer turns for subtopics
                 "messages": [],
                 "references": {},
                 "context": [],

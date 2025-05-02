@@ -1190,7 +1190,7 @@ class CodeEmbeddingClusterer:
         
         return best_n
     
-    def get_key_files_per_cluster(self, n_base=3, scaling_factor=0.2, min_total_files=35, 
+    def get_key_files_per_cluster(self, n_base=3, scaling_factor=0.2, min_total_files=20, 
                                 relevance_threshold=0.8, low_score_threshold=0.05) -> Dict[int, List[Tuple[str, float]]]:
         """
         Identify key files in each cluster based on relevance scores.
@@ -2240,14 +2240,14 @@ if __name__ == "__main__":
         smart_file_selection = clusterer.get_key_files_per_cluster(
             n_base=3,              # At least 3 files per cluster 
             scaling_factor=0.2,    # Scale based on relevance weight
-            min_total_files=35,    # Ensure at least 35 files total
+            min_total_files=20,    # Ensure at least 20 files total
             relevance_threshold=0.8, # Select all files from clusters with score >= 80% of top score
             low_score_threshold=0.05
         )
         
-        # If the codebase has fewer than 35 files total, select all of them
+        # If the codebase has fewer than 20 files total, select all of them
         total_codebase_files = len(clusterer.file_paths)
-        if total_codebase_files < 35:
+        if total_codebase_files < 20:
             logger.info(f"Small codebase detected ({total_codebase_files} files). Selecting all files.")
             
             # Create a selection with all files from all clusters
