@@ -1,0 +1,261 @@
+---
+description: Provides stateless utilities for parsing raw summaries into nested topic dictionaries, formatting Markdown, and token counting to support batching and LLM input management.
+globs: helpers.py
+alwaysApply: false
+---
+
+# Utility and Helper Functions Documentation
+
+## Product Requirements: Utility and Helper Functions
+
+### 1. Main Purpose
+- Provide reusable, modular functions to support core application logic.
+- Simplify complex operations and reduce code duplication across the codebase.
+- Enhance maintainability and readability by centralizing common logic.
+
+### 2. Key Features and Functionalities
+- **Data Manipulation:** Functions for formatting, parsing, and transforming data (e.g., date formatting, string manipulation).
+- **Validation:** Input validation helpers (e.g., email, phone number, required fields).
+- **Error Handling:** Standardized error generation and logging utilities.
+- **API Helpers:** Functions to streamline API requests, responses, and error parsing.
+- **Math and Calculation:** Common mathematical operations (e.g., rounding, percentage calculations).
+- **Configuration:** Environment and settings helpers (e.g., feature toggles, environment checks).
+
+### 3. Critical Business Rules
+- All helper functions must be pure (no side effects) unless explicitly documented.
+- Functions must be thoroughly unit tested with clear input/output expectations.
+- Naming conventions must follow project standards for clarity and discoverability.
+- Sensitive data must never be logged or exposed by any utility function.
+- Backward compatibility must be maintained when updating existing helpers.
+
+### 4. User Requirements and Constraints
+- Developers must be able to easily import and use helpers across different modules.
+- Documentation and usage examples must be provided for each function.
+- Functions should be optimized for performance, especially those used in critical paths.
+- Utilities must support internationalization/localization where applicable.
+- Code must be compatible with supported browsers/environments (e.g., Node.js, modern browsers).
+
+### 5. Important Edge Cases to Handle
+- Null, undefined, or unexpected input types (e.g., empty strings, arrays, objects).
+- Large data sets or high-frequency calls (performance considerations).
+- Timezone and locale differences for date/time helpers.
+- API helpers must handle network failures, timeouts, and malformed responses gracefully.
+- Validation helpers must account for edge cases (e.g., unusual but valid email addresses, Unicode characters).
+
+---
+
+*This section provides a comprehensive overview for developers implementing or maintaining utility and helper functions within the project. For further details or updates, refer to the project documentation or contact the technical lead.*## Usage Rules and Guidelines
+
+This section outlines the correct usage, conventions, and best practices for working with **Utility and Helper Functions** in the codebase. Adhering to these guidelines ensures maintainability, consistency, and reliability across the project.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Import from the Centralized Location:**  
+  Always import utility and helper functions from the designated utility module or directory (e.g., `utils/` or `helpers/`).  
+  ```js
+  import { formatDate } from 'utils/date';
+  ```
+- **Single Responsibility:**  
+  Use utility functions for small, reusable logic that does not belong to a specific component or class.
+- **Statelessness:**  
+  Ensure that utility functions do not rely on or modify external state.
+
+---
+
+### 2. Patterns and Conventions
+
+- **Naming:**  
+  - Use clear, descriptive names (e.g., `capitalizeString`, `parseQueryParams`).
+  - Prefix boolean-returning helpers with `is` or `has` (e.g., `isValidEmail`).
+- **File Organization:**  
+  - Group related helpers in appropriately named files (e.g., `stringUtils.js`, `arrayHelpers.js`).
+  - Avoid large, monolithic utility files.
+- **Pure Functions:**  
+  - Utilities should be pure functions whenever possible (no side effects).
+- **Documentation:**  
+  - Add JSDoc or equivalent comments for each function, describing parameters, return values, and usage.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Duplicating Logic:**  
+  - Avoid re-implementing existing utility functions; always check for an existing helper before creating a new one.
+- **Tight Coupling:**  
+  - Do not reference application state, UI components, or services within utility functions.
+- **Over-Generalization:**  
+  - Don’t create overly generic helpers that are hard to understand or maintain.
+- **Silent Failures:**  
+  - Avoid swallowing errors; handle exceptions explicitly or document expected error behavior.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Backward Compatibility:**  
+  - When modifying existing helpers, ensure changes are backward compatible or clearly document breaking changes.
+- **Unit Testing:**  
+  - Write or update unit tests for all utility functions, especially when extending or modifying them.
+- **Code Review:**  
+  - Submit changes to utility functions for peer review to maintain code quality and consistency.
+- **Deprecation:**  
+  - Mark outdated helpers as deprecated and provide alternatives where possible.
+
+---
+
+### 5. Constraints and Limitations
+
+- **No Side Effects:**  
+  - Utility functions should not perform I/O, mutate global state, or interact with the DOM.
+- **Performance:**  
+  - Be mindful of performance, especially for helpers used in critical paths or loops.
+- **Dependencies:**  
+  - Minimize external dependencies; prefer native language features unless a library is justified.
+- **Scope:**  
+  - Only include helpers that are broadly useful across the codebase; avoid project- or feature-specific logic.
+
+---
+
+By following these rules and guidelines, developers can ensure that utility and helper functions remain reliable, maintainable, and easy to use throughout the project.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `helpers.py` | Sure! Please provide the columns or the content of `helpers.py` you want summarized. | Core functionality |
+
+# Functional Requirements & Features: Utility and Helper Functions
+
+This section defines the functional requirements and product features for the **Utility and Helper Functions** implemented in `codegraph/hi_docs/helpers.py`, which support the Automated AI-Driven Codebase Documentation Generation system. These requirements are intended for AI coding agents and tools to ensure preservation of core functionality during code modification or refactoring.
+
+---
+
+## 1. Core Functionality
+
+The utility and helper functions must provide the following primary features:
+
+### 1.1 Token Counting Utility
+
+- **Function:** `count_tokens(text: str) -> int`
+- **Capability:** Estimate the number of tokens in a given text by splitting on whitespace.
+- **Purpose:** Facilitate input size management for downstream AI or processing workflows.
+
+### 1.2 Topic Organization
+
+- **Function:** `simple_topic_organizer(topics_list: List[Dict]) -> List[Dict]`
+- **Capability:** Transform a flat list of topic dictionaries into a hierarchical structure of main topics and sub-topics.
+- **Logic:**
+  - Use numeric prefixes in topic names (e.g., "1", "1.1") to determine hierarchy.
+  - Group sub-topics under their corresponding main topics.
+  - Handle orphaned sub-topics by creating new main topics as needed.
+
+### 1.3 Parsing Raw Summary Text
+
+- **Function:** `parse_final_summary(text: str) -> Dict[str, Any]`
+- **Capability:** Parse raw, unstructured summary text into a nested dictionary under the key `"codebase_documentation"`.
+- **Logic:**
+  - Split text into sections using markers (e.g., `"Key Projects in the Codebase:"`, `"Topic Connections:"`).
+  - Extract overall summary, key projects (topics), and topic connections.
+  - Parse main topics and sub-topics using numeric prefixes and textual patterns.
+  - Organize sub-topics under their respective main topics.
+
+### 1.4 Formatting to Markdown
+
+- **Function:** `convert_summary_to_markdown(final_summary_text: str, metadata: Dict[str, Any] = None, unanswered_questions: List[Dict[str, str]] = None) -> str`
+- **Capability:** Convert structured summary data, metadata, and unanswered questions into a well-formatted Markdown document.
+- **Logic:**
+  - Add Markdown headers and sections for readability.
+  - Include metadata (e.g., repository info, timestamps).
+  - Format topics and sub-topics as Markdown headers.
+  - List topic connections as bullet points.
+  - Optionally append an "Open Questions" section.
+
+---
+
+## 2. User Problems Solved
+
+The utility and helper functions must address the following user and business problems:
+
+- **Transforming Unstructured Text:** Convert raw, AI-generated or aggregated textual summaries into structured, navigable data for programmatic consumption.
+- **Hierarchical Organization:** Organize flat topic lists into logical, hierarchical structures to improve documentation readability and navigation.
+- **Human-Readable Output:** Format structured data into Markdown for easy consumption by developers, managers, and stakeholders.
+- **Input Size Management:** Provide token counting to help manage input size constraints for AI and processing components.
+- **Automation Support:** Enable stateless, reusable data transformation in automated documentation pipelines.
+
+---
+
+## 3. Acceptance Criteria
+
+Any implementation or modification of these utility functions must satisfy the following requirements:
+
+### 3.1 Token Counting
+
+- Returns an integer representing the number of tokens (words) in the input string.
+- Splits text on whitespace; punctuation is not counted as separate tokens.
+- Handles empty strings and returns zero.
+
+### 3.2 Topic Organization
+
+- Accepts a flat list of topic dictionaries, each with at least `"topic"` and `"summary"` keys.
+- Correctly identifies main topics and sub-topics using numeric prefixes.
+- Groups sub-topics under the correct main topic based on prefix matching.
+- Orphaned sub-topics (with no matching main topic) are grouped under a new main topic.
+- Output is a list of main topic dictionaries, each containing a `"sub_topics"` list.
+
+### 3.3 Parsing Raw Summary Text
+
+- Accepts a string containing raw summary text with specific section markers.
+- Extracts and returns a dictionary with the following structure:
+  ```python
+  {
+      "codebase_documentation": {
+          "overall_summary": str,
+          "topics": List[Dict],  # Each with sub_topics list
+          "topic_connections": List[str]
+      }
+  }
+  ```
+- Correctly parses main topics and sub-topics using numeric and textual patterns.
+- Handles missing or malformed sections gracefully (e.g., missing topic connections).
+
+### 3.4 Markdown Formatting
+
+- Accepts structured summary text, optional metadata, and unanswered questions.
+- Produces a Markdown-formatted string with:
+  - Top-level headers for overall summary, key projects, and topic connections.
+  - Metadata section if provided.
+  - Hierarchical formatting for topics and sub-topics.
+  - Bullet lists for topic connections.
+  - "Open Questions" section if unanswered questions are provided.
+- Output is valid Markdown and renders correctly in standard Markdown viewers.
+
+---
+
+## 4. Feature Dependencies
+
+- **No External Dependencies:** All logic must use Python built-in types and operations; no third-party libraries.
+- **Input Format Assumptions:** Functions rely on specific input formats (e.g., numeric prefixes, section markers). Upstream components must ensure input conforms to these conventions.
+- **Integration Points:** These utilities are called by higher-level workflow modules (e.g., `hi_docs_workflow.py`, `node_functions.py`) and must maintain statelessness and side-effect-free operation.
+
+---
+
+## 5. Edge Cases
+
+The following edge cases must be handled explicitly:
+
+- **Empty or Malformed Input:**
+  - Functions must not raise exceptions on empty strings, empty lists, or missing keys; instead, return empty structures or default values.
+- **Orphaned Sub-Topics:**
+  - Sub-topics with no matching main topic must be grouped under a new main topic to prevent data loss.
+- **Malformed Numeric Prefixes:**
+  - Topics with non-numeric or malformed prefixes should be treated as main topics.
+- **Missing Sections in Summary Text:**
+  - If expected section markers are missing, the parser should still extract available information and return a valid structure.
+- **Duplicate Topic Names:**
+  - If duplicate topic names or prefixes are encountered, all instances must be included in the output, preserving input order.
+- **Unicode and Special Characters:**
+  - All functions must handle Unicode and special characters in input text without error.
+
+---
+
+**Note:** These requirements are critical for maintaining the integrity and usability of the automated documentation generation pipeline. Any code modifications must preserve these behaviors to ensure seamless integration and reliable output.

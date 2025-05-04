@@ -1,0 +1,212 @@
+---
+description: Loads external service credentials and settings from environment variables, supporting 12-factor app principles.
+globs: config.py, config.py
+alwaysApply: false
+---
+
+# Environment-Driven Configuration Documentation
+
+## Product Requirements: Environment-Driven Configuration
+
+### 1. Main Purpose
+
+- Enable dynamic application configuration based on the deployment environment (e.g., development, staging, production).
+- Centralize and standardize configuration management to reduce errors and improve maintainability.
+
+### 2. Key Features and Functionalities
+
+- **Environment Detection:** Automatically detect the current environment at runtime.
+- **Config Source Support:** Load configuration from multiple sources (e.g., environment variables, config files, secrets managers).
+- **Override Mechanism:** Allow environment-specific overrides for default configuration values.
+- **Validation:** Validate configuration values and types at startup.
+- **Hot Reload (Optional):** Support reloading configuration without downtime (if applicable).
+- **Audit and Logging:** Log configuration loading and overrides for traceability.
+
+### 3. Critical Business Rules
+
+1. **No Hardcoded Secrets:** Sensitive data (e.g., API keys, passwords) must never be hardcoded; always sourced from secure environment variables or secrets managers.
+2. **Fail Fast:** The application must fail to start if required configuration values are missing or invalid.
+3. **Precedence Order:** Environment-specific settings must override defaults, with a clearly defined precedence order.
+4. **Immutability Post-Startup:** Configuration values must not change during runtime unless hot reload is explicitly enabled and safe.
+
+### 4. User Requirements and Constraints
+
+- **Ease of Use:** Developers and operators must be able to easily specify and override configuration per environment.
+- **Documentation:** All configurable options and their precedence must be clearly documented.
+- **Security:** Only authorized users can modify sensitive configuration values.
+- **Portability:** The configuration system must work across different platforms and deployment targets (e.g., containers, cloud, on-premises).
+- **Minimal Downtime:** Configuration changes should not require full application redeployment unless necessary.
+
+### 5. Important Edge Cases
+
+- **Missing or Malformed Configuration:** Application must provide clear error messages and halt startup if critical configuration is missing or invalid.
+- **Conflicting Overrides:** If multiple sources provide conflicting values, the system must resolve them according to the documented precedence order.
+- **Unsupported Environments:** If the environment is unrecognized, the system must default to a safe configuration or halt with an explicit error.
+- **Secret Exposure:** Ensure that logs and error messages never expose sensitive configuration values.
+- **Partial Updates (with Hot Reload):** If only part of the configuration is updated, ensure consistency and atomicity of the new configuration state.## Usage Rules and Guidelines
+
+This section outlines the correct usage, conventions, and best practices for working with **Environment-Driven Configuration** in the codebase.
+
+---
+
+### 1. Correct Usage
+
+- **Access configuration via environment variables**: Always retrieve configuration values using the provided environment variable accessors (e.g., `process.env` in Node.js, or equivalent in your language/framework).
+- **Centralize configuration logic**: Use a dedicated configuration module or service to encapsulate all environment variable access and validation.
+- **Document required variables**: Clearly document all required environment variables in a `.env.example` or similar file.
+
+---
+
+### 2. Patterns and Conventions
+
+- **Naming conventions**:
+  - Use uppercase letters and underscores for environment variable names (e.g., `API_URL`, `DB_PASSWORD`).
+  - Prefix variables with the application or module name if there is a risk of collision (e.g., `MYAPP_API_URL`).
+- **Type conversion**:
+  - Convert environment variable values to the appropriate type (e.g., boolean, integer) as soon as they are read.
+- **Default values**:
+  - Provide sensible defaults where appropriate, but avoid defaulting sensitive values like passwords or API keys.
+- **Validation**:
+  - Validate all required environment variables at application startup and fail fast if any are missing or invalid.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Do not hardcode configuration values**: Never commit secrets or environment-specific values directly in the codebase.
+- **Avoid accessing `process.env` (or equivalent) throughout the code**: Centralize access to environment variables to avoid inconsistencies and make testing easier.
+- **Do not assume presence of optional variables**: Always check for existence and handle missing values gracefully.
+- **Avoid runtime changes**: Do not expect environment variables to change during the lifetime of a running process; they are typically loaded at startup.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Add new variables to documentation**: Update `.env.example` and any relevant documentation when introducing new environment variables.
+- **Use feature flags for new behavior**: When introducing new features, consider using environment-driven feature flags for controlled rollouts.
+- **Write tests for configuration logic**: Ensure that configuration parsing and validation are covered by unit tests.
+- **Deprecate variables carefully**: When removing or renaming variables, provide clear migration instructions and support both old and new variables during the transition period.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Environment variable size limits**: Be aware of OS-specific limits on environment variable size and count.
+- **Security**: Environment variables are not inherently secure; avoid storing highly sensitive data unless necessary, and ensure proper access controls on deployment environments.
+- **Immutability**: Environment variables are typically immutable at runtime; changes require a process restart.
+- **Portability**: Ensure that environment variable usage is compatible with all deployment targets (e.g., local, CI/CD, cloud platforms).
+
+---
+
+By following these guidelines, you can ensure that environment-driven configuration remains robust, maintainable, and secure throughout the codebase.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `config.py` | Sure! Please provide the columns or the content of `config.py` you want summarized. | Core functionality |
+| `config.py` | Sure! Could you please specify the columns you want summarized? | Core functionality |
+
+# Functional Requirements & Features: Environment-Driven Configuration
+
+This section defines the functional requirements and product features for the **Environment-Driven Configuration** component as implemented in `codegraph/hi_docs/config.py` and `codegraph/codegraph/config.py`. These requirements are intended for AI coding agents and tools to ensure correct, secure, and maintainable behavior when modifying or extending the configuration system.
+
+---
+
+## 1. Core Functionality
+
+### 1.1. Centralized Environment Variable Management
+- **Load all critical configuration values from environment variables** at module import time, including:
+  - Neo4j connection details: `NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD`
+  - LLM provider API keys: `LANGCHAIN_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`
+  - Default LLM provider: `DEFAULT_LLM_PROVIDER` (default: `"anthropic"`)
+- **Support for `.env` files** via `dotenv.load_dotenv()` for local development and testing.
+
+### 1.2. Dynamic Schema and Language Detection
+- **Provide functions** (`get_schema_info()`, `get_language_type()`) that:
+  - Connect to Neo4j using environment-configured credentials.
+  - Detect the primary programming language of the codebase (Python or JS/TS).
+  - Return the appropriate schema string for the detected language.
+- **Cache detection results** using `functools.lru_cache` to avoid redundant queries.
+
+### 1.3. Provider-Agnostic LLM Configuration
+- **Expose a unified LLM factory function** (`get_llm()`) that:
+  - Accepts parameters for model name, temperature, max tokens, provider, and model size.
+  - Selects the LLM provider based on the `provider` argument or the `DEFAULT_LLM_PROVIDER` environment variable.
+  - Delegates instantiation to provider-specific factory functions.
+- **Support provider-specific configuration** (timeouts, retries, API keys) within encapsulated factory functions.
+
+### 1.4. Utility Functions for Consistent Access
+- **Provide utility functions** (`get_llm_attribute()`, `get_model_name()`) to abstract differences in LLM SDKs and ensure consistent attribute access.
+
+---
+
+## 2. User Problems Solved
+
+- **Eliminates hardcoding of sensitive credentials and environment-specific data** in the codebase, improving security and compliance.
+- **Enables flexible, environment-specific deployment** (development, staging, production) without code changes.
+- **Allows seamless switching between LLM providers** (Anthropic, OpenAI, Google) for experimentation, cost optimization, or redundancy.
+- **Ensures accurate, dynamic adaptation to codebase language and schema**, improving the quality of documentation and code analysis.
+- **Centralizes configuration logic**, reducing duplication, technical debt, and risk of inconsistent behavior across modules.
+- **Improves performance** by caching expensive operations (e.g., schema detection).
+
+---
+
+## 3. Acceptance Criteria
+
+### 3.1. Environment Variable Loading
+- All configuration values (API keys, URIs, provider names) **must be loaded from environment variables** or `.env` files.
+- **No sensitive or environment-specific values may be hardcoded** in the codebase.
+
+### 3.2. Schema and Language Detection
+- The system **must detect the primary codebase language** by:
+  - First checking the `language` property on the `REPOSITORY` node in Neo4j.
+  - Falling back to relationship counts (`IMPORTS_FROM` for JS/TS, `DEPENDS_ON` for Python) if the property is missing.
+- The **detected schema string must match the codebase language** and be returned as a constant.
+- **Detection results must be cached** for the process lifetime to avoid redundant queries.
+
+### 3.3. LLM Provider Abstraction
+- The `get_llm()` function **must select the provider** based on the `provider` argument or the `DEFAULT_LLM_PROVIDER` environment variable.
+- **Provider-specific factory functions must encapsulate all provider-specific logic** (model selection, API keys, timeouts).
+- **Downstream modules must not instantiate LLMs directly**; all instantiation must go through the config module’s factory functions.
+
+### 3.4. Utility Functions
+- Utility functions **must provide a consistent interface** for accessing LLM attributes and model names, regardless of provider SDK differences.
+
+### 3.5. Security and Flexibility
+- **Changing any environment variable must not require code changes** or redeployment of the codebase.
+- **All configuration changes must be reflected at process startup**.
+
+---
+
+## 4. Feature Dependencies
+
+- **Neo4j Database**: Required for schema and language detection; must be accessible using credentials from environment variables.
+- **LLM Provider SDKs**: Anthropic (`langchain_anthropic`), OpenAI (`langchain_openai`), Google Gemini (`langchain_google_genai`); must be installed and available.
+- **Python Standard Library**: `os`, `functools`, and `dotenv` for environment management and caching.
+- **Downstream Modules**: Must rely on this configuration module for all LLM instantiation and schema detection.
+
+---
+
+## 5. Edge Cases
+
+- **Missing Environment Variables**:
+  - If a required environment variable (e.g., `NEO4J_URI`, `OPENAI_API_KEY`) is missing, the system **must raise a clear, actionable error** at startup or first use.
+  - If `DEFAULT_LLM_PROVIDER` is missing, **default to `"anthropic"`**.
+
+- **Unknown or Unsupported LLM Provider**:
+  - If an unsupported provider is specified, **raise a `ValueError`** with a clear message listing supported providers.
+
+- **Neo4j Unavailable or Misconfigured**:
+  - If Neo4j is unreachable or credentials are invalid, **raise a clear error** and do not proceed with schema detection.
+
+- **Codebase Language Undetectable**:
+  - If neither the `language` property nor relationship counts can determine the language, **raise an error or return a default schema** with a warning.
+
+- **SDK Attribute Differences**:
+  - If a utility function cannot find a requested attribute on an LLM instance, **return the provided default value** and log a warning.
+
+- **Environment Variable Changes at Runtime**:
+  - Changes to environment variables **after process startup must not affect the running process**; values are loaded at import time.
+
+---
+
+**Note:** All requirements above must be preserved and validated by AI coding tools when refactoring, extending, or optimizing the configuration system. Any changes must maintain the security, flexibility, and provider-agnostic guarantees described herein.

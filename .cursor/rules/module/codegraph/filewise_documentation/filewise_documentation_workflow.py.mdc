@@ -1,0 +1,205 @@
+---
+description: Orchestrates the workflow for generating and managing filewise code documentation.
+globs: filewise_documentation_workflow.py, vector_index.py, topological_order.py, config.py, storm_workflow.py
+alwaysApply: false
+---
+
+# Documentation for `@filewise_documentation_workflow.py`
+
+---
+
+## 1. File Purpose and Overview
+
+`@filewise_documentation_workflow.py` serves as the **primary workflow orchestrator** for generating file-level documentation within the codegraph system. Its core purpose is to automate the selection, clustering, and documentation of source files in a codebase, leveraging semantic analysis and relevance scoring. The workflow ensures that the most important and representative files are documented, stores the results in both AWS S3 and Neo4j, and triggers further high-level documentation processes.
+
+---
+
+## 2. Codebase Integration
+
+### ARCHITECTURAL ROLE
+
+- **Central Orchestrator:**  
+  This file acts as the main entry point for the file-wise documentation generation phase. It coordinates the end-to-end process: from identifying relevant files, clustering them semantically, generating documentation, to storing and indexing the results.
+- **Pipeline Hub:**  
+  It bridges the gap between low-level file analysis (embeddings, clustering, scoring) and higher-level documentation aggregation, serving as the backbone of the documentation pipeline.
+
+### KEY RESPONSIBILITIES
+
+- **File Selection & Filtering:**  
+  Determines which files in the codebase are relevant for documentation, filtering out non-source or auxiliary files.
+- **Semantic Clustering:**  
+  Groups files by semantic similarity using code embeddings (via Pinecone and internal clustering logic), ensuring coverage of diverse codebase areas.
+- **Relevance Scoring:**  
+  Within each cluster, selects the most important files using a relevance scoring mechanism.
+- **Documentation Generation:**  
+  For each selected file, invokes the `STORMWorkflow` to produce structured documentation tailored to the file's language and context.
+- **Artifact Storage:**  
+  Uploads generated documentation to AWS S3 (for both human and tool consumption) and updates Neo4j nodes with concise documentation.
+- **Indexing:**  
+  Indexes documentation and code for downstream search/chatbot capabilities.
+- **Workflow Chaining:**  
+  Triggers a higher-level documentation workflow (e.g., codebase-level or topic-level docs) asynchronously via AWS ECS Fargate after file-wise documentation is complete.
+
+### UPSTREAM DEPENDENCIES
+
+- **Internal Modules:**
+  - `codegraph/codegraph/topological_order.py`  
+    - `FileRelevanceScorer`: Scores files for importance.
+    - `CodeEmbeddingClusterer`: Clusters files using code embeddings.
+  - `codegraph/codegraph/storm_workflow.py`  
+    - `STORMWorkflow`: Generates documentation reports for individual files.
+  - `codegraph/codegraph/config.py`  
+    - `get_language_type`: Determines the programming language of the codebase.
+  - `codegraph/chatbot/vector_index.py`  
+    - `index_module_code`: Indexes code embeddings for clustering.
+    - `index_module_documentation`: Indexes generated documentation for search/chatbot use.
+  - `codegraph/codegraph/utils/logger.py`  
+    - `logger`: Centralized logging utility.
+
+- **External Services:**
+  - **Neo4j**: Stores and retrieves metadata and documentation for code modules.
+  - **AWS S3**: Stores generated documentation files.
+  - **Pinecone**: Provides vector embeddings for semantic clustering.
+  - **AWS ECS Fargate**: Executes downstream documentation workflows asynchronously.
+
+- **Standard/Third-Party Libraries:**
+  - `boto3`, `neo4j`, `dotenv`, `numpy`, `concurrent.futures`, etc.
+
+### DOWNSTREAM DEPENDENTS
+
+- **Documentation Consumers:**
+  - The documentation artifacts (in S3 and Neo4j) are consumed by:
+    - Higher-level documentation workflows (triggered via ECS).
+    - Chatbot and search interfaces (via indexed documentation).
+    - Developers and tools accessing S3 or Neo4j for documentation.
+- **No direct imports:**  
+  This file is not typically imported by other modules; it is executed as a standalone script.
+
+### INTERFACES & INTERACTIONS
+
+- **Function Calls:**
+  - Calls to internal modules for clustering, scoring, and documentation generation.
+  - S3 and Neo4j API calls for storage and updates.
+- **Data Flows:**
+  - Reads codebase files and metadata from Neo4j.
+  - Writes documentation artifacts to S3 and Neo4j.
+  - Passes clustered file lists and documentation to downstream indexing and workflow triggers.
+- **Parallel Processing:**
+  - Uses `ThreadPoolExecutor` to process multiple files concurrently, improving throughput.
+- **Workflow Chaining:**
+  - Triggers the next stage of documentation (overall workflow) via ECS Fargate after file-wise docs are complete.
+
+### INITIALIZATION & LIFECYCLE
+
+- **Startup:**
+  - Loads environment variables and configuration.
+  - Initializes connections to Neo4j, S3, and (optionally) Pinecone.
+- **Execution:**
+  - Indexes code embeddings if needed.
+  - Clusters files and selects key representatives.
+  - Processes each file in parallel, generating and storing documentation.
+  - Indexes documentation for chatbot/search.
+  - Triggers the next workflow stage.
+- **Shutdown:**
+  - Closes database connections and cleans up resources.
+
+---
+
+## 3. Dependency Information
+
+**Functions Defined:**
+- `determine_language_category`
+- `is_relevant_file`
+- `get_clustered_modules`
+- `fallback_relevance_based_modules`
+- `main`
+- `process_file`
+- `get_content_bytes`
+
+**Depends On:**
+- `codegraph/chatbot/vector_index.py`
+- `codegraph/codegraph/config.py`
+- `codegraph/codegraph/storm_workflow.py`
+- `codegraph/codegraph/topological_order.py`
+- `codegraph/hi_docs/config.py`
+
+**Exports (from dependencies):**
+- `index_module_code` (function)
+- `index_module_documentation` (function)
+- `get_language_type` (function)
+- `STORMWorkflow` (class)
+- `FileRelevanceScorer` (class)
+- `CodeEmbeddingClusterer` (class)
+
+---
+
+## 4. File Structure
+
+- **`determine_language_category(file_path)`**  
+  Determines the language category (e.g., Python, JavaScript) for a given file path.
+
+- **`is_relevant_file(file_path)`**  
+  Filters out files that are not relevant for documentation (e.g., non-source files).
+
+- **`get_clustered_modules(driver, ...)`**  
+  Uses code embeddings to cluster files semantically and selects key files per cluster for documentation.
+
+- **`fallback_relevance_based_modules(driver)`**  
+  Fallback mechanism: selects important files based solely on relevance scoring if clustering fails.
+
+- **`process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codebase_path, provider)`**  
+  Runs the documentation workflow for a single file, uploads results to S3, and updates Neo4j.
+
+- **`get_content_bytes(content)`**  
+  Utility to encode content as bytes for S3 upload.
+
+- **`main()`**  
+  The main orchestration function: initializes environment, clusters files, processes documentation in parallel, stores results, indexes documentation, and triggers downstream workflows.
+
+---
+
+## 5. Coding Rules and Guidelines
+
+1. **Workflow Segmentation:**  
+   - Keep orchestration logic (`main`) separate from file processing logic (`process_file`), and from clustering/filtering utilities.
+2. **Environment Configuration:**  
+   - All external service credentials and configuration must be loaded from environment variables or `.env` files.
+3. **Parallelism:**  
+   - Use `ThreadPoolExecutor` for concurrent file processing, with a configurable number of workers.
+4. **Artifact Naming:**  
+   - S3 keys for documentation files must follow the convention:  
+     - For human docs: `<s3_prefix>/<file_path>.md`  
+     - For coding tool docs: `<s3_prefix>/<file_path>.mdc`
+5. **Fallback Logic:**  
+   - Always provide a fallback (relevance-based) file selection if semantic clustering fails.
+
+---
+
+## 6. Anti-Patterns to Avoid
+
+1. **Hardcoded Paths:**  
+   - Do not use hardcoded development paths (e.g., `sys.path.append("/Users/arjungathwala/DevRox/DevRox")`). Use environment variables or relative imports.
+2. **Direct Service Calls in Loops:**  
+   - Avoid making blocking external service calls (e.g., S3, Neo4j) inside tight loops without batching or concurrency.
+3. **Mixing Concerns:**  
+   - Do not mix orchestration, clustering, and documentation generation logic in a single function; keep them modular.
+4. **Unlogged Failures:**  
+   - Always log exceptions and errors, especially when interacting with external services.
+
+---
+
+## 7. Testing Requirements
+
+- **Mock External Services:**  
+  - All tests must mock Neo4j, S3, and Pinecone interactions to ensure isolation and repeatability.
+- **Unit Test Utilities:**  
+  - Functions like `determine_language_category` and `is_relevant_file` should have dedicated unit tests.
+- **Integration Tests:**  
+  - The `main` workflow should be covered by integration tests that simulate end-to-end runs with mocked dependencies.
+- **Fallback Coverage:**  
+  - Tests must verify that the fallback mechanism is triggered and operates correctly when clustering fails.
+
+---
+
+**Summary:**  
+`@filewise_documentation_workflow.py` is the central orchestrator for file-level documentation in the codegraph system, integrating semantic clustering, relevance scoring, documentation generation, and artifact storage. It coordinates multiple internal modules and external services, ensuring robust, parallelized, and extensible documentation workflows. Its design emphasizes modularity, fallback safety, and seamless integration with downstream documentation and search systems.

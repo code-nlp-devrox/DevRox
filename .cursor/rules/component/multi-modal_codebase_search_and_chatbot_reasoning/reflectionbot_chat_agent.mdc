@@ -1,0 +1,246 @@
+---
+description: Core chatbot agent managing multi-modal search engines, iterative reasoning, and response synthesis with immutable state and factory-based instantiation.
+globs: reflection_bot.py
+alwaysApply: false
+---
+
+# ReflectionBot Chat Agent Documentation
+
+## Product Requirements: ReflectionBot Chat Agent
+
+### 1. Main Purpose
+- To provide users with an intelligent chat interface that facilitates self-reflection, guided journaling, and personal growth through conversational AI.
+
+### 2. Key Features and Functionalities
+- **Conversational Guidance:** Engages users in reflective dialogue using prompts and follow-up questions.
+- **Personalized Interactions:** Adapts conversation flow based on user responses and historical data.
+- **Session Management:** Supports starting, pausing, resuming, and ending reflection sessions.
+- **Progress Tracking:** Summarizes user insights and tracks progress over time.
+- **Privacy Controls:** Allows users to manage, export, or delete their conversation history.
+- **Multi-Platform Support:** Accessible via web, mobile, and third-party integrations (e.g., Slack, Teams).
+- **Natural Language Understanding:** Handles varied user input, including free text, emojis, and common abbreviations.
+
+### 3. Critical Business Rules
+- **Data Privacy:** User data must be encrypted in transit and at rest; no data sharing without explicit consent.
+- **Session Integrity:** Each session must be uniquely identified and securely associated with the correct user.
+- **Prompt Appropriateness:** All prompts and responses must adhere to ethical guidelines and avoid sensitive or triggering content.
+- **User Consent:** Explicit consent required before storing or analyzing user reflections.
+- **Audit Logging:** All critical actions (e.g., data export, deletion) must be logged for compliance.
+
+### 4. User Requirements and Constraints
+- **Accessibility:** Interface must be usable by people with disabilities (WCAG 2.1 compliance).
+- **Language Support:** Must support at least English at launch, with extensibility for additional languages.
+- **Response Time:** Chat responses should be generated within 2 seconds.
+- **Account Management:** Users must be able to create, authenticate, and manage their accounts securely.
+- **Offline Mode:** Basic journaling functionality should be available offline, with sync upon reconnection.
+
+### 5. Important Edge Cases to Handle
+- **Ambiguous Input:** Gracefully handle unclear or off-topic user responses.
+- **Sensitive Disclosures:** Detect and escalate (or provide resources for) disclosures of self-harm or crisis situations.
+- **Session Timeouts:** Manage unexpected disconnects or inactivity without data loss.
+- **Concurrent Sessions:** Prevent data corruption if a user opens multiple sessions/devices simultaneously.
+- **Data Corruption:** Detect and recover from incomplete or corrupted conversation logs.
+- **Unsupported Languages/Input:** Inform users when input cannot be processed and suggest alternatives.## Usage Rules and Guidelines
+
+This section provides practical guidance for developers working with the **ReflectionBot Chat Agent** component. Follow these rules and best practices to ensure correct integration, maintainability, and extensibility.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Import the Component Properly:**  
+  Always import `ReflectionBotChatAgent` from its designated module. For example:
+  ```js
+  import { ReflectionBotChatAgent } from 'components/ReflectionBot';
+  ```
+- **Initialize with Required Props:**  
+  Ensure all mandatory props (e.g., `userId`, `sessionId`, `onMessageSend`) are provided when instantiating the component.
+- **Embed in the Appropriate Context:**  
+  Place the chat agent within the relevant UI container or context provider to ensure access to necessary state and theming.
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **State Management:**  
+  Use the provided context or hooks for managing chat state. Avoid introducing external state unless necessary.
+- **Message Structure:**  
+  Follow the established message object schema (e.g., `{ id, sender, content, timestamp }`).
+- **Styling:**  
+  Use the component’s built-in styling or extend via approved theming mechanisms. Avoid inline styles unless for quick prototyping.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Direct DOM Manipulation:**  
+  Do **not** manipulate the DOM directly within or around the chat agent. Use React state and props.
+- **Bypassing Validation:**  
+  Avoid sending messages or commands that bypass input validation or sanitization.
+- **Hardcoding Values:**  
+  Do not hardcode user/session IDs or API endpoints; use configuration or environment variables.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Component Composition:**  
+  Prefer extending functionality via composition (e.g., higher-order components or children props) rather than modifying core logic.
+- **Custom Handlers:**  
+  When adding new event handlers (e.g., for message reactions), ensure they are passed as props and documented.
+- **Testing:**  
+  Write unit and integration tests for any new features or modifications. Use the existing test suite as a reference.
+- **Documentation:**  
+  Update the component’s README or inline documentation when making changes.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Performance:**  
+  The chat agent is optimized for moderate message volumes. For high-frequency or large-scale chat, consider batching or pagination.
+- **Accessibility:**  
+  Basic accessibility is provided, but customizations may require additional ARIA attributes or keyboard navigation support.
+- **External Integrations:**  
+  Only use approved APIs and services for message handling and storage.
+- **Browser Support:**  
+  The component is tested on the latest two versions of major browsers. Legacy browser support is not guaranteed.
+
+---
+
+**Note:**  
+If you encounter issues or have questions about extending the ReflectionBot Chat Agent, consult the project’s documentation or reach out to the maintainers.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `reflection_bot.py` | Sure! Please provide the columns or the content of reflection_bot.py so I can summarize accordingly. | Core functionality |
+
+# Functional Requirements & Features: ReflectionBot Chat Agent
+
+This section defines the functional requirements and product features for the **ReflectionBot Chat Agent** as implemented in `reflection_bot.py` within the Multi-Modal Codebase Search and Chatbot Reasoning system. These requirements are intended for AI coding agents and tools to ensure correct implementation, maintenance, and extension of the ReflectionBot’s core capabilities.
+
+---
+
+## 1. Core Functionality
+
+### 1.1 Multi-Modal Search Coordination
+- **Requirement:** The agent must orchestrate three distinct search engines to retrieve codebase information:
+  - **BM25SearchEngine:** Keyword-based search.
+  - **CodeVectorSearchEngine:** Semantic vector similarity search (e.g., via embeddings and Pinecone).
+  - **CypherSearchEngine:** Graph-based search over a Neo4j knowledge graph.
+- **Implementation:** Each search is performed via a dedicated private method, which:
+  - Enhances the query as needed.
+  - Executes the search.
+  - Deduplicates results by content hash.
+  - Appends results to the agent’s state.
+
+### 1.2 Result Fusion and Deduplication
+- **Requirement:** The agent must merge, deduplicate, and rank results from all search modalities.
+- **Implementation:** Uses a `ResultFusion` component to:
+  - Group results by type.
+  - Deduplicate overlapping or redundant results.
+  - Rank and prioritize results for relevance.
+  - Format results for downstream processing.
+
+### 1.3 LLM-Based Relevance Filtering
+- **Requirement:** The agent must filter and rank fused search results using a small LLM to optimize response quality and token usage.
+- **Implementation:**
+  - Splits results into manageable chunks.
+  - Prompts the LLM to score each result (0–10 scale).
+  - Retains only results with score ≥ 4, or the top 3 if all are low.
+  - Updates the state with filtered results and explanations.
+
+### 1.4 Iterative Reasoning and Response Refinement
+- **Requirement:** The agent must iteratively refine its answers using multi-step reasoning.
+- **Implementation:**
+  - Maintains an immutable `AgentState` tracking messages, search results, query, iteration count, error count, and start time.
+  - Uses a state graph to orchestrate flow through analysis, search, fusion, filtering, response generation, refinement, and error fallback.
+  - Decides to continue or finalize based on iteration count, error count, timeout, and LLM evaluation of answer completeness.
+  - Summarizes large code contexts in chunks to fit token limits.
+
+### 1.5 State Management and Immutability
+- **Requirement:** The agent must use an immutable state object (`AgentState`) with controlled merging of fields.
+- **Implementation:**
+  - State includes: messages, search_results, original_query, iteration_count, error_count, start_time.
+  - Custom merge operators ensure safe, predictable state updates.
+
+### 1.6 Error Handling and Fallback
+- **Requirement:** The agent must track errors and provide fallback responses if error thresholds are exceeded.
+- **Implementation:**
+  - Logs errors and increments error count.
+  - If error count exceeds threshold, generates a general answer without codebase access and informs the user.
+
+### 1.7 Public API
+- **Requirement:** The agent must expose a public API for external callers.
+- **Implementation:**
+  - Instantiated via a factory function (`get_bot()`).
+  - Main method: `analyze(query: str) -> str`, which:
+    - Checks query relevance.
+    - Initializes state.
+    - Runs the full reasoning and search pipeline.
+    - Returns the final answer string.
+
+---
+
+## 2. User Problems Solved
+
+- **Complex Codebase Querying:** Enables users to ask natural language questions about a large, heterogeneous codebase and receive detailed, context-aware answers.
+- **Multi-Modal Search Integration:** Abstracts away the complexity of searching across multiple data sources and formats.
+- **Result Fusion and Deduplication:** Reduces noise and redundancy, presenting concise, relevant results.
+- **LLM-Based Relevance Filtering and Iterative Refinement:** Improves answer quality and completeness through iterative reasoning and LLM-based filtering.
+- **Stateful, Immutable Conversation Management:** Ensures robust, traceable, and safe multi-step reasoning.
+- **Error Handling and Fallbacks:** Maintains usability and responsiveness even under partial system failures.
+- **Scalability and Token Limit Management:** Handles large code contexts and optimizes LLM usage to avoid timeouts.
+
+---
+
+## 3. Acceptance Criteria
+
+1. **Multi-Modal Search**
+   - All three search engines (BM25, Vector, Cypher) must be invoked for each query.
+   - Each search result must be deduplicated by content hash before fusion.
+2. **Result Fusion**
+   - Results from all modalities must be merged, deduplicated, and ranked.
+   - The final result set must not contain duplicates or irrelevant entries.
+3. **LLM-Based Filtering**
+   - Fused results must be scored by a small LLM.
+   - Only results with a relevance score ≥ 4, or the top 3 results, are included in the final answer.
+4. **Iterative Reasoning**
+   - The agent must support at least 2 iterations of search and refinement if the answer is incomplete.
+   - Iteration must stop if the answer is deemed complete, error count exceeds threshold, or timeout is reached.
+5. **State Management**
+   - All state updates must be immutable and use the defined merge operators.
+   - State must include all required fields and be correctly updated at each step.
+6. **Error Handling**
+   - If error count exceeds the threshold, the agent must switch to fallback mode and inform the user.
+   - All errors must be logged and appended to the state.
+7. **API Contract**
+   - The `analyze(query: str) -> str` method must return a string answer for any input query.
+   - If the query is not codebase-related, the agent must return an appropriate message.
+
+---
+
+## 4. Feature Dependencies
+
+- **Search Engines:** Requires BM25SearchEngine, CodeVectorSearchEngine, and CypherSearchEngine to be available and functional.
+- **LLM Providers:** Requires access to both a "big" and a "small" LLM for reasoning, filtering, and response generation.
+- **ResultFusion Component:** Depends on a result fusion module for merging and ranking results.
+- **StateGraph Orchestration:** Relies on a state graph implementation to manage flow and iteration.
+- **Knowledge Graph (Neo4j):** CypherSearchEngine and vector enrichment require a Neo4j instance with codebase knowledge graph.
+- **Pinecone or Similar Vector Store:** CodeVectorSearchEngine requires a vector database for semantic search.
+
+---
+
+## 5. Edge Cases
+
+- **Empty or Non-Codebase Queries:** If the query is not related to the codebase, the agent must detect this and return a suitable message.
+- **No Search Results:** If all search engines return no results, the agent must still generate a helpful response or fallback message.
+- **Duplicate Results Across Modalities:** The agent must deduplicate results that appear in multiple search modalities.
+- **LLM or Search Engine Failures:** If any LLM or search engine fails, the agent must increment the error count and proceed; if the error threshold is reached, fallback mode must be triggered.
+- **Token Limit Exceeded:** If the combined context exceeds LLM token limits, the agent must chunk and summarize context to fit within limits.
+- **Timeouts:** If processing exceeds the configured timeout, the agent must abort further processing and return the best available answer.
+- **Partial System Outages:** If one or more search engines are unavailable, the agent must continue with available modalities and inform the user of any limitations.
+
+---
+
+**Note:** All requirements above must be preserved and validated by any AI coding tool or agent modifying the ReflectionBot implementation. Any changes must not break the described core functionality, user problem coverage, or acceptance criteria.

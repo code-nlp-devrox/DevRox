@@ -1,0 +1,360 @@
+---
+description: S3 bucket names, repository metadata, dry run flags, and tracing toggles controlling workflow behavior.
+globs: .env, .env, .env, .env
+alwaysApply: false
+---
+
+# Cloud Storage and Workflow Flags Documentation
+
+## Product Requirements: Cloud Storage and Workflow Flags
+
+### 1. Main Purpose
+
+- Enable secure, scalable storage of files and data in the cloud.
+- Provide a mechanism for tracking and managing workflow states using flags associated with stored items.
+- Facilitate seamless integration between storage operations and workflow automation.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Cloud Storage Operations**
+  - Upload, download, update, and delete files.
+  - Support for versioning and metadata tagging.
+  - Access control and permissions management.
+
+- **Workflow Flags**
+  - Assign, update, and remove flags (e.g., "pending review", "approved", "archived") on stored items.
+  - Query and filter items based on flag status.
+  - Audit trail for flag changes.
+
+- **Integration & API**
+  - RESTful API endpoints for all storage and flag operations.
+  - Webhooks or event notifications on flag changes.
+
+---
+
+### 3. Critical Business Rules
+
+- Flags must be atomic and consistent; no partial updates allowed.
+- Only authorized users can modify flags or file contents.
+- Each file/item can have multiple flags, but each flag type must be unique per item.
+- Flag changes must be logged with timestamp and user information.
+- Deleting a file must also remove all associated flags and metadata.
+
+---
+
+### 4. User Requirements and Constraints
+
+- Users must authenticate before accessing storage or flag operations.
+- Role-based access: some users can only view, others can edit or manage flags.
+- UI must allow users to easily view and change flags on files.
+- System must handle large files and high volumes of flag changes efficiently.
+- Compliance with data privacy and retention policies.
+
+---
+
+### 5. Important Edge Cases
+
+- Concurrent flag updates on the same item (race conditions).
+- Attempting to assign an invalid or duplicate flag.
+- File deletion while a flag update is in progress.
+- Network or service interruptions during file or flag operations.
+- Restoring files and flags from backup after accidental deletion.
+- Handling orphaned flags if file references are lost or corrupted.
+
+---## Usage Rules and Guidelines
+
+This section outlines the correct usage, conventions, and best practices for working with the **Cloud Storage and Workflow Flags** component in the codebase. Adhering to these guidelines will help ensure consistency, maintainability, and reliability.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Import the Component Properly:**  
+  Always import the Cloud Storage and Workflow Flags module from its designated location in the codebase. For example:
+  ```python
+  from myproject.cloud_storage import WorkflowFlags
+  ```
+- **Initialize with Required Parameters:**  
+  Ensure all mandatory parameters (e.g., storage bucket name, flag keys) are provided during initialization.
+- **Use Provided Methods:**  
+  Interact with cloud storage and workflow flags only through the public API methods (e.g., `set_flag()`, `get_flag()`, `clear_flag()`).
+
+---
+
+### 2. Patterns and Conventions
+
+- **Naming Conventions:**  
+  - Use clear, descriptive names for flags (e.g., `data_ingested`, `processing_complete`).
+  - Prefix workflow flags with the workflow or module name to avoid collisions (e.g., `etl_data_ingested`).
+- **Flag Values:**  
+  - Store flags as boolean or clearly defined string values.
+  - Avoid using ambiguous or multi-purpose flag values.
+- **Atomic Operations:**  
+  - When possible, use atomic operations provided by the storage backend to avoid race conditions.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Direct Storage Access:**  
+  - **Do not** bypass the Workflow Flags API to read or write flags directly in cloud storage.
+- **Hardcoding Flag Names:**  
+  - Avoid hardcoding flag names in multiple places; define them as constants or in a central configuration.
+- **Ignoring Error Handling:**  
+  - Always handle exceptions when reading or writing flags, especially for network or permission errors.
+- **Assuming Immediate Consistency:**  
+  - Be aware that some cloud storage systems may have eventual consistency; do not assume flags are instantly updated across all clients.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Encapsulate New Logic:**  
+  - Add new flag-related logic as methods within the component, rather than scattering logic throughout the codebase.
+- **Document New Flags:**  
+  - Update documentation and code comments when introducing new flags or workflows.
+- **Write Unit Tests:**  
+  - Ensure all new or modified functionality is covered by unit tests, especially for edge cases and error conditions.
+- **Maintain Backward Compatibility:**  
+  - When modifying existing flag behavior, ensure backward compatibility or provide migration paths.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Storage Backend Limitations:**  
+  - The component relies on the underlying cloud storage system; be aware of API rate limits, latency, and consistency guarantees.
+- **Security and Permissions:**  
+  - Ensure that only authorized services or users can read or modify workflow flags.
+- **Scalability:**  
+  - For high-frequency workflows, monitor for performance bottlenecks or storage costs associated with flag operations.
+- **No Built-in Expiry:**  
+  - Flags do not expire automatically; implement cleanup routines if necessary to avoid stale data.
+
+---
+
+By following these rules and guidelines, developers can ensure robust and maintainable usage of the Cloud Storage and Workflow Flags component throughout the codebase.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `.env` | Sure! Here's a brief summary for the purpose and key components of a `.env` file: | Purpose                          | Key Components                      |
+|---------------------------------|-----------------------------------|
+| Store environment variables securely for app configuration. | Key-value pairs defining environment-specific settings. | |
+| `.env` |  | Purpose                          | Key Components                          |
+|---------------------------------|---------------------------------------|
+| Store environment variables securely for app configuration and secrets management. | Key-value pairs defining environment-specific settings like API keys, database URLs, and ports. | |
+| `.env` | Sure! Here's a brief summary for the purpose and key components of a `.env` file: | Purpose                          | Key Components                      |
+|---------------------------------|-----------------------------------|
+| Store environment variables securely for app configuration. | Key-value pairs defining environment-specific settings. | |
+| `.env` |  | Purpose                          | Key Components                          |
+|---------------------------------|---------------------------------------|
+| Store environment variables securely for app configuration and secrets management. | Key-value pairs defining settings like API keys, database URLs, and environment modes. | |
+
+# Technical Analysis: Cloud Storage and Workflow Flags
+
+This section provides a comprehensive technical analysis of the architecture, implementation, and usage of cloud storage and workflow flags as managed via environment configuration files in the `codegraph` project. The focus is on the `.env` files found in the following subsystems:
+
+- `codegraph/hi_docs/.env`
+- `codegraph/chatbot/.env`
+- `codegraph/kg_gen_workflow/.env`
+- `codegraph/filewise_documentation/.env`
+
+This documentation is optimized for AI coding agents and tools such as Cursor, providing actionable insights for code modification and extension.
+
+---
+
+## 1. Architecture and Design Patterns
+
+### Centralized Environment Configuration
+
+- **Pattern:** 12-Factor App configuration management.
+- **Structure:** Each subsystem maintains its own `.env` file, containing key-value pairs for all environment-specific and sensitive configuration.
+- **Purpose:** Decouples configuration from code, enabling:
+  - Secure management of secrets and credentials.
+  - Easy environment switching (dev, staging, prod).
+  - Feature toggling and dynamic workflow control.
+  - Cloud service integration without code changes.
+
+### Key Configuration Categories
+
+- **Cloud Storage:** S3 bucket names for artifact storage.
+- **Repository Metadata:** Name, owner, and description for contextualizing documentation.
+- **Workflow Flags:** Feature toggles such as dry-run mode and tracing.
+- **Service Credentials:** API keys and endpoints for external services (Neo4j, OpenAI, Pinecone, etc.).
+
+---
+
+## 2. Technical Implementation
+
+### Environment Variable Loading
+
+- **Library:** [`python-dotenv`](https://pypi.org/project/python-dotenv/) (`load_dotenv()`)
+- **Access:** `os.getenv()` or `os.environ` in Python modules.
+- **Centralization:** Some subsystems use a dedicated `config.py` to encapsulate environment variable access and provide factory functions for service clients.
+
+#### Example `.env` Structure
+
+```env
+S3_BUCKET_NAME="devrox.ai"
+REPO_NAME="DevRox"
+REPO_OWNER="code-nlp-devrox"
+REPO_DESCRIPTION="This system automatically generates documentation for code repositories..."
+DRY_RUN="true"
+LANGCHAIN_TRACING_V2='false'
+```
+
+### Key Classes and Functions
+
+- **Configuration Loader:**  
+  - Loads environment variables at application startup.
+  - Exposes configuration as constants or via factory functions.
+
+- **Workflow Classes:**  
+  - `DocumentationWorkflow` (hi_docs)
+  - `STORMWorkflow` (filewise_documentation)
+  - `ReflectionBot` (chatbot)
+  - `GitHubJsRepoProcessor` / `GitHubRepoProcessor` (kg_gen_workflow)
+
+- **Cloud Storage Handlers:**  
+  - Use `boto3` to interact with AWS S3, using `S3_BUCKET_NAME` and repository metadata to construct storage paths.
+
+- **Workflow Control Logic:**  
+  - Checks `DRY_RUN` to determine execution mode.
+  - Uses `LANGCHAIN_TRACING_V2` to enable/disable tracing.
+
+---
+
+## 3. Integration Points
+
+### Interactions with Other System Components
+
+- **Cloud Storage (S3):**
+  - Documentation artifacts are uploaded to S3 using the bucket specified in `S3_BUCKET_NAME`.
+  - S3 key paths are constructed using `REPO_OWNER` and `REPO_NAME` for organization.
+
+- **Workflow Orchestration:**
+  - `DRY_RUN` flag is checked before performing write operations or external API calls.
+  - Tracing flags (`LANGCHAIN_TRACING_V2`) are passed to AI service clients for debugging and monitoring.
+
+- **Repository Metadata:**
+  - Used in prompt generation, documentation content, and S3 path construction.
+  - Propagated to downstream workflows and ECS tasks as needed.
+
+- **Service Clients:**
+  - API keys and endpoints are injected into database (Neo4j), vector DB (Pinecone), and LLM (OpenAI, Anthropic) clients via environment variables.
+
+---
+
+## 4. Technical Rules
+
+When working with cloud storage and workflow flags in this codebase, adhere to the following rules:
+
+- **Never hardcode credentials or environment-specific values in code.** Always use environment variables.
+- **Always load environment variables at the very start of the application** (before any service client instantiation).
+- **Use `os.getenv()` with sensible defaults** where appropriate, but require explicit values for critical credentials.
+- **Treat all workflow flags (`DRY_RUN`, `LANGCHAIN_TRACING_V2`) as string values** (`"true"`/`"false"`), and normalize them in code (e.g., `.lower() == "true"`).
+- **Construct S3 keys using repository metadata** to ensure proper organization and avoid collisions.
+- **Centralize environment variable access in a config module** when possible, to avoid duplication and facilitate future changes.
+- **Do not perform destructive or external operations when `DRY_RUN` is enabled.**
+- **Propagate relevant environment variables to any subprocesses or downstream tasks** (e.g., ECS Fargate jobs).
+
+---
+
+## 5. Example Usage
+
+### Loading and Accessing Environment Variables
+
+```python
+from dotenv import load_dotenv
+import os
+
+load_dotenv()  # Load .env file into environment
+
+S3_BUCKET_NAME = os.getenv("S3_BUCKET_NAME")
+REPO_NAME = os.getenv("REPO_NAME")
+REPO_OWNER = os.getenv("REPO_OWNER")
+DRY_RUN = os.getenv("DRY_RUN", "false").lower() == "true"
+```
+
+### Using Environment Variables in a Workflow Class
+
+```python
+import boto3
+from neo4j import GraphDatabase
+
+class DocumentationWorkflow:
+    def __init__(self):
+        self.s3_bucket = os.getenv("S3_BUCKET_NAME")
+        self.repo_owner = os.getenv("REPO_OWNER")
+        self.repo_name = os.getenv("REPO_NAME")
+        self.dry_run = os.getenv("DRY_RUN", "false").lower() == "true"
+        self.driver = GraphDatabase.driver(
+            os.getenv("NEO4J_URI"),
+            auth=(os.getenv("NEO4J_USER"), os.getenv("NEO4J_PASSWORD"))
+        )
+
+    def upload_documentation(self, file_path, content_bytes):
+        if self.dry_run:
+            print(f"[DRY RUN] Would upload {file_path} to S3.")
+            return
+        s3_client = boto3.client('s3')
+        s3_key = f"{self.repo_owner}/{self.repo_name}/.human/rules/module/{file_path}.md"
+        s3_client.put_object(
+            Bucket=self.s3_bucket,
+            Key=s3_key,
+            Body=content_bytes,
+            ContentType="text/markdown"
+        )
+```
+
+### LLM Provider Factory Using Workflow Flags
+
+```python
+import os
+from langchain_openai import ChatOpenAI
+from langchain_anthropic import ChatAnthropic
+
+def get_provider_llm(use_large_model=False):
+    provider = os.getenv("PROVIDER", "anthropic").lower()
+    if provider == "anthropic":
+        model = "claude-large" if use_large_model else "claude-small"
+        return ChatAnthropic(model=model, temperature=0)
+    elif provider == "openai":
+        model = "gpt-4" if use_large_model else "gpt-4-mini"
+        return ChatOpenAI(model_name=model, temperature=0)
+    else:
+        raise ValueError(f"Unsupported provider: {provider}")
+```
+
+### Tracing Toggle Example
+
+```python
+import os
+
+def is_tracing_enabled():
+    return os.getenv("LANGCHAIN_TRACING_V2", "false").lower() == "true"
+
+if is_tracing_enabled():
+    # Enable tracing in LangChain or other AI workflow
+    pass
+```
+
+---
+
+## Summary Table
+
+| Variable                | Purpose/Usage                                                      | Example Value         |
+|-------------------------|--------------------------------------------------------------------|----------------------|
+| `S3_BUCKET_NAME`        | S3 bucket for documentation artifacts                              | `"devrox.ai"`        |
+| `REPO_NAME`             | Repository name for context and S3 key construction                | `"DevRox"`           |
+| `REPO_OWNER`            | Repository owner/organization                                      | `"code-nlp-devrox"`  |
+| `DRY_RUN`               | Controls test mode (no side effects)                               | `"true"` / `"false"` |
+| `LANGCHAIN_TRACING_V2`  | Enables/disables detailed tracing for AI workflows                 | `"true"` / `"false"` |
+
+---
+
+## Conclusion
+
+The cloud storage and workflow flag system in the `codegraph` project is architected for maximum flexibility, security, and maintainability. By following the patterns and rules outlined above, AI coding agents can safely modify, extend, or integrate with these components, ensuring robust and environment-agnostic operation across all subsystems.

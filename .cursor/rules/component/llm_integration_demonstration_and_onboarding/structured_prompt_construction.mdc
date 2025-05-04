@@ -1,0 +1,246 @@
+---
+description: Builds prompts using `SystemMessage` and `HumanMessage` classes for consistent LLM interaction.
+globs: llm_example.py
+alwaysApply: false
+---
+
+# Structured Prompt Construction Documentation
+
+## Product Requirements: Structured Prompt Construction
+
+### 1. Main Purpose
+
+- Enable the creation, management, and validation of prompts in a structured, modular, and reusable format to ensure consistency, clarity, and adaptability in AI-driven workflows.
+
+### 2. Key Features and Functionalities
+
+- **Prompt Template Builder:**  
+  - Visual and/or code-based interface for assembling prompts from modular components (e.g., instructions, context, variables).
+- **Variable Insertion and Validation:**  
+  - Support for dynamic placeholders and type validation for user-supplied variables.
+- **Version Control:**  
+  - Track changes and maintain versions of prompt structures.
+- **Preview and Testing:**  
+  - Real-time preview of constructed prompts with sample data.
+- **Export/Import:**  
+  - Ability to export and import prompt structures in standard formats (e.g., JSON, YAML).
+- **Access Control:**  
+  - Role-based permissions for creating, editing, and deploying prompts.
+
+### 3. Critical Business Rules
+
+- All prompts must be constructed using approved templates and components.
+- Variable names must be unique within a prompt and conform to naming conventions.
+- Prompts must pass validation checks before deployment (e.g., required fields, data types).
+- Only authorized users can publish or modify production prompts.
+- Audit logs must be maintained for all changes to prompt structures.
+
+### 4. User Requirements and Constraints
+
+- Users must be able to create, edit, and test prompts without writing code.
+- The system should support collaboration (e.g., comments, suggestions).
+- Prompt construction must be intuitive for both technical and non-technical users.
+- The interface must prevent invalid or incomplete prompt configurations.
+- Support for localization and internationalization of prompt content.
+
+### 5. Important Edge Cases
+
+- Handling missing or malformed variable data during prompt execution.
+- Preventing circular references or infinite loops in modular prompt components.
+- Graceful degradation if a referenced template/component is deleted or unavailable.
+- Ensuring backward compatibility when updating prompt structures.
+- Managing concurrent edits to the same prompt by multiple users.## Usage Rules and Guidelines: Structured Prompt Construction
+
+This section provides practical guidance for developers working with the **Structured Prompt Construction** component. Follow these rules and best practices to ensure consistency, maintainability, and reliability in your codebase.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Import the Component Properly:**  
+  Always import the `StructuredPrompt` module from the designated location in the codebase.
+  ```python
+  from prompts.structured import StructuredPrompt
+  ```
+- **Instantiate with Required Parameters:**  
+  Ensure all mandatory fields (e.g., `template`, `variables`) are provided when creating a new prompt.
+  ```python
+  prompt = StructuredPrompt(template="Summarize: {text}", variables={"text": input_text})
+  ```
+- **Use Provided Methods:**  
+  Utilize built-in methods like `render()`, `validate()`, or `to_dict()` for prompt manipulation and output.
+
+---
+
+### 2. Patterns and Conventions
+
+- **Naming Conventions:**  
+  - Use descriptive names for prompt templates (e.g., `summarize_template`, `qa_template`).
+  - Variable names in templates should be lowercase and snake_case.
+- **Template Formatting:**  
+  - Use curly braces `{}` for variable placeholders.
+  - Avoid hardcoding values; always use variables for dynamic content.
+- **Directory Structure:**  
+  - Store all structured prompts in the `/prompts/structured/` directory.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Hardcoding Values:**  
+  Avoid embedding static values directly in templates; always use variables for flexibility.
+- **Missing Variable Validation:**  
+  Failing to validate that all required variables are provided can lead to runtime errors.
+- **Template Injection:**  
+  Do not allow untrusted user input to directly populate template fields without sanitization.
+- **Duplicated Templates:**  
+  Reusing similar templates without abstraction leads to code duplication and maintenance issues.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Extend via Inheritance:**  
+  When adding new prompt types, subclass `StructuredPrompt` rather than modifying the base class.
+- **Document New Templates:**  
+  Add clear docstrings and usage examples for any new or modified templates.
+- **Unit Testing:**  
+  Write tests for new prompt structures, especially for edge cases and variable validation.
+- **Backward Compatibility:**  
+  Ensure changes do not break existing prompt usages; use deprecation warnings if necessary.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Template Complexity:**  
+  Avoid overly complex templates; keep them readable and maintainable.
+- **Variable Types:**  
+  Only support basic data types (string, int, float) for template variables unless otherwise documented.
+- **Performance:**  
+  Rendering very large or deeply nested prompts may impact performance.
+- **External Dependencies:**  
+  Do not introduce new dependencies without team approval.
+
+---
+
+By adhering to these rules and guidelines, you will help maintain a robust and scalable system for structured prompt construction. For further questions or to propose changes, consult the project documentation or reach out to the maintainers.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `llm_example.py` | Sure! Please provide the columns or the content of **llm_example.py** so I can summarize each accordingly. | Core functionality |
+
+# Functional Requirements & Features: Structured Prompt Construction
+
+## 1. Core Functionality
+
+The Structured Prompt Construction component in `llm_example.py` provides the following primary features and capabilities:
+
+- **Role-Aware Prompt Building**  
+  - Constructs prompts as an ordered list of message objects using `SystemMessage` and `HumanMessage` classes from `langchain_core.messages`.
+  - `SystemMessage` defines the system’s role, context, or instructions for the LLM.
+  - `HumanMessage` encapsulates the user’s input or task-specific content.
+
+- **Provider-Agnostic Prompt Format**  
+  - Ensures that the same structured prompt format can be used with multiple LLM providers (e.g., Anthropic, OpenAI) via a unified LLM factory interface.
+
+- **Task-Specific Prompt Templates**  
+  - Provides reusable prompt construction logic for different tasks (e.g., text translation, code analysis) by parameterizing message content.
+
+- **Separation of Concerns**  
+  - Enforces a clear distinction between system-level instructions and user-level queries within the prompt structure.
+
+- **Integration with LLM Invocation**  
+  - Passes the constructed message list directly to the LLM’s `invoke` method, ensuring compatibility with provider-agnostic LLM interfaces.
+
+- **Metadata Reporting**  
+  - After LLM invocation, retrieves and displays metadata (model type, model name, temperature) to provide transparency about the LLM context.
+
+## 2. User Problems Solved
+
+This component addresses the following business and user problems:
+
+- **Reduces Integration Complexity**  
+  - Abstracts away provider-specific prompt formats, enabling seamless switching between LLM providers without code changes to prompt construction.
+
+- **Improves Prompt Consistency and Reliability**  
+  - Enforces structured, role-aware prompts, reducing errors and inconsistencies that arise from raw string prompts.
+
+- **Accelerates Developer Onboarding**  
+  - Provides clear, runnable examples of best practices for prompt construction and LLM invocation, aiding education and reducing onboarding time.
+
+- **Enhances Maintainability and Extensibility**  
+  - Centralizes prompt construction logic, making it easier to add new tasks or modify existing ones without duplicating code.
+
+- **Supports Experimentation and Demonstration**  
+  - Enables interactive CLI-based selection of tasks and providers, facilitating rapid testing and demonstration of LLM capabilities.
+
+## 3. Acceptance Criteria
+
+Any implementation of Structured Prompt Construction must satisfy the following requirements:
+
+1. **Prompt Structure**
+   - Prompts must be constructed as a list of message objects, not as a single string.
+   - The first message must always be a `SystemMessage` defining the LLM’s role or instructions.
+   - The second message must be a `HumanMessage` containing the user’s input or task.
+
+2. **Provider-Agnostic Compatibility**
+   - The constructed message list must be directly compatible with the LLM’s `invoke` method, regardless of the provider returned by `get_llm(provider)`.
+
+3. **Task Parameterization**
+   - Prompt templates must support parameterization (e.g., target language for translation, code snippet for analysis) via function arguments.
+
+4. **Metadata Reporting**
+   - After LLM invocation, the following metadata must be printed or logged:
+     - LLM class/type (e.g., `OpenAI`, `Anthropic`)
+     - Model name (via `get_model_name(llm)`)
+     - Temperature setting (via `get_llm_attribute(llm, 'temperature')`)
+
+5. **CLI Integration**
+   - The component must support CLI-based selection of both the LLM provider and the task to perform.
+
+6. **Extensibility**
+   - It must be possible to add new tasks by defining new prompt construction functions following the same structured pattern.
+
+## 4. Feature Dependencies
+
+Structured Prompt Construction depends on the following system components:
+
+- **Message Classes**  
+  - Requires `SystemMessage` and `HumanMessage` from `langchain_core.messages`.
+
+- **LLM Factory Interface**  
+  - Relies on `get_llm(provider)` to obtain a provider-agnostic LLM instance.
+
+- **LLM Metadata Utilities**  
+  - Uses `get_model_name(llm)` and `get_llm_attribute(llm, 'temperature')` for metadata reporting.
+
+- **CLI Argument Parsing**  
+  - Integrates with the CLI parser to receive user input for provider and task selection.
+
+## 5. Edge Cases
+
+The implementation must handle the following boundary conditions and special cases:
+
+1. **Missing or Invalid Provider**
+   - If an unsupported or missing provider is specified, the system must raise a clear, actionable error.
+
+2. **Empty or Malformed User Input**
+   - If the user input (e.g., text to translate, code to analyze) is empty or malformed, the system must handle gracefully, either by warning the user or aborting the operation.
+
+3. **Unsupported Task**
+   - If a task is requested that does not have a corresponding prompt construction function, the system must return an informative error.
+
+4. **Provider-Specific Message Format Incompatibility**
+   - If a provider does not support the message format, the system must detect this and provide a fallback or error message.
+
+5. **Metadata Retrieval Failures**
+   - If model name or temperature cannot be retrieved, the system must log a warning but continue operation.
+
+6. **Multiple HumanMessages or SystemMessages**
+   - The system must enforce or document the expected message order and count (typically one `SystemMessage` followed by one `HumanMessage`), or handle additional messages according to LLM provider capabilities.
+
+---
+
+**Note:**  
+All requirements above are intended to be testable and verifiable by automated or manual means. Any code modifications must preserve these functional requirements to ensure consistent, reliable, and maintainable structured prompt construction for LLM integration.

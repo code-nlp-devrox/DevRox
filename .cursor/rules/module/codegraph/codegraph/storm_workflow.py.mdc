@@ -1,0 +1,183 @@
+---
+description: Implements workflow orchestration and management for codegraph's storm processing tasks.
+globs: storm_workflow.py, reflection_bot.py, config.py, test_storm.py
+alwaysApply: false
+---
+
+# Documentation for `@storm_workflow.py`
+
+---
+
+## 1. File Purpose and Overview
+
+`@storm_workflow.py` serves as the central orchestrator for the STORM (Structured, Topic-Oriented, Role-based Modeling) workflow in the codebase. Its primary function is to automate the process of interviewing code files using AI "analysts," dynamically assess file complexity, and generate structured, high-quality documentation. By integrating code analysis, knowledge graph querying, and large language model (LLM) interactions, it provides a scalable, multi-perspective approach to codebase documentation.
+
+---
+
+## 2. Codebase Integration
+
+### ARCHITECTURAL ROLE
+
+`@storm_workflow.py` is the backbone of the codebase’s AI-driven documentation pipeline. It coordinates the end-to-end process of analyzing source files, conducting multi-analyst interviews, synthesizing insights, and producing both concise and comprehensive documentation. It acts as the bridge between raw code analysis, knowledge graph data (via Neo4j), and LLM-powered content generation, ensuring that documentation is both accurate and contextually rich.
+
+### KEY RESPONSIBILITIES
+
+- **Orchestration of Interviews:**  
+  Manages the lifecycle of AI-driven interviews for each code file, leveraging multiple analyst roles (e.g., content specialist, integration expert) to gather diverse insights.
+- **Complexity Assessment:**  
+  Dynamically determines the depth and breadth of interviews based on file complexity, using metrics from the Neo4j knowledge graph and code analysis.
+- **Workflow Graph Construction:**  
+  Builds and executes a state machine (interview graph) for each analyst, defining the sequence of question generation, answer retrieval, and documentation synthesis.
+- **LLM Integration:**  
+  Interfaces with various LLM providers to generate questions, answers, and final documentation sections.
+- **Parallel Execution:**  
+  Runs multiple interviews concurrently to improve efficiency and gather multi-perspective data.
+- **Dependency and Relationship Analysis:**  
+  Extracts and describes file dependencies and relationships using Neo4j queries, enriching the generated documentation.
+- **Report Generation:**  
+  Synthesizes interview transcripts and dependency data into comprehensive, human-readable documentation.
+
+### UPSTREAM DEPENDENCIES
+
+- **`codegraph/codegraph/config.py` & `codegraph/hi_docs/config.py`:**  
+  Provide configuration settings for workflow parameters, LLM providers, and analyst roles.
+- **`codegraph/chatbot/src/bot/reflection_bot.py`:**  
+  Supplies the reflection bot logic used for generating AI-driven answers during interviews.
+- **Neo4j Graph Database:**  
+  Supplies code structure, dependency, and complexity data via the `FileComplexityCalculator`.
+- **LLM Providers (OpenAI, etc.):**  
+  Used for generating interview content and documentation.
+
+### DOWNSTREAM DEPENDENTS
+
+- **`codegraph/codegraph/test_storm.py`:**  
+  Contains tests that validate the workflow’s correctness and integration.
+- **`codegraph/filewise_documentation/filewise_documentation_workflow.py`:**  
+  Utilizes the STORM workflow as a core component for file-level documentation generation.
+- **Other Documentation Pipelines:**  
+  May invoke the STORM workflow for high-level or topic-based documentation tasks.
+
+### INTERFACES & INTERACTIONS
+
+- **Class and Function Exports:**  
+  Exposes key classes (`STORMWorkflow`, `InterviewGraphBuilder`, etc.) and utility functions for use by other modules.
+- **LLM Invocation:**  
+  Provides functions (`get_llm`, `get_openai_llm`, `get_provider_llm`, `get_bot`) to abstract LLM provider selection and invocation.
+- **State Management:**  
+  Uses `InterviewState` to maintain the context and progress of each interview session.
+- **Concurrency:**  
+  Employs `ThreadPoolExecutor` to run interviews in parallel, collecting results for aggregation.
+- **Data Flow:**  
+  - Receives file metadata and configuration.
+  - Queries Neo4j for complexity and dependency data.
+  - Orchestrates LLM-based interviews and documentation synthesis.
+  - Outputs structured documentation and dependency reports.
+
+### INITIALIZATION & LIFECYCLE
+
+- **Initialization:**  
+  Instantiated by higher-level workflows or documentation pipelines, typically with file metadata and configuration parameters.
+- **Execution:**  
+  - Assesses file complexity via `FileComplexityCalculator`.
+  - Initializes analyst roles and interview graphs.
+  - Runs interviews in parallel, collecting transcripts and documentation sections.
+  - Aggregates results, generates final reports, and cleans up resources (e.g., Neo4j connections).
+- **Termination:**  
+  Returns structured documentation and dependency data for downstream storage (e.g., Neo4j, S3) or further processing.
+
+---
+
+## 3. Dependency Information
+
+**Classes:**
+- `Analyst`: Data model for defining analyst roles and their question instructions.
+- `InterviewState`: Manages the state and context of an ongoing interview.
+- `InterviewGraphBuilder`: Constructs the state machine (interview graph) for each analyst’s interview flow.
+- `STORMWorkflow`: Main orchestrator for running the STORM workflow, managing interviews, complexity analysis, and report generation.
+- `FileComplexityCalculator`: Calculates file complexity using Neo4j and code metrics.
+
+**Functions:**
+- `add_messages`: Merges message lists for interview state updates.
+- `update_references`: Updates reference dictionaries within interview states.
+
+**Depends on:**
+- `codegraph/codegraph/config.py`: Workflow and LLM configuration.
+- `codegraph/hi_docs/config.py`: Additional configuration for documentation.
+- `codegraph/chatbot/src/bot/reflection_bot.py`: Reflection bot logic for AI answers.
+
+**Depended on by:**
+- `codegraph/codegraph/test_storm.py`: Test suite for the STORM workflow.
+- `codegraph/filewise_documentation/filewise_documentation_workflow.py`: File-level documentation workflow.
+
+**Exports:**
+- LLM and bot selection functions: `get_bot`, `get_language_type`, `get_llm`, `get_openai_llm`, `get_provider_llm`.
+
+---
+
+## 4. File Structure
+
+- **Classes:**
+  - `Analyst`:  
+    Defines an analyst’s name and question instructions; used to customize interview flows.
+  - `InterviewState`:  
+    Tracks the current state of an interview, including messages, references, and generated documentation.
+  - `InterviewGraphBuilder`:  
+    Builds the interview workflow graph, defining nodes for question generation, answer retrieval, and section writing.
+  - `STORMWorkflow`:  
+    The main orchestrator class; manages the full workflow from complexity analysis to report generation.
+  - `FileComplexityCalculator`:  
+    Computes file complexity using Neo4j queries and code metrics; influences interview depth.
+
+- **Functions:**
+  - `add_messages(left, right)`:  
+    Merges two lists of messages for state updates.
+  - `update_references(references, new_references)`:  
+    Updates a reference dictionary with new entries.
+
+- **LLM/Bot Selection Functions:**
+  - `get_bot`, `get_language_type`, `get_llm`, `get_openai_llm`, `get_provider_llm`:  
+    Abstract LLM and bot selection for flexible provider integration.
+
+---
+
+## 5. Coding Rules and Guidelines
+
+1. **Role-Based Interview Design:**  
+   Analyst roles and their question instructions must be defined as data models (`Analyst`) to ensure extensibility and clarity in interview flows.
+2. **State Machine for Interviews:**  
+   Interview flows must be constructed as explicit state graphs using `InterviewGraphBuilder`, with nodes for each interview step.
+3. **Complexity-Driven Interview Depth:**  
+   The number of interview turns and depth must be dynamically determined by the normalized complexity score from `FileComplexityCalculator`.
+4. **LLM Provider Abstraction:**  
+   All LLM and bot invocations should use the provided abstraction functions to allow for easy provider switching and configuration.
+5. **Parallel Interview Execution:**  
+   Interviews for different analyst roles should be executed in parallel using `ThreadPoolExecutor` for efficiency.
+
+---
+
+## 6. Anti-Patterns to Avoid
+
+1. **Direct Neo4j Access Outside Calculator:**  
+   All Neo4j queries and complexity calculations must be encapsulated within `FileComplexityCalculator`—do not query Neo4j directly from other workflow components.
+2. **Hardcoding Analyst Instructions:**  
+   Analyst question instructions should not be hardcoded in workflow logic; always use the `Analyst` data model for role definitions.
+3. **Inline Prompt Construction:**  
+   Avoid constructing complex LLM prompts inline within workflow methods; use helper functions or templates for maintainability.
+4. **Mixing Orchestration and Data Access:**  
+   Do not combine workflow orchestration logic with data access or report generation—keep these concerns separated within their respective classes.
+
+---
+
+## 7. Testing Requirements
+
+- **Mock External Dependencies:**  
+  All tests must mock LLM and Neo4j interactions to ensure deterministic and isolated testing.
+- **Integration Tests:**  
+  Test the full workflow, including parallel interview execution and report synthesis, using representative file samples.
+- **Complexity Calculation Validation:**  
+  Validate that the complexity score and interview turn count are correctly computed for a range of file types and sizes.
+
+---
+
+**Summary:**  
+`@storm_workflow.py` is the central orchestrator for AI-driven, multi-analyst code documentation in the codebase. It integrates code analysis, knowledge graph querying, and LLM-based content generation, providing a scalable and extensible framework for producing high-quality documentation. Its design emphasizes modularity, role-based interviews, and dynamic complexity assessment, with clear separation of concerns and robust integration points for both upstream and downstream components.

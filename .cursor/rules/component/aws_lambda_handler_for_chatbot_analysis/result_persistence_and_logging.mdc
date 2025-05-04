@@ -1,0 +1,337 @@
+---
+description: Updates DynamoDB with job status and results, logs lifecycle events and errors.
+globs: lambda_function.py
+alwaysApply: false
+---
+
+# Result Persistence and Logging Documentation
+
+## Product Requirements: Result Persistence and Logging
+
+### 1. Main Purpose
+
+- To reliably store and retrieve the results of system operations, computations, or transactions.
+- To maintain a comprehensive log of events, actions, and errors for auditing, debugging, and compliance purposes.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Persistent Storage:**  
+  - Store results in a durable medium (e.g., database, file system) to prevent data loss.
+- **Structured Logging:**  
+  - Log events with standardized formats (e.g., JSON, timestamped entries).
+- **Query and Retrieval:**  
+  - Allow users and systems to query past results and logs efficiently.
+- **Retention Policies:**  
+  - Support configurable data retention and automatic purging of old records.
+- **Error and Exception Logging:**  
+  - Capture and log all errors, exceptions, and failed operations.
+- **Audit Trail:**  
+  - Maintain a tamper-evident record of all significant actions and changes.
+- **Access Control:**  
+  - Restrict access to logs and results based on user roles and permissions.
+
+---
+
+### 3. Critical Business Rules
+
+1. **Data Integrity:**  
+   - All persisted results and logs must be accurate, complete, and unaltered.
+2. **Immutability:**  
+   - Once written, logs and results cannot be modified or deleted except by authorized processes following strict protocols.
+3. **Compliance:**  
+   - Logging must meet regulatory requirements (e.g., GDPR, HIPAA) regarding data privacy and retention.
+4. **Availability:**  
+   - Logs and results must be available for retrieval within defined SLAs.
+5. **Traceability:**  
+   - Every result and log entry must be traceable to its source operation and user.
+
+---
+
+### 4. User Requirements and Constraints
+
+- **User Access:**  
+  - Users must be able to view their own results and relevant logs.
+- **Search and Filter:**  
+  - Users require the ability to search, filter, and export logs/results.
+- **Performance:**  
+  - Logging and persistence operations must not significantly impact system performance.
+- **Scalability:**  
+  - The system must handle high volumes of results and log entries.
+- **Security:**  
+  - Sensitive information in logs must be masked or encrypted as appropriate.
+
+---
+
+### 5. Important Edge Cases
+
+- **Partial Failures:**  
+  - Handle scenarios where result persistence succeeds but logging fails, or vice versa.
+- **Concurrent Writes:**  
+  - Ensure consistency when multiple processes write results or logs simultaneously.
+- **Storage Limits:**  
+  - Gracefully handle situations where storage quotas are exceeded.
+- **Corrupted Entries:**  
+  - Detect and manage corrupted or incomplete log/result entries.
+- **Time Synchronization Issues:**  
+  - Address discrepancies in timestamps due to clock drift or time zone differences.
+- **Unauthorized Access Attempts:**  
+  - Log and alert on any unauthorized attempts to access or modify logs/results.
+
+---## Usage Rules and Guidelines: Result Persistence and Logging
+
+This section provides practical guidance for developers working with the Result Persistence and Logging component. Follow these rules and best practices to ensure consistency, reliability, and maintainability.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Initialization:**  
+  Always initialize the Result Persistence and Logging component at the start of your process or service.
+- **API Usage:**  
+  Use the provided public methods (e.g., `persist_result(result)`, `log_event(event)`) for all persistence and logging operations.
+- **Context Awareness:**  
+  Ensure that the component is used within the appropriate context (e.g., after a computation or transaction completes).
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Consistent Naming:**  
+  Use clear, descriptive names for result keys and log event types.
+- **Structured Data:**  
+  Persist results and log entries as structured data (e.g., dictionaries or JSON objects), not as free-form strings.
+- **Timestamping:**  
+  Always include timestamps in persisted results and log entries.
+- **Error Handling:**  
+  Wrap persistence and logging calls in try-except blocks to handle potential failures gracefully.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Direct File Writes:**  
+  **Do not** write results or logs directly to files or databases; always use the component’s API.
+- **Silent Failures:**  
+  Avoid suppressing exceptions from persistence or logging operations without reporting or handling them.
+- **Redundant Logging:**  
+  Do not log the same event or result multiple times within the same execution context.
+- **Blocking Calls:**  
+  Avoid long-running or blocking operations within logging or persistence methods, as this can degrade performance.
+
+---
+
+### 4. Best Practices for Extension and Modification
+
+- **Interface Compliance:**  
+  When extending, always implement the required interface methods and maintain backward compatibility.
+- **Configuration:**  
+  Use configuration files or environment variables for settings (e.g., log levels, storage backends) rather than hardcoding values.
+- **Testing:**  
+  Write unit and integration tests for any new persistence or logging logic.
+- **Documentation:**  
+  Document any new result types or log event formats introduced.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Performance:**  
+  The component is not optimized for high-frequency, real-time logging; use batching or asynchronous processing for such cases.
+- **Storage Limits:**  
+  Be aware of storage quotas or retention policies in the underlying persistence layer.
+- **Security:**  
+  Do not persist or log sensitive information (e.g., passwords, personal data) unless explicitly allowed and properly encrypted.
+- **Thread Safety:**  
+  The component may not be thread-safe; use appropriate synchronization if accessed from multiple threads.
+
+---
+
+By following these guidelines, you will help ensure that result persistence and logging are reliable, maintainable, and consistent across the codebase.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `lambda_function.py` | Sure! Please provide the columns or the content of `lambda_function.py` you want summarized. | Core functionality |
+
+# Technical Analysis: Result Persistence and Logging
+
+This section provides a comprehensive technical analysis of the result persistence and logging component as implemented in `codegraph/chatbot/lambda_function.py`. The documentation is optimized for AI coding agents and tools, focusing on actionable insights for code modification, extension, and integration.
+
+---
+
+## 1. Architecture and Design Patterns
+
+### Architectural Style
+
+- **Serverless Event-Driven Architecture:**  
+  The Lambda function acts as a stateless orchestrator, triggered by external events (e.g., API Gateway, SQS). It coordinates between the event source, chatbot analysis, and DynamoDB persistence.
+
+### Design Patterns
+
+- **Factory Pattern:**  
+  Chatbot instances are created using the `get_bot()` factory function from `codegraph.chatbot.src.bot.reflection_bot`. This abstracts bot instantiation and centralizes configuration.
+- **Single Responsibility Principle:**  
+  The Lambda handler (`lambda_handler`) is responsible only for orchestration: event parsing, invoking analysis, persisting results, and logging. Business logic is delegated to the bot instance.
+
+### Lifecycle Management
+
+1. **Event Reception:** Parse and validate incoming events.
+2. **Bot Instantiation:** Use factory to obtain a bot instance.
+3. **Analysis Execution:** Call `bot.analyze(query)`.
+4. **Result Persistence:** Update DynamoDB with job status and results.
+5. **Error Handling:** Log errors and persist failure state.
+6. **Response:** Return structured JSON response.
+
+---
+
+## 2. Technical Implementation
+
+### Code Organization
+
+- **Lambda Handler:**  
+  `lambda_handler(event, context)` is the entry point, orchestrating the workflow.
+- **Logging:**  
+  Uses Python’s `logging` module, configured at the module level for consistent, structured logs.
+- **DynamoDB Integration:**  
+  Utilizes `boto3.resource('dynamodb')` to interact with the `ChatbotResults` table.
+- **Bot Factory:**  
+  Imports and uses `get_bot()` for chatbot instantiation.
+
+### Key Classes/Functions
+
+- **lambda_handler:**  
+  Main orchestrator for job processing.
+- **get_bot:**  
+  Factory function for chatbot creation.
+- **bot.analyze:**  
+  Executes the chatbot analysis logic.
+- **table.update_item:**  
+  Atomically updates job status and results in DynamoDB.
+
+### DynamoDB Item Schema
+
+| Attribute        | Type    | Description                                 |
+|------------------|---------|---------------------------------------------|
+| `jobId`          | String  | Partition key, unique job identifier        |
+| `status`         | String  | `"COMPLETED"` or `"FAILED"`                 |
+| `bot_response`   | String/JSON | Chatbot's response (on success)        |
+| `error_message`  | String  | Error details (on failure, optional)        |
+
+---
+
+## 3. Integration Points
+
+- **Chatbot Analysis:**  
+  Integrates with the chatbot logic via the `get_bot()` factory and `bot.analyze(query)`.
+- **Persistence Layer:**  
+  Interfaces with DynamoDB using the `boto3` client. The table name (`ChatbotResults`) and region (`us-east-1`) are currently hardcoded.
+- **Logging:**  
+  Centralized logging for all key steps and errors, supporting observability and debugging.
+- **Event Source:**  
+  Expects events with `jobId` and `query` fields.
+
+---
+
+## 4. Technical Rules
+
+When working with this component, adhere to the following rules:
+
+- **Atomic Updates:**  
+  Always use `update_item` with `UpdateExpression` to ensure atomic, partial updates to DynamoDB items.
+- **Consistent Logging:**  
+  Log all major steps: event receipt, analysis start/completion, DynamoDB updates, and errors.
+- **Error Handling:**  
+  On exceptions, log the error, update DynamoDB with `status: FAILED` and `error_message`, then re-raise the exception.
+- **Schema Consistency:**  
+  Ensure all DynamoDB updates conform to the documented schema (`jobId`, `status`, `bot_response`, `error_message`).
+- **No Business Logic in Handler:**  
+  Keep the Lambda handler focused on orchestration; delegate business logic to the bot instance.
+- **Idempotency:**  
+  Updates should be idempotent—repeated invocations with the same `jobId` should not corrupt state.
+- **Environment Configuration:**  
+  If modifying table name or region, prefer environment variables over hardcoding for portability.
+
+---
+
+## 5. Example Usage
+
+Below is a canonical example of how result persistence and logging are implemented in the Lambda handler:
+
+```python
+import json
+import logging
+import boto3
+from codegraph.chatbot.src.bot.reflection_bot import get_bot
+
+# Configure logger
+logger = logging.getLogger()
+logger.setLevel(logging.INFO)
+
+# Initialize DynamoDB resource and table
+dynamodb = boto3.resource('dynamodb', region_name='us-east-1')
+table = dynamodb.Table('ChatbotResults')
+
+def lambda_handler(event, context):
+    logger.info(f"Processing event: {json.dumps(event)}")
+
+    job_id = event['jobId']
+    query = event['query']
+
+    try:
+        bot = get_bot()
+        logger.info(f"Executing bot.analyze for job {job_id}")
+        bot_response = bot.analyze(query)
+        logger.info(f"Bot analysis complete for {job_id}")
+
+        # Persist successful result
+        table.update_item(
+            Key={'jobId': job_id},
+            UpdateExpression="SET #s = :status, #r = :resp",
+            ExpressionAttributeNames={
+                '#s': 'status',
+                '#r': 'bot_response'
+            },
+            ExpressionAttributeValues={
+                ':status': 'COMPLETED',
+                ':resp': bot_response
+            }
+        )
+        logger.info(f"Updated DynamoDB for job {job_id}")
+
+        return {
+            'statusCode': 200,
+            'body': json.dumps({
+                'status': 'success',
+                'jobId': job_id
+            })
+        }
+
+    except Exception as e:
+        logger.error(f"Error processing job {job_id}: {str(e)}")
+        # Persist failure result
+        table.update_item(
+            Key={'jobId': job_id},
+            UpdateExpression="SET #s = :status, #e = :err",
+            ExpressionAttributeNames={
+                '#s': 'status',
+                '#e': 'error_message'
+            },
+            ExpressionAttributeValues={
+                ':status': 'FAILED',
+                ':err': str(e)
+            }
+        )
+        raise
+```
+
+---
+
+## Summary
+
+- **Result persistence** is managed via atomic, schema-consistent updates to DynamoDB using `update_item`.
+- **Logging** is structured, centralized, and covers all critical steps for traceability.
+- **Error handling** ensures both observability and durable failure state persistence.
+- **Integration** with chatbot logic and AWS services is modular and follows best practices for serverless orchestration.
+
+This design ensures reliability, maintainability, and observability for chatbot job processing in a serverless AWS Lambda environment. AI coding agents should follow the documented patterns and rules to safely extend or modify this component.

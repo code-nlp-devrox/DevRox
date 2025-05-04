@@ -765,17 +765,28 @@ def extract_topics_from_summaries(state: DocumentationState) -> DocumentationSta
 
     prompt = """
 Analyze these batch summaries. Each is separated by "===BATCH SEPARATOR===".
-Identify the main topics/projects, sub-topics, their files, and a brief summary.
+Identify high-level product capabilities or features as main topics, with technical implementation aspects as sub-topics.
+
+For example, in a recommendation system, main topics would be product capabilities like "Personalized Recommendations", "Content Discovery", and "User Preference Learning", while sub-topics would be technical aspects like "Feature Engineering", "Model Training", and "API Integration".
+
+DO NOT use code structure as the primary organizing principle. Instead, focus on what product capabilities/features the code implements.
 
 Return JSON in the form:
 {
   "main_topics": [
     {
-      "topic": "...",
-      "summary": "...",
-      "files": [...],
-      "mentioned_in_batches": [...],
-      "sub_topics": [...]
+      "topic": "Product Feature/Capability Name",
+      "summary": "Description of what this capability does for users/customers",
+      "files": ["file1.py", "file2.py"],
+      "mentioned_in_batches": [1, 2],
+      "sub_topics": [
+        {
+          "topic": "Technical Implementation Aspect",
+          "summary": "How this aspect works technically",
+          "files": ["specific_file.py"],
+          "mentioned_in_batches": [2]
+        }
+      ]
     }
   ]
 }
@@ -854,12 +865,17 @@ def extract_topics_from_summaries_fallback(state: DocumentationState) -> Documen
     all_summaries = "\n\n===BATCH SEPARATOR===\n\n".join(batch_summaries)
 
     prompt = """
-We couldn't parse the topic structure well. Please list the main topics/projects in the codebase, 
-their files, and a short summary, in JSON. For example:
+We couldn't parse the topic structure well. Please identify high-level product capabilities or features from this codebase, with their files and a short description, in JSON format.
+
+IMPORTANT: Think about what the codebase DOES from a product perspective, not how it's structured. Focus on user-facing capabilities, business functions, or product features.
+
+For example, in a recommendation system, topics would be like "Personalized Content Engine", "User Profile Management", or "Recommendation API".
+
+Return a JSON array like:
 [
   {
-    "topic": "SomeProject",
-    "summary": "A short summary",
+    "topic": "Product Feature Name",
+    "summary": "What this feature does for users/customers",
     "files": ["file1.py", "file2.py"],
     "mentioned_in_batches": [1]
   }

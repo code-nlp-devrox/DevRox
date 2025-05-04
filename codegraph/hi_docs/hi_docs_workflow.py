@@ -457,12 +457,31 @@ For each component or module you document, include a list of the associated file
 
 Your task is to merge these two sources into a cohesive, comprehensive documentation that provides a complete understanding of the codebase for AI coding agents. The final documentation should:
 
-1. Retain the structured sections from the initial documentation (Codebase Overview, File Structure, Component Relationships, etc.)
-2. Enhance each section with the deeper insights from the interview report
-3. Add any new sections that would improve understanding based on the interview insights
-4. Ensure information is organized logically and without duplication
-5. Make sure the Component Relationships section clearly explains how different parts of the codebase interact
-6. IMPORTANT: For each key component, module, or feature you document, include a "Files" subsection that lists the specific files associated with that component
+1. Be organized around product capabilities and features rather than code structure
+2. Group topics by what the software DOES, not how it's organized
+3. Present main topics as product features (e.g., "Personalized Recommendations", "Content Discovery", "User Profiling")
+4. Use subtopics for technical implementation aspects (e.g., "Feature Engineering", "Model Training", "API Integration")
+5. Ensure each feature-focused topic clearly explains:
+   - What problem it solves for users/customers
+   - How it integrates with other capabilities
+   - What technical components implement this capability
+6. Include a "Files" subsection for each feature and technical aspect
+
+Create a structure like:
+
+## Key Projects in the Codebase
+1. Topic: [Product Feature/Capability] – [Description of what it does for users/customers]. Files: [file list]
+   1.1 Sub-Topic: [Technical aspect] – [How this aspect works technically]. Files: [file list]
+   1.2 Sub-Topic: [Technical aspect] – [How this aspect works technically]. Files: [file list]
+
+2. Topic: [Another Product Feature/Capability] – [Description...]. Files: [file list]
+   2.1 Sub-Topic: [Technical aspect] – [Description]. Files: [file list]
+   ...
+
+## Topic Connections
+- [How features interconnect and depend on each other]
+- [Data flows between capabilities]
+- [Integration points between features]
 
 INITIAL DOCUMENTATION:
 {initial_doc}
@@ -473,7 +492,7 @@ COMPONENT RELATIONSHIPS:
 INTERVIEW REPORT:
 {interview_report}
 
-Create a complete, enhanced documentation that merges these sources, ensuring each key component includes its associated files. This will help developers and AI tools quickly locate relevant code.
+Create a complete, enhanced documentation that merges these sources, organizing around product capabilities and ensuring each includes its associated files. This will help developers and AI tools quickly understand what the system does and where those capabilities are implemented.
 """
             
             # Generate the enhanced report using the provider-specific LLM

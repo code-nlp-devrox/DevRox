@@ -1,0 +1,264 @@
+---
+description: Patterns excluding `.venv/`, `.git/`, `__pycache__/`, `.env`, `.pytest_cache/`, and other artifacts.
+globs: .dockerignore
+alwaysApply: false
+---
+
+# Build Context Exclusions Documentation
+
+## Product Requirements: Build Context Exclusions
+
+### 1. Main Purpose
+
+- Enable users to define and manage exclusions within the build context, ensuring that specified files, directories, or patterns are omitted from build processes (e.g., Docker builds, CI/CD pipelines).
+- Improve build efficiency, security, and compliance by preventing unnecessary or sensitive files from being included.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Exclusion Rule Definition:**  
+  Allow users to specify files, directories, or glob patterns to exclude.
+- **Rule Management:**  
+  Support adding, editing, and removing exclusion rules via UI and/or configuration files (e.g., `.dockerignore`, `.buildignore`).
+- **Preview Exclusions:**  
+  Provide a way to preview which files will be excluded before the build runs.
+- **Integration:**  
+  Seamless integration with existing build tools and pipelines.
+- **Validation:**  
+  Validate exclusion patterns for syntax errors and conflicts.
+- **Override Mechanism:**  
+  Allow for temporary overrides or exceptions to exclusion rules when necessary.
+
+---
+
+### 3. Critical Business Rules
+
+1. Exclusion rules must not remove files required for the build to succeed.
+2. System or security-critical files (e.g., credentials, secrets) must be excluded by default or flagged if included.
+3. Exclusion rules should be version-controlled and auditable.
+4. Changes to exclusion rules must trigger appropriate notifications or approvals if required by policy.
+
+---
+
+### 4. User Requirements and Constraints
+
+- Users must be able to define exclusions without deep technical knowledge (user-friendly interface or documentation).
+- Exclusion rules should be portable across environments (e.g., dev, staging, production).
+- The system must handle large file sets efficiently.
+- Exclusion patterns must support common globbing syntax.
+- Users should not be able to exclude files that are explicitly marked as mandatory by the system.
+
+---
+
+### 5. Important Edge Cases
+
+- **Overlapping Rules:**  
+  Handle cases where inclusion and exclusion patterns conflict (e.g., `!important.txt` after `*.txt`).
+- **Case Sensitivity:**  
+  Respect or clearly document case sensitivity in pattern matching, especially across different OSes.
+- **Symlinks:**  
+  Decide and document how symbolic links are treated (followed or ignored).
+- **Hidden/System Files:**  
+  Ensure hidden or system files are handled according to user intent and security best practices.
+- **Recursive Exclusions:**  
+  Properly process nested directories and recursive patterns.
+- **Invalid Patterns:**  
+  Gracefully handle and report invalid or unsupported exclusion patterns.
+
+---
+
+> **Note:**  
+> This section should be updated as more specific requirements and use cases are identified during discovery and design.## Usage Rules and Guidelines: Build Context Exclusions
+
+This section provides practical guidance for developers working with the **Build Context Exclusions** component. Follow these rules and best practices to ensure correct and maintainable usage.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Import the Component Properly:**  
+  Always import `BuildContextExclusions` from its designated module or package.
+  ```js
+  import { BuildContextExclusions } from 'build-context';
+  ```
+- **Declare Exclusions Explicitly:**  
+  Define exclusions as a clear, explicit list (e.g., array or set) rather than dynamically generating them at runtime.
+- **Integrate Early in the Build Process:**  
+  Apply exclusions as early as possible to avoid unnecessary processing of excluded files or directories.
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Naming Conventions:**  
+  - Use descriptive, lowercase, hyphen-separated names for exclusion patterns (e.g., `test-data`, `legacy-scripts`).
+- **Pattern Format:**  
+  - Use glob patterns or regular expressions as specified by the component’s API.
+  - Always document the intent of each exclusion with inline comments.
+- **Centralized Configuration:**  
+  - Store all exclusions in a single, well-documented configuration file (e.g., `build-context.config.js`).
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Overly Broad Exclusions:**  
+  - Avoid using wildcards that may unintentionally exclude necessary files (e.g., `*` or `**/*`).
+- **Hardcoding Paths:**  
+  - Do not hardcode absolute paths; use relative paths or configuration variables.
+- **Ignoring Updates:**  
+  - Failing to update exclusions when the project structure changes can lead to build errors or missing assets.
+- **Duplicated Exclusions:**  
+  - Avoid listing the same exclusion in multiple places; this can cause confusion and maintenance issues.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Additive Changes:**  
+  - When adding new exclusions, append them to the existing list and document the reason for each.
+- **Review and Test:**  
+  - Always review the impact of changes with a test build to ensure no required files are excluded.
+- **Version Control:**  
+  - Track changes to exclusion lists in version control with clear commit messages.
+- **Modularize for Large Projects:**  
+  - For large codebases, consider modularizing exclusions by feature or directory, then aggregating them.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Pattern Matching Engine:**  
+  - The component may only support certain pattern syntaxes (e.g., glob, not regex). Check documentation before use.
+- **Performance Impact:**  
+  - Excessive or complex exclusion patterns can slow down the build process.
+- **No Runtime Exclusions:**  
+  - Exclusions are typically static and cannot be changed at runtime.
+- **Platform-Specific Paths:**  
+  - Be aware of path separator differences between operating systems (use utilities to normalize paths).
+
+---
+
+> **Note:**  
+> Always refer to the latest project documentation for updates or changes to the Build Context Exclusions component. If you encounter unexpected behavior, consult with the build tooling team before making significant modifications.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `.dockerignore` |  | Purpose                                      | Key Components                          |
+|----------------------------------------------|---------------------------------------|
+| Exclude files/folders from Docker build context to reduce image size and build time. | Patterns specifying files/directories to ignore during Docker build. | |
+
+# Functional Requirements & Features: Build Context Exclusions
+
+## 1. Core Functionality
+
+The Build Context Exclusions component, as implemented via the `.dockerignore` file in the DevRox (Codegraph) codebase, provides the following primary features and capabilities:
+
+- **Selective Context Filtering:**  
+  Excludes specified files and directories from the Docker build context using pattern-based rules, ensuring only necessary files are sent to the Docker daemon.
+
+- **Security Enforcement:**  
+  Prevents sensitive files (e.g., `.env`) from being included in Docker images, reducing the risk of credential or secret leakage.
+
+- **Performance Optimization:**  
+  Minimizes the size of the build context by excluding large or unnecessary files (e.g., `.venv/`, `.git/`), resulting in faster build times and smaller image sizes.
+
+- **Build Consistency:**  
+  Ensures that only intended source code and dependencies are included in the image, reducing environment drift and improving reproducibility.
+
+- **Maintainability:**  
+  Provides a single, version-controlled configuration point for managing build context exclusions, which can be updated as the project evolves.
+
+## 2. User Problems Solved
+
+This component addresses the following business and user problems:
+
+- **Unintended Inclusion of Sensitive Data:**  
+  Prevents accidental inclusion of secrets, credentials, or environment variables in Docker images.
+
+- **Slow Build Times and Large Images:**  
+  Reduces the amount of data sent to the Docker daemon, improving build speed and reducing storage/network costs.
+
+- **Inconsistent Build Environments:**  
+  Ensures that only the required files are present in the image, leading to more predictable and reproducible builds.
+
+- **Unnecessary Artifacts in Production:**  
+  Excludes test caches, version control metadata, and build artifacts that are not needed at runtime, keeping production images clean.
+
+## 3. Acceptance Criteria
+
+Any implementation of Build Context Exclusions must satisfy the following requirements:
+
+1. **Pattern-Based Exclusion:**  
+   - The system must support exclusion patterns as defined in a `.dockerignore` file, using glob-style syntax.
+   - The following patterns must be present and function as intended:
+     - `.venv/`
+     - `.git/`
+     - `__pycache__/`
+     - `*.pyc`
+     - `*.pyo`
+     - `*.pyd`
+     - `.Python`
+     - `.env`
+     - `.pytest_cache/`
+
+2. **Security Enforcement:**  
+   - `.env` files must always be excluded from the build context.
+   - No sensitive or secret-containing files should be present in the final Docker image.
+
+3. **Performance Optimization:**  
+   - Exclusion of large directories (e.g., `.venv/`, `.git/`) must result in a measurable reduction in build context size.
+
+4. **Build Consistency:**  
+   - Excluded files and directories must not be present in the resulting Docker image.
+   - The build process must remain reproducible and consistent across environments.
+
+5. **Maintainability:**  
+   - The `.dockerignore` file must be version-controlled and updated as new sensitive or unnecessary files are introduced to the project.
+
+6. **Integration:**  
+   - The exclusion rules must be automatically applied by the Docker CLI during every `docker build` operation.
+
+## 4. Feature Dependencies
+
+This functionality depends on the following system components:
+
+- **Docker CLI:**  
+  The `.dockerignore` file is interpreted by the Docker CLI at build time; no application code interacts with it directly.
+
+- **Project File Structure:**  
+  The effectiveness of exclusions depends on the project adhering to standard directory and file naming conventions (e.g., `.venv/` for virtual environments).
+
+- **Version Control System:**  
+  The `.dockerignore` file must be maintained in the same repository as the source code to ensure consistency across builds.
+
+- **CI/CD Pipelines:**  
+  Automated build and deployment systems must respect the `.dockerignore` configuration to ensure secure and efficient builds.
+
+## 5. Edge Cases
+
+The following boundary conditions and special cases must be handled:
+
+1. **New Sensitive Files Introduced:**  
+   - If new files containing secrets are added to the project, the `.dockerignore` file must be updated promptly to exclude them.
+
+2. **Directory Naming Variations:**  
+   - If virtual environments or cache directories use non-standard names, additional patterns must be added to `.dockerignore`.
+
+3. **Overly Broad Exclusions:**  
+   - Patterns must not be so broad that they exclude required source files or dependencies, which could break builds.
+
+4. **Nested Directories:**  
+   - Exclusion patterns must correctly handle nested directories (e.g., `__pycache__/` in submodules).
+
+5. **Pattern Syntax Errors:**  
+   - Invalid or malformed patterns in `.dockerignore` must not cause build failures; Docker should ignore or warn about them.
+
+6. **Manual Overrides:**  
+   - If a file is explicitly included in the Dockerfile (e.g., via `ADD` or `COPY`), it must not be excluded by `.dockerignore` unless explicitly intended.
+
+---
+
+**Summary:**  
+The Build Context Exclusions component, as defined by the `.dockerignore` file, is essential for secure, efficient, and reproducible Docker builds in the DevRox (Codegraph) project. It must be maintained with clear, specific patterns to exclude sensitive, unnecessary, or bulky files and directories, and must integrate seamlessly with Docker and CI/CD workflows. All edge cases and dependencies must be considered to ensure robust and predictable build behavior.

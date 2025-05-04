@@ -1,0 +1,255 @@
+---
+description: Facilitates manual and automated integration testing of the STORM workflow.
+globs: test_storm.py
+alwaysApply: false
+---
+
+# Integration Test Harness Documentation
+
+## Product Requirements: Integration Test Harness
+
+### 1. Main Purpose
+
+- To provide a controlled environment for executing and validating integration tests across multiple system components.
+- To automate the process of verifying that different modules or services interact correctly according to defined interfaces and workflows.
+
+### 2. Key Features and Functionalities
+
+- **Test Orchestration:** Ability to define, schedule, and execute integration test suites.
+- **Configurable Test Scenarios:** Support for parameterized and data-driven test cases.
+- **Mocking and Stubbing:** Capability to simulate external dependencies and services.
+- **Result Reporting:** Generation of detailed test execution reports, including logs and error traces.
+- **Environment Management:** Setup and teardown of test environments, including database seeding and cleanup.
+- **Parallel Execution:** Support for running tests concurrently to reduce execution time.
+- **API and UI Integration:** Ability to test both API endpoints and user interface flows.
+- **Extensibility:** Plugin or scripting support for custom test logic.
+
+### 3. Critical Business Rules
+
+- All integration tests must run in an isolated environment to prevent interference with production data or services.
+- Test results must be reproducible; identical inputs and configurations should yield the same outcomes.
+- Only authorized users can trigger, modify, or view test executions and results.
+- All test failures must be logged with sufficient detail to enable root cause analysis.
+- The harness must support rollback or cleanup operations to maintain environment integrity after test execution.
+
+### 4. User Requirements and Constraints
+
+- **User Roles:** Support for multiple user roles (e.g., developer, QA engineer, admin) with appropriate permissions.
+- **Usability:** Intuitive interface for defining, running, and monitoring tests.
+- **Integration:** Compatibility with CI/CD pipelines and version control systems.
+- **Performance:** Ability to handle large test suites without significant degradation in performance.
+- **Security:** Secure handling of sensitive test data and credentials.
+- **Documentation:** Clear documentation and examples for onboarding new users.
+
+### 5. Important Edge Cases
+
+- Handling of intermittent network failures or timeouts during test execution.
+- Tests that depend on asynchronous or delayed responses from external systems.
+- Simultaneous execution of tests that modify shared resources.
+- Recovery from partial test failures or environment setup errors.
+- Graceful handling of unsupported or malformed test configurations.
+- Ensuring test isolation when multiple users or teams run tests concurrently.## Usage Rules and Guidelines
+
+This section outlines the correct usage, conventions, and best practices for working with the **Integration Test Harness** in the codebase. Adhering to these guidelines will help ensure reliable, maintainable, and effective integration tests.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Import the Harness Properly:**  
+  Always import the Integration Test Harness from its designated module or package. Example:
+  ```python
+  from tests.integration.harness import IntegrationTestHarness
+  ```
+- **Initialize in Test Setup:**  
+  Instantiate the harness in your test setup or fixture to ensure a clean environment for each test case.
+- **Use Provided APIs:**  
+  Interact with the system under test only through the harness's public methods and properties.
+- **Clean Up Resources:**  
+  Ensure that any resources (e.g., databases, files, network connections) initialized by the harness are properly cleaned up after each test.
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Naming Conventions:**  
+  - Test files should be named with the pattern `test_integration_*.py`.
+  - Test classes should inherit from `IntegrationTestHarness` or its designated subclass.
+- **Test Isolation:**  
+  - Each test should be independent and not rely on the state left by previous tests.
+- **Configuration:**  
+  - Use the harness's configuration mechanisms (e.g., fixtures, environment variables) rather than hardcoding values.
+- **Assertions:**  
+  - Use the standard assertion methods provided by the test framework (e.g., `pytest`, `unittest`).
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Direct System Manipulation:**  
+  Avoid interacting directly with the system under test (e.g., database, services) outside of the harness's API.
+- **Global State Leakage:**  
+  Do not store state in global variables or rely on side effects between tests.
+- **Skipping Cleanup:**  
+  Failing to clean up resources can lead to flaky tests and resource exhaustion.
+- **Overly Broad Tests:**  
+  Avoid writing tests that cover too many scenarios at once; prefer focused, single-purpose tests.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Follow Open/Closed Principle:**  
+  Extend the harness by subclassing or adding new methods, rather than modifying existing core logic.
+- **Document Extensions:**  
+  Clearly document any new methods or behaviors added to the harness.
+- **Write Additional Tests:**  
+  When modifying the harness, add or update tests to cover new or changed functionality.
+- **Code Review:**  
+  Submit changes to the harness for peer review to maintain quality and consistency.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Environment Dependencies:**  
+  The harness may require specific environment variables, services, or network access. Check the documentation before running tests.
+- **Performance:**  
+  Integration tests are typically slower than unit tests; avoid running them as part of every commit unless necessary.
+- **Parallel Execution:**  
+  Not all harnesses are thread-safe or support parallel test execution. Verify compatibility before enabling parallelism.
+- **Resource Usage:**  
+  Be mindful of resource consumption (e.g., database connections, disk space) when running large test suites.
+
+---
+
+By following these rules and guidelines, developers can ensure that integration tests are robust, maintainable, and provide reliable feedback on the system's behavior. For further details or questions, refer to the project’s testing documentation or contact the maintainers.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `test_storm.py` | Sure! Please provide the columns or the content of **test_storm.py** you want summarized. | Core functionality |
+
+# Functional Requirements & Features: Integration Test Harness (`test_storm.py`)
+
+This section defines the functional requirements and product features for the **Integration Test Harness** implemented in `codegraph/codegraph/test_storm.py`. These requirements are intended for AI coding agents and tools to ensure the preservation of core functionality, user value, and system integrity during code modification or refactoring.
+
+---
+
+## 1. Core Functionality
+
+The integration test harness must provide the following primary features and capabilities:
+
+### 1.1 Command-Line Interface (CLI)
+- Accepts user input via CLI arguments:
+  - `--topic` (required): Textual description of the codebase or project context.
+  - `--file-path` (required): Path to the source code file to analyze.
+  - `--output` (optional, default: `storm_report.md`): Output file path for saving reports.
+  - `--report-type` (optional, default: `comprehensive`): Type of report to generate. Allowed values:
+    - `comprehensive` (AI coding-focused detailed report)
+    - `integration` (human-readable concise documentation)
+    - `both` (generates and saves both reports with appropriate suffixes)
+
+### 1.2 End-to-End Workflow Execution
+- Instantiates the `STORMWorkflow` class with the provided `topic` and `file-path`.
+- Executes the full STORM workflow by invoking the `run()` method, which must:
+  - Perform AI-driven code analysis and interviews.
+  - Query the knowledge graph for code relationships.
+  - Generate both comprehensive and concise documentation reports.
+
+### 1.3 Report Extraction and Output Management
+- Extracts two report types from the workflow output:
+  - `comprehensive_report`: Detailed, AI-focused documentation.
+  - `concise_report`: Human-oriented, integration-focused summary.
+- Saves reports to disk:
+  - If `--report-type` is `both`, saves two files with `_comprehensive` and `_integration` suffixes to avoid overwriting.
+  - If a single report type is specified, saves to the path provided by `--output`.
+- Prints status and progress messages to standard output, including:
+  - Start of analysis
+  - Report save locations
+  - Completion of analysis
+
+### 1.4 Error Propagation
+- Allows exceptions during workflow execution or file I/O to surface, ensuring failures are visible for debugging and CI/CD feedback.
+
+---
+
+## 2. User Problems Solved
+
+The integration test harness addresses the following business and user problems:
+
+1. **End-to-End Validation**: Ensures all components of the STORM workflow (AI analysis, knowledge graph, report generation) work together as intended, catching integration issues not covered by unit tests.
+2. **Production-Like Testing**: Simulates real-world usage by running on actual source files and topics, surfacing environment-specific or data handling issues.
+3. **User-Friendly Testing Interface**: Provides a CLI for developers, testers, and CI/CD pipelines to specify test parameters without code changes, supporting both manual and automated workflows.
+4. **Reliable Report Generation**: Guarantees that both comprehensive and concise documentation artifacts are correctly produced, named, and stored for downstream consumption.
+5. **Continuous Quality Assurance**: Enables integration into CI/CD pipelines for ongoing validation, reducing regression risk and maintaining product quality.
+
+---
+
+## 3. Acceptance Criteria
+
+Any implementation or modification of the integration test harness must satisfy the following requirements:
+
+1. **CLI Argument Handling**
+   - All required arguments (`--topic`, `--file-path`) must be enforced.
+   - Optional arguments (`--output`, `--report-type`) must have correct defaults and allowed values.
+   - Invalid or missing arguments must result in clear error messages and non-zero exit codes.
+
+2. **Workflow Invocation**
+   - The script must instantiate `STORMWorkflow` with the provided arguments and call its `run()` method.
+   - The workflow must return a dictionary containing at least `comprehensive_report` and `concise_report` keys.
+
+3. **Report Output**
+   - Reports must be saved to disk according to the `--output` and `--report-type` arguments.
+   - When `--report-type` is `both`, two files must be created with `_comprehensive` and `_integration` suffixes, preserving the original extension if present.
+   - File write errors must be surfaced and not silently ignored.
+
+4. **Status Messaging**
+   - The script must print progress and completion messages, including the file paths of saved reports.
+
+5. **Error Handling**
+   - Any exceptions during workflow execution or file I/O must propagate to the user/CI system.
+   - The script must exit with a non-zero status code on failure.
+
+6. **Integration Scope**
+   - The script must not contain unit tests or reusable library functions; it is a standalone CLI tool for integration testing.
+
+---
+
+## 4. Feature Dependencies
+
+The integration test harness depends on the following system components:
+
+- **STORMWorkflow Class**: Located in `storm_workflow.py`, encapsulates the core logic for AI analysis, knowledge graph querying, and report generation.
+- **Knowledge Graph and AI Models**: The workflow must have access to the necessary AI models and knowledge graph infrastructure.
+- **File System Access**: The script must have permission to read the target source file and write output reports to disk.
+- **Python Standard Library**: Relies on `argparse`, `sys`, and file I/O modules.
+
+---
+
+## 5. Edge Cases
+
+The following boundary conditions and special cases must be handled:
+
+1. **Missing or Invalid Arguments**
+   - Omission of required arguments (`--topic`, `--file-path`) must result in a usage error and non-zero exit.
+   - Invalid `--report-type` values must be rejected with a clear error.
+
+2. **Output File Naming**
+   - If the `--output` path does not include an extension, the script must still append the correct suffixes for `both` report types.
+   - If the output file already exists, it must be overwritten without prompting.
+
+3. **Empty or Malformed Reports**
+   - If the workflow returns empty or missing report content, the script must still create the output files (possibly empty) and print a warning.
+
+4. **File I/O Errors**
+   - If the output directory does not exist or is not writable, the script must fail with an appropriate error message.
+
+5. **Workflow Execution Failures**
+   - Any exception raised by `STORMWorkflow.run()` must be propagated and result in a non-zero exit code.
+
+6. **Non-Standard File Paths**
+   - The script must handle file paths with spaces, special characters, or no extension.
+
+---
+
+**Note:** These requirements are intended to be machine-readable and unambiguous for AI coding agents. Any code modifications must preserve the above functional contract to ensure continued reliability and product value.

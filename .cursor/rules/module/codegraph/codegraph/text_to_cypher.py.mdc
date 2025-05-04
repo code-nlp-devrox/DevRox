@@ -1,0 +1,179 @@
+---
+description: Converts natural language text queries into Cypher queries for graph database operations.
+globs: text_to_cypher.py, reflection_bot.py, config.py, search_engines.py
+alwaysApply: false
+---
+
+# Documentation for @text_to_cypher.py
+
+---
+
+## 1. File Purpose and Overview
+
+The `@text_to_cypher.py` file provides a critical interface for translating natural language queries into Cypher queries, executing them against a Neo4j graph database, and returning the results. Its core purpose is to enable users and downstream systems to interact with the code knowledge graph using plain English, leveraging Large Language Models (LLMs) for query generation and ensuring results are accurate and relevant. This file solves the problem of bridging human intent and graph database querying, making codebase metadata accessible without requiring Cypher expertise.
+
+---
+
+## 2. Codebase Integration
+
+### ARCHITECTURAL ROLE
+
+`@text_to_cypher.py` acts as the central translation and execution layer between user-facing components (such as chatbots or search tools) and the Neo4j code knowledge graph. It encapsulates the logic for:
+- Converting natural language to Cypher queries using LLMs.
+- Executing those queries on the Neo4j database.
+- Formatting and returning results in a standardized way.
+
+This file is a key enabler for natural language access to the codebase’s structured metadata, making it foundational for any AI-driven code search, documentation, or analysis features.
+
+### KEY RESPONSIBILITIES
+
+- **LLM-Driven Query Generation:** Uses LLMs to interpret user queries and generate valid Cypher statements, informed by the current graph schema.
+- **Database Query Execution:** Manages Neo4j connections, executes generated Cypher, and retrieves results.
+- **Input Validation:** Ensures that incoming queries are well-formed and safe to process.
+- **Result Formatting:** Packages query results and errors in a consistent format for downstream consumption.
+- **Caching:** Optimizes repeated queries by caching LLM outputs.
+
+### UPSTREAM DEPENDENCIES
+
+- **Configuration Modules:**  
+  - `codegraph/codegraph/config.py` and `codegraph/hi_docs/config.py` provide environment variables and configuration for Neo4j connection and possibly LLM provider settings.
+- **LLM Provider Functions:**  
+  - Functions such as `get_provider_llm`, `get_llm`, and `get_openai_llm` are imported to instantiate and interact with LLMs for query generation.
+- **Schema Information:**  
+  - The `get_schema_info` function supplies up-to-date graph schema details, which are embedded in LLM prompts to ensure generated Cypher is valid.
+- **Pydantic:**  
+  - Used for input validation via the `TextToCypherInput` model.
+- **Neo4j Python Driver:**  
+  - Handles all database connectivity and query execution.
+
+### DOWNSTREAM DEPENDENTS
+
+- **Chatbot and Search Engine Modules:**  
+  - `codegraph/chatbot/src/bot/search_engines.py` and `codegraph/chatbot/src/bot/reflection_bot.py` depend on this file to process user queries, retrieve codebase insights, and power conversational interfaces.
+- **Tooling and Orchestration Layers:**  
+  - The `@tool`-decorated `text_to_cypher` function exposes this functionality as a reusable tool, likely integrated into broader AI workflows or agent systems.
+
+### INTERFACES & INTERACTIONS
+
+- **Tool API:**  
+  - The `text_to_cypher` function, decorated with `@tool`, serves as the main public interface. It accepts validated input, orchestrates query generation and execution, and returns results or error messages.
+- **Singleton Generator:**  
+  - The `get_generator` function ensures a single instance of `CypherQueryGenerator` is used, optimizing resource usage and connection management.
+- **Data Flow:**  
+  - User input → `text_to_cypher` (validation) → `CypherQueryGenerator.generate_cypher` (LLM) → `CypherQueryGenerator.execute_query` (Neo4j) → formatted result.
+
+### INITIALIZATION & LIFECYCLE
+
+- **Lazy Initialization:**  
+  - The `CypherQueryGenerator` instance is created on-demand via `get_generator`, ensuring resources are only allocated when needed.
+- **Connection Management:**  
+  - Upon instantiation, the generator establishes a Neo4j connection and verifies connectivity.
+- **Caching:**  
+  - LLM-generated Cypher queries are cached to avoid redundant computation.
+- **Resource Cleanup:**  
+  - The `close` method allows for explicit resource release, though lifecycle management is primarily handled at the singleton level.
+
+---
+
+## 3. Dependency Information
+
+- **Classes:**  
+  - `QueryResult`: Container for query results and errors.
+  - `TextToCypherInput`: Pydantic model for input validation.
+  - `CypherQueryGenerator`: Main class for query generation and execution.
+
+- **Functions:**  
+  - `get_generator`: Provides a singleton instance of the generator.
+  - `text_to_cypher`: Main tool interface for external callers.
+
+- **Depends On:**  
+  - `codegraph/codegraph/config.py` (configuration)
+  - `codegraph/hi_docs/config.py` (configuration)
+  - LLM provider functions: `get_schema_info`, `get_llm`, `get_openai_llm`, `get_provider_llm`
+  - Neo4j Python driver
+  - Pydantic
+
+- **Depended On By:**  
+  - `codegraph/chatbot/src/bot/search_engines.py`
+  - `codegraph/chatbot/src/bot/reflection_bot.py`
+
+- **Exports:**  
+  - LLM and schema provider functions for use elsewhere in the codebase.
+
+---
+
+## 4. File Structure
+
+- **`QueryResult` (dataclass):**  
+  - Encapsulates the result of a Cypher query, including content and optional error message.
+
+- **`TextToCypherInput` (Pydantic model):**  
+  - Defines and validates the schema for incoming natural language queries.
+
+- **`CypherQueryGenerator` (class):**  
+  - Handles LLM-based Cypher generation, Neo4j connection management, query execution, and result formatting.
+  - Key methods:
+    - `__init__`: Initializes LLMs and Neo4j connection.
+    - `_verify_connection`: Ensures database is reachable.
+    - `generate_cypher`: Converts text to Cypher using LLM (with caching).
+    - `execute_query`: Runs Cypher on Neo4j and formats results.
+    - `close`: Cleans up resources.
+
+- **`get_generator` (function):**  
+  - Returns a singleton instance of `CypherQueryGenerator`.
+
+- **`text_to_cypher` (function, @tool):**  
+  - Main entry point for converting and executing queries, exposed as a tool for integration.
+
+---
+
+## 5. Coding Rules and Guidelines
+
+1. **Singleton Pattern for Generator:**  
+   - Always use `get_generator()` to obtain the `CypherQueryGenerator` instance; do not instantiate directly elsewhere.
+
+2. **Input Validation via Pydantic:**  
+   - All external inputs must be validated using the `TextToCypherInput` model.
+
+3. **LLM Prompt Schema Consistency:**  
+   - Ensure that the schema information provided to the LLM in prompts is always up-to-date with the actual Neo4j schema.
+
+4. **Tool Interface Exposure:**  
+   - Expose user-facing functions as tools using the `@tool` decorator for integration with agent frameworks.
+
+5. **Caching for LLM Calls:**  
+   - Use `@lru_cache` on LLM query generation to optimize for repeated queries.
+
+---
+
+## 6. Anti-Patterns to Avoid
+
+1. **Direct Instantiation of CypherQueryGenerator:**  
+   - Do not create new instances directly; always use `get_generator()` to avoid multiple database connections and inconsistent state.
+
+2. **Bypassing Input Validation:**  
+   - Never call internal methods with unvalidated input; always use the Pydantic model for all user-facing entry points.
+
+3. **Hardcoding Schema in Multiple Places:**  
+   - Do not duplicate schema information; always source from `get_schema_info()` to prevent drift.
+
+4. **Ignoring Thread Safety:**  
+   - The singleton pattern is not thread-safe; avoid using this module in multi-threaded contexts without additional synchronization.
+
+---
+
+## 7. Testing Requirements
+
+- **Mock External Services:**  
+  - When testing, mock both the Neo4j driver and LLM provider functions to ensure tests are deterministic and do not require external resources.
+
+- **Test Caching Behavior:**  
+  - Verify that repeated queries are served from cache and that cache invalidation works as expected.
+
+- **Schema Consistency Tests:**  
+  - Ensure that changes in the graph schema are reflected in the LLM prompt and do not break query generation.
+
+---
+
+**Summary:**  
+`@text_to_cypher.py` is a pivotal integration layer that enables natural language access to the code knowledge graph, serving as the bridge between user intent and graph database querying. It is tightly coupled with configuration, LLM providers, and Neo4j, and is a core dependency for chatbot and search engine modules. Its design emphasizes input validation, caching, and consistent schema usage, with a singleton pattern for resource management. Proper integration and adherence to its patterns are essential for reliable, scalable, and maintainable codebase search and documentation features.

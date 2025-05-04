@@ -1,0 +1,296 @@
+---
+description: Implements BM25 keyword search, vector similarity search, and Cypher graph search with LLM-based query generation and consistent result formatting.
+globs: search_engines.py
+alwaysApply: false
+---
+
+# Multi-Paradigm Search Engines Documentation
+
+## Product Requirements: Multi-Paradigm Search Engines
+
+### 1. Main Purpose
+
+- Enable users to perform searches using multiple paradigms (e.g., keyword, semantic, faceted, natural language) within a unified interface.
+- Deliver highly relevant, context-aware results by leveraging different search methodologies.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Multi-Paradigm Support:**  
+  - Keyword-based search  
+  - Semantic search (conceptual/meaning-based)  
+  - Faceted search (filtering by attributes)  
+  - Natural language query support  
+  - Boolean and advanced query operators
+
+- **Unified Search Interface:**  
+  - Single entry point for all search paradigms  
+  - Dynamic switching or blending of paradigms based on user input
+
+- **Result Ranking and Relevance:**  
+  - Intelligent ranking algorithms that consider paradigm context  
+  - Personalization and contextual awareness
+
+- **Filtering and Sorting:**  
+  - Real-time filtering by facets (e.g., date, category, author)  
+  - Customizable sorting options
+
+- **Result Presentation:**  
+  - Highlighting of matched terms/concepts  
+  - Snippet generation for context  
+  - Grouping or clustering of results by paradigm or topic
+
+- **Extensibility:**  
+  - API for integrating new search paradigms  
+  - Modular architecture for easy updates
+
+---
+
+### 3. Critical Business Rules
+
+- All search paradigms must return results within a defined maximum response time (e.g., <2 seconds).
+- User privacy and data security must be maintained; no unauthorized logging of queries or results.
+- Search results must respect user permissions and access controls.
+- Faceted filters must always reflect the current result set accurately.
+- Semantic and natural language searches must not degrade the performance of keyword searches.
+
+---
+
+### 4. User Requirements and Constraints
+
+- Users must be able to select or combine search paradigms as needed.
+- The interface must be intuitive and accessible (WCAG 2.1 compliance).
+- Support for multiple languages/locales.
+- Mobile and desktop compatibility.
+- Users should be able to save, share, and revisit search queries.
+- System must handle high concurrency and large datasets efficiently.
+
+---
+
+### 5. Important Edge Cases
+
+- **Ambiguous Queries:**  
+  - Handle queries that could be interpreted by multiple paradigms (e.g., "Apple" as fruit or company).
+
+- **No Results Found:**  
+  - Provide helpful suggestions or alternative paradigms.
+
+- **Conflicting Filters:**  
+  - Gracefully handle cases where selected facets yield zero results.
+
+- **Mixed Paradigm Queries:**  
+  - Correctly parse and process queries that blend multiple paradigms (e.g., "Find articles about AI published after 2020").
+
+- **Partial Data or Indexing Delays:**  
+  - Ensure users are notified if results may be incomplete due to ongoing indexing or data sync.
+
+- **Permission Changes Mid-Session:**  
+  - Update results in real-time if user permissions change during a session.
+
+---## Usage Rules and Guidelines
+
+This section outlines the correct usage, conventions, and best practices for working with the **Multi-Paradigm Search Engines** component. Adhering to these guidelines will help ensure maintainability, consistency, and optimal performance within the codebase.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Import the Component Properly:**  
+  Always import the Multi-Paradigm Search Engine module using the designated entry point (e.g., `import { MultiParadigmSearchEngine } from 'search-engines';`).
+- **Initialize with Required Configuration:**  
+  Ensure all required configuration options (e.g., supported paradigms, data sources) are provided during instantiation.
+- **Use Provided Interfaces:**  
+  Interact with the search engine only through its public API (e.g., `search(query, options)`), avoiding direct manipulation of internal state.
+
+---
+
+### 2. Patterns and Conventions
+
+- **Paradigm Naming:**  
+  Use consistent, lowercase, and hyphen-separated names for paradigms (e.g., `full-text`, `semantic`, `regex`).
+- **Query Object Structure:**  
+  Always pass queries as structured objects, not raw strings, to support multi-paradigm compatibility.
+- **Result Normalization:**  
+  Expect all search results to conform to the standardized result interface (`SearchResult`), regardless of paradigm.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Mixing Paradigm Logic:**  
+  Avoid embedding paradigm-specific logic outside the search engine component. Use the engine’s built-in mechanisms for paradigm selection and execution.
+- **Bypassing Validation:**  
+  Do not bypass input validation or result normalization steps, as this can lead to inconsistent behavior.
+- **Hardcoding Paradigm Types:**  
+  Refrain from hardcoding paradigm types in client code; instead, use the engine’s discovery or registration methods.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Follow the Extension API:**  
+  When adding new paradigms, use the official extension points (e.g., `registerParadigm()`) and implement the required interfaces.
+- **Write Comprehensive Tests:**  
+  Ensure all new paradigms or modifications are covered by unit and integration tests, especially for edge cases.
+- **Document New Paradigms:**  
+  Update documentation and usage examples whenever new paradigms or features are added.
+- **Maintain Backward Compatibility:**  
+  Avoid breaking changes to the public API; use deprecation warnings and migration guides if necessary.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Performance Considerations:**  
+  Multi-paradigm searches may incur additional overhead; optimize queries and avoid unnecessary paradigm combinations.
+- **Supported Paradigms:**  
+  Only paradigms registered with the engine are available; unregistered paradigms will result in errors.
+- **Thread Safety:**  
+  The component is not guaranteed to be thread-safe; avoid concurrent modifications to shared engine instances.
+- **Resource Usage:**  
+  Some paradigms (e.g., semantic search) may require significant memory or external services; monitor resource usage accordingly.
+
+---
+
+By following these rules and guidelines, developers can ensure robust and maintainable integration of Multi-Paradigm Search Engines within their projects. For further details, refer to the official API documentation and code examples.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `search_engines.py` | Sure! Please provide the columns or the content of `search_engines.py` so I can summarize each accordingly. | Core functionality |
+
+# Functional Requirements & Features: Multi-Paradigm Search Engines
+
+This section defines the functional requirements and product features for the **Multi-Paradigm Search Engines** component, as implemented in `search_engines.py`. These requirements are intended for AI coding agents and tools to ensure the preservation and correct evolution of core search functionalities within the DevRox (Codegraph) platform.
+
+---
+
+## 1. Core Functionality
+
+### 1.1. Multi-Paradigm Search Orchestration
+
+- **Keyword-Based Search (BM25)**
+  - Implements BM25 ranking over codebase modules stored in Neo4j.
+  - Preprocesses queries (tokenization, stop word removal, normalization).
+  - Scores files based on documentation, code content, and file name matches.
+  - Returns top-N ranked results as standardized `SearchResult` objects.
+
+- **Semantic Vector Search**
+  - Generates vector embeddings for queries using an embedding model.
+  - Queries Pinecone vector index for semantically similar code files or documents.
+  - Returns results with metadata (file path, code/documentation presence, similarity score).
+  - Adapts raw results into standardized `SearchResult` objects.
+
+- **Graph-Based Cypher Search with LLM Orchestration**
+  - Combines BM25 and vector search to identify relevant files.
+  - Constructs prompts for an LLM to generate Cypher queries targeting the Neo4j knowledge graph.
+  - Executes generated Cypher queries asynchronously.
+  - Aggregates and standardizes results into `SearchResult` objects.
+  - Provides fallback Cypher queries if LLM generation fails.
+
+- **Result Standardization**
+  - All search engines must output results in a unified `SearchResult` data class for downstream processing.
+
+- **Dependency Injection**
+  - External clients (LLM, Neo4j, Pinecone) are injected via constructors for testability and configuration.
+
+- **Error Handling and Fallbacks**
+  - Each search engine must handle its own exceptions and provide fallback results or error messages.
+
+---
+
+## 2. User Problems Solved
+
+- **Heterogeneous Search Needs**
+  - Enables users to find code artifacts by keyword, semantic meaning, or structural relationships.
+- **Natural Language Query Bridging**
+  - Translates user natural language queries into actionable search operations, including LLM-generated graph queries.
+- **Maximized Relevance and Coverage**
+  - Orchestrates multiple search paradigms to increase recall and precision, reducing missed relevant files.
+- **Consistent, Structured Results**
+  - Provides uniform result objects for easy fusion, deduplication, and presentation.
+- **Scalability and Extensibility**
+  - Supports injection of new search strategies and external services.
+- **Robustness**
+  - Ensures continued operation and graceful degradation in the event of partial service failures.
+
+---
+
+## 3. Acceptance Criteria
+
+### 3.1. BM25 Keyword Search
+
+- Must preprocess queries (tokenize, remove stop words, normalize).
+- Must score files using BM25 on documentation and code content.
+- Must apply additional weighting for file name matches.
+- Must return top-N results as `SearchResult` objects.
+- Must handle Neo4j connection errors gracefully and provide fallback messaging.
+
+### 3.2. Semantic Vector Search
+
+- Must generate vector embeddings for input queries.
+- Must query Pinecone index and retrieve top-K semantically similar files/documents.
+- Must include file path, code/documentation presence, and similarity score in results.
+- Must wrap results in `SearchResult` objects.
+- Must provide fallback if Pinecone is unavailable or returns no results.
+
+### 3.3. Cypher Graph Search with LLM
+
+- Must use BM25 and vector search to identify relevant files for the query.
+- Must construct a prompt for the LLM including the query, relevant files, and schema.
+- Must instruct the LLM to generate exactly 4 concise Cypher queries.
+- Must execute Cypher queries asynchronously against Neo4j.
+- Must aggregate and standardize results as `SearchResult` objects.
+- Must provide fallback Cypher queries if LLM generation fails or no relevant files are found.
+- Must log errors and handle exceptions robustly.
+
+### 3.4. Result Standardization
+
+- All search engines must output results as instances of the `SearchResult` data class with fields for source, content, and metadata.
+
+### 3.5. Dependency Injection
+
+- All external service clients (LLM, Neo4j, Pinecone) must be injected via constructors.
+
+### 3.6. Error Handling
+
+- Each search engine must catch and log exceptions.
+- Each search engine must provide fallback results or error messages to the caller.
+
+---
+
+## 4. Feature Dependencies
+
+- **Neo4j Graph Database**
+  - Required for BM25 keyword search and Cypher graph search.
+- **Pinecone Vector Database**
+  - Required for semantic vector search.
+- **LLM Service (e.g., ChatAnthropic)**
+  - Required for generating Cypher queries from natural language.
+- **SearchResult Data Class**
+  - Required for result standardization across all engines.
+- **Configuration Management**
+  - Environment variables or config files must provide service credentials and parameters.
+
+---
+
+## 5. Edge Cases
+
+- **Empty or Non-Informative Queries**
+  - Must return a clear message or empty result set if the query is empty or contains only stop words.
+- **No Results Found**
+  - Must return a standardized empty result set or fallback message if no results are found in any search paradigm.
+- **Partial Service Outages**
+  - If Neo4j, Pinecone, or LLM is unavailable, must degrade gracefully and provide partial results or fallback messaging.
+- **LLM Generation Failure**
+  - If the LLM fails to generate valid Cypher queries, must use predefined fallback queries or return an informative error.
+- **Duplicate Results Across Engines**
+  - Must deduplicate results when aggregating from multiple search paradigms.
+- **Malformed or Unexpected Data**
+  - Must validate and sanitize all external data before wrapping in `SearchResult` objects.
+- **Timeouts**
+  - Must handle and log timeouts from external services, returning partial results if possible.
+
+---
+
+**Note:** All requirements above must be preserved and validated by AI coding agents when modifying or extending the `search_engines.py` module or related components.

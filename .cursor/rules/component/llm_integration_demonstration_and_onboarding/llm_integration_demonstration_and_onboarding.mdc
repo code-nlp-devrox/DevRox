@@ -1,0 +1,279 @@
+---
+description: The `llm_example.py` script demonstrates provider-agnostic usage of LLMs for tasks like text translation and code analysis. It uses a factory pattern to instantiate LLMs from multiple providers, constructs structured prompts with message classes, and provides a CLI interface for flexible testing. It serves as a developer onboarding and reference tool for integrating LLMs consistently.
+globs: llm_example.py
+alwaysApply: false
+---
+
+# LLM Integration Demonstration and Onboarding Documentation
+
+## Product Requirements: LLM Integration Demonstration and Onboarding
+
+### 1. Main Purpose
+
+- Provide a guided, interactive demonstration of integrating a Large Language Model (LLM) into user applications.
+- Facilitate onboarding for new users or teams, ensuring they understand integration steps, capabilities, and best practices.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Step-by-Step Integration Guide:**  
+  Interactive walkthrough covering authentication, API usage, and response handling.
+- **Live Code Examples:**  
+  Executable code snippets in multiple languages (e.g., Python, JavaScript).
+- **Sandbox Environment:**  
+  Safe space for users to test LLM queries without affecting production data.
+- **Error Handling Demonstrations:**  
+  Showcase common integration errors and recommended solutions.
+- **Progress Tracking:**  
+  Visual indicators of onboarding completion and next steps.
+- **Resource Links:**  
+  Direct access to documentation, support, and community forums.
+
+---
+
+### 3. Critical Business Rules
+
+1. **Data Privacy:**  
+   No user-provided data in the demo environment should be stored or used outside the demonstration context.
+2. **API Rate Limits:**  
+   Enforce demo-specific rate limits to prevent abuse and ensure fair usage.
+3. **Authentication:**  
+   Only authenticated users can access the onboarding and demo features.
+4. **Version Consistency:**  
+   Demonstrations must reflect the current production LLM API version.
+
+---
+
+### 4. User Requirements and Constraints
+
+- **Supported Platforms:**  
+  Must be accessible via modern web browsers (Chrome, Firefox, Edge, Safari).
+- **User Roles:**  
+  Both technical (developers) and non-technical (product managers) users should be able to complete onboarding.
+- **Accessibility:**  
+  Comply with WCAG 2.1 AA accessibility standards.
+- **No Production Impact:**  
+  Demo actions must not affect live or production data/systems.
+- **Session Timeout:**  
+  Inactive demo sessions should automatically expire after a set period (e.g., 30 minutes).
+
+---
+
+### 5. Important Edge Cases
+
+- **Network Interruptions:**  
+  Handle loss of connectivity gracefully, allowing users to resume onboarding.
+- **Invalid API Keys:**  
+  Provide clear feedback and recovery steps if users input incorrect credentials.
+- **Unsupported Browsers:**  
+  Detect and inform users if their browser is not supported.
+- **Concurrent Sessions:**  
+  Prevent conflicts if a user opens multiple onboarding sessions simultaneously.
+- **Partial Completion:**  
+  Allow users to save progress and return later without losing their place.
+
+---## Usage Rules and Guidelines
+
+This section provides practical guidance for developers integrating and working with the **LLM Integration Demonstration and Onboarding** component. Follow these rules and recommendations to ensure consistency, maintainability, and reliability.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Import the Component Properly:**  
+  Always import the component from its designated module or package. For example:
+  ```js
+  import { LLMIntegrationDemo } from 'components/llm-integration';
+  ```
+- **Encapsulate in Parent Containers:**  
+  Place the component within the appropriate parent container or layout to ensure correct styling and context.
+- **Pass Required Props:**  
+  Ensure all required props (e.g., `onComplete`, `userId`, `llmProvider`) are provided and validated.
+- **Initialize Dependencies:**  
+  Confirm that any necessary context providers or API clients are initialized before rendering the component.
+
+---
+
+### 2. Patterns and Conventions
+
+- **Naming Conventions:**  
+  Use PascalCase for component names and camelCase for props and methods.
+- **State Management:**  
+  Prefer using the provided context or hooks for managing state related to LLM onboarding.
+- **Event Handling:**  
+  Use clearly named callback props (e.g., `onSuccess`, `onError`) for handling user actions and LLM responses.
+- **Styling:**  
+  Follow the project's styling conventions (e.g., CSS Modules, styled-components) and avoid inline styles unless necessary.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Direct API Calls:**  
+  Avoid making direct API calls inside the component. Use the provided service layer or hooks.
+- **Hardcoding Values:**  
+  Do not hardcode LLM provider names, endpoints, or configuration values. Use environment variables or configuration files.
+- **Ignoring Error States:**  
+  Always handle loading and error states gracefully to prevent poor user experience.
+- **Bypassing Validation:**  
+  Do not bypass input or prop validation, as this can lead to runtime errors.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Component Composition:**  
+  Favor composition over inheritance. Break down complex logic into smaller, reusable components or hooks.
+- **Type Safety:**  
+  Use TypeScript interfaces or PropTypes to enforce prop types and improve maintainability.
+- **Testing:**  
+  Write unit and integration tests for any new features or modifications. Use mocks for LLM responses where appropriate.
+- **Documentation:**  
+  Update the component's README or inline documentation when making significant changes.
+
+---
+
+### 5. Constraints and Limitations
+
+- **LLM Provider Support:**  
+  The component currently supports only the providers listed in the configuration. Adding new providers may require additional integration work.
+- **Authentication:**  
+  Ensure the user is authenticated before initiating the onboarding process.
+- **Rate Limits:**  
+  Be aware of any rate limits imposed by the LLM provider APIs and handle them appropriately.
+- **Browser Compatibility:**  
+  The component is tested on modern browsers; legacy browser support is not guaranteed.
+- **Accessibility:**  
+  Accessibility (a11y) features are basic; further enhancements may be needed for full compliance.
+
+---
+
+> **Note:**  
+> For further details or to request enhancements, refer to the project documentation or contact the maintainers.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `llm_example.py` | Sure! Please provide the columns or the content of `llm_example.py` so I can summarize accordingly. | Core functionality |
+
+# Functional Requirements & Features  
+## LLM Integration Demonstration and Onboarding
+
+This section defines the functional requirements and product features for the `llm_example.py` component, which serves as a demonstration and onboarding tool for integrating Large Language Models (LLMs) in a provider-agnostic manner. The requirements are structured to guide AI coding agents in preserving core functionality, user value, and system integrity.
+
+---
+
+## 1. Core Functionality
+
+### 1.1 Provider-Agnostic LLM Integration
+- Instantiate LLM objects using a factory function (`get_llm(provider=None)`) that abstracts away provider-specific details.
+- Support seamless switching between at least two LLM providers (Anthropic, OpenAI) via configuration or CLI arguments.
+- Enforce abstraction: prohibit direct instantiation of provider-specific LLM classes within this component.
+
+### 1.2 Demonstration of Core LLM Tasks
+- **Text Translation**
+  - Translate input text into a specified target language (default: French).
+  - Use structured prompt messages (`SystemMessage`, `HumanMessage`) for LLM interaction.
+  - Return and print the translated text.
+- **Code Analysis**
+  - Analyze a provided code snippet and return a brief analysis.
+  - Use structured prompt messages for LLM interaction.
+  - Return and print the analysis result.
+
+### 1.3 Command-Line Interface (CLI)
+- Provide a CLI entry point (`main()` function) that allows:
+  - Selection of LLM provider via `--provider` argument (`anthropic` or `openai`).
+  - Selection of task via `--task` argument (`translate` or `analyze`).
+- Accept example input for each task and print results and metadata.
+
+### 1.4 Metadata Reporting
+- After each LLM invocation, print:
+  - The type of LLM instance used.
+  - The model name (via `get_model_name(llm)`).
+  - The temperature setting (via `get_llm_attribute(llm, "temperature")`).
+
+### 1.5 Code Structure and Best Practices
+- Use structured prompt messages for all LLM interactions.
+- Rely exclusively on the LLM factory and utility functions for instantiation and metadata.
+- Handle all user configuration through standard `argparse` CLI parsing.
+- Serve as a template and educational resource for developers.
+
+---
+
+## 2. User Problems Solved
+
+- **Unified LLM Integration:** Provides a clear, practical example for integrating multiple LLM providers without provider-specific code.
+- **Concrete Usage Examples:** Offers ready-to-run examples for common LLM tasks (translation, code analysis).
+- **Developer Education:** Demonstrates best practices for prompt structuring, abstraction, and metadata handling.
+- **Flexible Testing & Onboarding:** Enables easy testing and onboarding via a CLI, reducing the learning curve for new developers.
+- **Reference Implementation:** Acts as a template for building consistent, maintainable LLM-powered features.
+
+---
+
+## 3. Acceptance Criteria
+
+1. **Provider Abstraction**
+   - The component must not directly instantiate provider-specific LLM classes.
+   - All LLM objects must be created via the `get_llm(provider)` factory function.
+
+2. **Task Demonstrations**
+   - The script must implement both `translate_text` and `analyze_code` functions.
+   - Each function must:
+     - Use `SystemMessage` and `HumanMessage` for prompt construction.
+     - Invoke the LLM and return the result.
+     - Print the LLM type, model name, and temperature after invocation.
+
+3. **CLI Functionality**
+   - The script must provide a CLI with `--provider` and `--task` arguments.
+   - The CLI must allow users to select between at least two providers and two tasks.
+   - The CLI must print the result and metadata for the selected task.
+
+4. **Metadata Transparency**
+   - After each LLM call, the script must print:
+     - The class name of the LLM instance.
+     - The model name.
+     - The temperature setting.
+
+5. **Provider Switching**
+   - Switching providers via CLI must result in the correct provider being used for the LLM task.
+
+6. **Prompt Structure**
+   - All LLM invocations must use structured prompt messages (no raw string prompts).
+
+7. **Educational Value**
+   - The script must be readable, well-structured, and serve as a template for new developers.
+
+---
+
+## 4. Feature Dependencies
+
+- **LLM Factory and Utilities:**  
+  - Requires `get_llm(provider)`, `get_model_name(llm)`, and `get_llm_attribute(llm, "temperature")` utility functions.
+- **Prompt Message Classes:**  
+  - Depends on `SystemMessage` and `HumanMessage` classes for prompt construction.
+- **Provider Implementations:**  
+  - Requires Anthropic and OpenAI LLM provider implementations to be available and compatible with the factory.
+- **CLI Parsing:**  
+  - Relies on Python’s `argparse` module for command-line argument parsing.
+
+---
+
+## 5. Edge Cases
+
+- **Invalid Provider Argument:**  
+  - If an unsupported provider is specified, the script must raise a clear error and exit gracefully.
+- **Missing Provider Implementation:**  
+  - If a selected provider is not implemented or not available, the script must notify the user and exit.
+- **Malformed Input:**  
+  - If input text or code is empty or malformed, the script must handle gracefully and print an informative message.
+- **LLM Invocation Failure:**  
+  - If the LLM invocation fails (e.g., network error, API error), the script must catch the exception, print an error message, and exit with a non-zero status.
+- **Metadata Retrieval Failure:**  
+  - If model name or temperature cannot be retrieved, the script must print a warning but continue execution.
+- **CLI Argument Conflicts:**  
+  - If both `--provider` and `--task` are missing or invalid, the script must print usage instructions and exit.
+
+---
+
+**Note:**  
+All requirements above must be preserved in any code modifications to ensure the component continues to serve as a robust, provider-agnostic demonstration and onboarding tool for LLM integration.

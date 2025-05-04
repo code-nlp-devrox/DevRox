@@ -1,0 +1,382 @@
+---
+description: A comprehensive subsystem within the codegraph project that automates generation of semantically rich, multi-format documentation for large codebases. It integrates code analysis, semantic clustering, AI-driven multi-perspective interviews, and structured workflows to produce file-level, topic-wise, and repository-wide documentation. The system leverages Neo4j knowledge graphs, vector embeddings, LLMs, cloud storage (AWS S3), and scalable execution environments (AWS ECS Fargate).
+globs: node_functions.py, storm_workflow.py, hi_docs_workflow.py, filewise_documentation_workflow.py, topicwise_documentation_workflow.py, helpers.py
+alwaysApply: false
+---
+
+# Automated AI-Driven Codebase Documentation Generation Documentation
+
+## Product Requirements: Automated AI-Driven Codebase Documentation Generation
+
+### 1. Main Purpose
+
+- Automatically generate accurate, up-to-date, and human-readable documentation for codebases using AI, reducing manual effort and improving code maintainability.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Automated Parsing:** Analyze source code (multiple languages) to extract classes, functions, methods, and comments.
+- **AI-Powered Summarization:** Use AI models to generate concise, context-aware documentation for code elements.
+- **Change Detection:** Monitor codebase for changes and update documentation accordingly.
+- **Customizable Output:** Support various documentation formats (Markdown, HTML, reStructuredText, etc.).
+- **Integration:** Seamless integration with popular version control systems (e.g., GitHub, GitLab).
+- **Search and Navigation:** Enable full-text search and easy navigation within generated documentation.
+- **Annotation Support:** Allow developers to add or override AI-generated documentation with manual notes.
+- **Multi-language Support:** Handle codebases written in different programming languages.
+
+---
+
+### 3. Critical Business Rules
+
+- **Accuracy:** Documentation must accurately reflect the current state and intent of the code.
+- **Security:** Sensitive information (e.g., secrets, credentials) must never be included in generated documentation.
+- **Versioning:** Documentation must be versioned in sync with codebase releases.
+- **Compliance:** Generated documentation must comply with company and industry standards (e.g., privacy, accessibility).
+- **Auditability:** All AI-generated content must be traceable and reviewable by developers.
+
+---
+
+### 4. User Requirements and Constraints
+
+- **User Roles:** Support for both individual developers and teams.
+- **Configuration:** Users must be able to configure which files/folders are included or excluded.
+- **Performance:** Documentation generation should not significantly impact CI/CD pipeline times.
+- **Accessibility:** Generated documentation must be accessible (e.g., screen reader support).
+- **Privacy:** User code must not be shared outside approved environments during processing.
+- **Manual Edits:** Users must be able to manually edit or approve AI-generated documentation before publishing.
+
+---
+
+### 5. Important Edge Cases
+
+- **Obfuscated or Minified Code:** Handle cases where code is not human-readable.
+- **Non-standard Code Structures:** Support for unconventional or legacy code patterns.
+- **Large Codebases:** Efficiently process and document very large repositories.
+- **Mixed Languages:** Handle projects containing multiple programming languages or frameworks.
+- **Incomplete or Poorly Commented Code:** Generate meaningful documentation even when source comments are sparse or missing.
+- **Third-party Dependencies:** Exclude or clearly mark documentation for external libraries or dependencies.
+- **Merge Conflicts:** Handle documentation updates gracefully during code merges or rebases.
+
+---## Usage Rules and Guidelines
+
+This section outlines the essential rules, conventions, and best practices for using the **Automated AI-Driven Codebase Documentation Generation** component. Adhering to these guidelines will ensure consistent, accurate, and maintainable documentation across your codebase.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Integration Point:**  
+  - Integrate the documentation generator as part of your CI/CD pipeline or as a pre-commit hook to ensure up-to-date documentation.
+  - Use the provided CLI or API interface to trigger documentation generation.
+- **Source Code Annotation:**  
+  - Ensure that all public classes, methods, and modules are properly annotated with docstrings or comments, as the AI relies on these for context.
+- **Configuration:**  
+  - Use the `docgen.config.json` (or equivalent) file to specify inclusion/exclusion patterns, output directories, and custom templates.
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Docstring Format:**  
+  - Use standardized docstring formats (e.g., Google, NumPy, or reStructuredText) for all functions and classes.
+- **Naming Conventions:**  
+  - Follow established naming conventions for files, classes, and methods to improve AI parsing accuracy.
+- **Section Headers:**  
+  - Include clear section headers (e.g., `Args`, `Returns`, `Raises`) in docstrings for better extraction.
+- **Code Organization:**  
+  - Organize code into logical modules and packages; avoid deeply nested or monolithic files.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Insufficient Context:**  
+  - Avoid sparse or missing docstrings; the AI may generate vague or incorrect documentation.
+- **Non-Standard Syntax:**  
+  - Do not use unconventional or inconsistent docstring formats, as this can confuse the AI parser.
+- **Generated Code:**  
+  - Exclude auto-generated or third-party code from documentation generation to prevent noise.
+- **Overriding Output:**  
+  - Avoid manual edits to generated documentation files, as they may be overwritten on the next run.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Modular Extensions:**  
+  - When adding new features, implement them as plugins or separate modules to maintain core stability.
+- **Custom Templates:**  
+  - Use the templating system to customize documentation output, but keep templates version-controlled.
+- **Testing:**  
+  - Add or update test cases to cover new code patterns or language features introduced.
+- **Documentation of Changes:**  
+  - Update the component’s own documentation to reflect any changes or extensions made.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Language Support:**  
+  - The component may only support specific programming languages (e.g., Python, JavaScript). Check compatibility before use.
+- **Resource Usage:**  
+  - AI-driven generation can be resource-intensive; avoid running on very large codebases without adequate resources.
+- **Accuracy:**  
+  - Generated documentation should be reviewed for accuracy, especially for complex or domain-specific logic.
+- **Security:**  
+  - Do not include sensitive information in code comments or docstrings, as it may be exposed in generated documentation.
+- **Version Compatibility:**  
+  - Ensure the component version is compatible with your codebase and dependencies.
+
+---
+
+By following these guidelines, you can maximize the effectiveness and reliability of automated AI-driven documentation in your codebase.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `node_functions.py` | Sure! Please provide the columns or the content of `node_functions.py` you want summarized. | Core functionality |
+| `storm_workflow.py` | Sure! Please provide the columns or the content of the `storm_workflow.py` file so I can summarize each accordingly. | Core functionality |
+| `hi_docs_workflow.py` | Sure! Please provide the columns or the content of **hi_docs_workflow.py** so I can summarize each accordingly. | Core functionality |
+| `filewise_documentation_workflow.py` | Sure! Please provide the columns or the content of `filewise_documentation_workflow.py` so I can summarize accordingly. | Core functionality |
+| `topicwise_documentation_workflow.py` | Sure! Please provide the columns or share the content of **topicwise_documentation_workflow.py** so I can summarize accordingly. | Core functionality |
+| `helpers.py` | Sure! Please provide the columns or the content of `helpers.py` you want summarized. | Core functionality |
+
+# Technical Analysis: Automated AI-Driven Codebase Documentation Generation
+
+This section provides a comprehensive technical analysis of the Automated AI-Driven Codebase Documentation Generation component, focusing on the architecture, implementation, integration, technical rules, and example usage. The analysis is specifically tailored for AI coding agents and tools such as Cursor, with actionable insights for code modification and extension.
+
+---
+
+## 1. Architecture and Design Patterns
+
+### High-Level Overview
+
+The component is architected as a modular, state-machine-driven pipeline that automates the generation of multi-format documentation for code repositories. It leverages AI-driven workflows, a Neo4j knowledge graph, and AWS S3 for storage. The system is designed for scalability, extensibility, and consumption by both humans and AI coding agents.
+
+### Key Architectural Elements
+
+- **Stateless Node Functions**: Core logic is implemented as stateless, composable functions operating on a shared mutable state dictionary (`DocumentationState`). This enables flexible orchestration and testability.
+- **State Machine Orchestration**: Workflows are modeled as explicit state machines (using Langgraph's `StateGraph`), sequencing node functions for high-level and interview workflows.
+- **Role-Based AI Interviews**: File-level and topic-level documentation is enriched via multi-analyst AI interviews, each with distinct roles and question sets.
+- **Explicit Dependency Injection**: All external resources (Neo4j driver, LLM clients, S3 client) are injected via the state dictionary, ensuring modularity and clear data flow.
+- **Separation of Concerns**: Data access, workflow orchestration, AI interaction, and artifact storage are cleanly separated across modules and classes.
+- **Concurrency**: Parallel execution (via `ThreadPoolExecutor`) is used for scalable, multi-perspective interviews and documentation generation.
+
+### Design Patterns Employed
+
+- **Functional Programming**: Stateless, pure functions for workflow nodes.
+- **State Machine/Graph**: Explicit modeling of workflow steps and transitions.
+- **Factory Pattern**: For LLM and bot instantiation based on environment/provider.
+- **Repository Pattern**: Encapsulation of Neo4j data access in helper functions.
+- **Adapter Pattern**: For integrating with multiple LLM providers and storage backends.
+
+---
+
+## 2. Technical Implementation
+
+### Code Organization
+
+- **`codegraph/hi_docs/node_functions.py`**: Core stateless node functions for high-level documentation workflows.
+- **`codegraph/codegraph/storm_workflow.py`**: Implements the STORM file-level interview workflow with role-based analysts and state graphs.
+- **`codegraph/hi_docs/hi_docs_workflow.py`**: Orchestrates the high-level documentation workflow as a state machine, sequencing node functions and managing interview sub-workflows.
+- **`codegraph/filewise_documentation/filewise_documentation_workflow.py`**: Orchestrates file-level documentation, triggers high-level workflow upon completion.
+- **`codegraph/hi_docs/topicwise_documentation_workflow.py`**: Orchestrates topic-level documentation, triggered by the high-level workflow.
+
+### Key Classes and Functions
+
+#### Node Functions (`node_functions.py`)
+
+- **Data Retrieval**:  
+  - `get_module_info(driver)`
+  - `get_repository_info(driver)`
+  - `get_module_dependencies(driver)`
+  - `get_module_classes_and_functions(driver)`
+- **Workflow Steps**:  
+  - `load_repository_info(state)`
+  - `load_modules(state)`
+  - `create_batches(state)`
+  - `process_batches(state)`
+  - `extract_topics_from_summaries(state)`
+  - `generate_final_summary(state)`
+  - `generate_component_relationships(state)`
+  - `enhance_markdown_with_relationships(state)`
+  - `store_summary(state)`
+  - `upload_summary_to_s3(state)`
+
+#### STORM Workflow (`storm_workflow.py`)
+
+- **Class: `STORMWorkflow`**
+  - Orchestrates file-level interviews with multiple analysts.
+  - Uses `InterviewGraphBuilder` to model interview state graphs.
+  - Integrates `FileComplexityCalculator` for dynamic interview depth.
+  - Aggregates interview results into documentation artifacts.
+
+#### High-Level Workflow (`hi_docs_workflow.py`)
+
+- **Class: `DocumentationWorkflow`**
+  - Builds and compiles the main state graph for high-level documentation.
+  - Manages LLM clients, Neo4j driver, and workflow state.
+  - Triggers downstream topicwise documentation workflow via AWS ECS Fargate.
+
+#### Filewise and Topicwise Workflows
+
+- **Filewise**: Selects files, clusters, scores, runs STORMWorkflow, uploads docs to S3, updates Neo4j, triggers high-level workflow.
+- **Topicwise**: Loads topic summaries from S3, runs AI interviews per topic, generates docs, updates Neo4j, uploads to S3.
+
+---
+
+## 3. Integration Points
+
+### Neo4j Knowledge Graph
+
+- **Read Operations**:  
+  - File/module/repository metadata retrieval for workflow input.
+- **Write Operations**:  
+  - Updates `MODULE` nodes with generated documentation.
+  - Creates/updates `TOPIC` nodes and relationships (`HAS_SUBTOPIC`, `INCLUDES`).
+
+### AWS S3 Storage
+
+- **Upload**:  
+  - Stores documentation artifacts in both human-readable (`.md`) and AI-optimized (`.mdc`) formats.
+  - Stores intermediate artifacts (e.g., `nested_topics_summary.json`).
+- **Download**:  
+  - Topicwise workflow loads topic summaries as input.
+
+### Workflow Chaining
+
+- **Filewise → High-Level**:  
+  - Filewise workflow triggers high-level workflow asynchronously via AWS ECS Fargate.
+- **High-Level → Topicwise**:  
+  - High-level workflow triggers topicwise workflow asynchronously via AWS ECS Fargate.
+
+### LLM and Bot Integration
+
+- **LLM Provider Abstraction**:  
+  - Factory functions select and instantiate LLM clients (Anthropic, OpenAI, Gemini).
+- **Reflection Bot**:  
+  - Used in interviews to answer questions based on knowledge graph data.
+
+---
+
+## 4. Technical Rules
+
+When working with or extending this code, adhere to the following rules:
+
+- **Statelessness**:  
+  - All node functions must be stateless and operate solely on the passed-in state dictionary.
+- **Explicit Dependency Injection**:  
+  - Do not use global variables for external resources; always inject via the state dictionary.
+- **State Consistency**:  
+  - Mutate and return the state dictionary in every node function; do not create new state objects unless necessary.
+- **Error Handling**:  
+  - Implement robust error handling and logging in all workflow steps.
+- **No Hardcoded Paths**:  
+  - Construct S3 and Neo4j paths dynamically using environment variables (`REPO_OWNER`, `REPO_NAME`, etc.).
+- **Extensibility**:  
+  - Add new analyst roles or workflow steps by defining new node functions or extending the state graph, not by modifying existing logic.
+- **Concurrency**:  
+  - Use thread pools for parallel execution where appropriate, but ensure thread safety for shared resources.
+- **Artifact Format**:  
+  - Always generate both `.md` (human) and `.mdc` (AI) documentation files.
+- **Knowledge Graph Consistency**:  
+  - When updating Neo4j, ensure relationships and properties are correctly set to maintain graph integrity.
+- **Workflow Chaining**:  
+  - Trigger downstream workflows asynchronously using AWS ECS Fargate, passing all required environment variables.
+
+---
+
+## 5. Example Usage
+
+### Example: Adding a New Node Function to the HiDocs Workflow
+
+```python
+# In codegraph/hi_docs/node_functions.py
+def generate_additional_metrics(state: DocumentationState) -> DocumentationState:
+    # Example: Add codebase metrics to the state
+    driver = state["driver"]
+    metrics = get_codebase_metrics(driver)
+    state["codebase_metrics"] = metrics
+    return state
+```
+
+```python
+# In codegraph/hi_docs/hi_docs_workflow.py
+class DocumentationWorkflow:
+    def _build_graph(self) -> StateGraph:
+        builder = StateGraph(DocumentationState)
+        builder.add_node("load_repository_info", load_repository_info)
+        builder.add_node("load_modules", load_modules)
+        # Add the new node
+        builder.add_node("generate_additional_metrics", generate_additional_metrics)
+        # ... other nodes ...
+        builder.add_edge("load_modules", "generate_additional_metrics")
+        builder.add_edge("generate_additional_metrics", "create_batches")
+        # ... other edges ...
+        return builder.compile()
+```
+
+### Example: Filewise Documentation Upload and Neo4j Update
+
+```python
+def process_file(file_path, node_id, driver, s3_client, bucket, repo_owner, repo_name):
+    # ... generate documentation ...
+    human_doc_key = f"{repo_owner}/{repo_name}/.human/rules/module/{file_path}.md"
+    coding_tool_doc_key = f"{repo_owner}/{repo_name}/.cursor/rules/module/{file_path}.mdc"
+    s3_client.put_object(Bucket=bucket, Key=human_doc_key, Body=human_doc_bytes, ContentType="text/markdown")
+    s3_client.put_object(Bucket=bucket, Key=coding_tool_doc_key, Body=coding_tool_doc_bytes, ContentType="text/markdown")
+    with driver.session() as session:
+        session.run("""
+            MATCH (m:MODULE) 
+            WHERE id(m) = $node_id
+            SET m.documentation = $doc
+        """, {"node_id": node_id, "doc": coding_tool_doc})
+```
+
+### Example: Triggering Downstream Workflow via AWS ECS Fargate
+
+```python
+import boto3
+
+def trigger_topicwise_documentation(repo_name, repo_owner, provider=None):
+    ecs_client = boto3.client('ecs')
+    env_vars = [
+        {'name': 'REPO_NAME', 'value': str(repo_name)},
+        {'name': 'REPO_OWNER', 'value': str(repo_owner)},
+        {'name': 'PROVIDER', 'value': str(provider) if provider else ""},
+        # ... other env vars ...
+    ]
+    ecs_client.run_task(
+        cluster='topicwise_documentation-cluster',
+        launchType='FARGATE',
+        taskDefinition='topicwise_documentation:4',
+        count=1,
+        overrides={
+            'containerOverrides': [
+                {
+                    'name': 'topicwise_documentation',
+                    'environment': env_vars
+                }
+            ]
+        },
+        networkConfiguration={
+            'awsvpcConfiguration': {
+                'subnets': ['subnet-05cd1403c6634fc9b'],
+                'securityGroups': ['sg-0a6053ef4e73fef20'],
+                'assignPublicIp': 'ENABLED'
+            }
+        }
+    )
+```
+
+---
+
+## Summary
+
+- **Architecture**: Modular, state-machine-driven, with stateless node functions and explicit dependency injection.
+- **Implementation**: Core logic in node functions, orchestrated by state graphs; role-based AI interviews; robust integration with Neo4j and AWS S3.
+- **Integration**: Clear interfaces between filewise, high-level, and topicwise workflows; asynchronous chaining via AWS ECS Fargate.
+- **Technical Rules**: Statelessness, explicit dependencies, robust error handling, no hardcoded paths, extensibility, and artifact consistency.
+- **Example Usage**: Provided for extending workflows, uploading documentation, and triggering downstream processes.
+
+This documentation provides the necessary technical context and actionable patterns for AI coding agents to safely modify, extend, or integrate with the Automated AI-Driven Codebase Documentation Generation system.
