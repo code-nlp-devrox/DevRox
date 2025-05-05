@@ -1,0 +1,247 @@
+---
+description: Enables dynamic selection of provider and task (translation or analysis) via CLI arguments.
+globs: llm_example.py
+alwaysApply: false
+---
+
+# Command-Line Interface Documentation
+
+## Product Requirements: Command-Line Interface
+
+### 1. Main Purpose
+- Provide users with a text-based interface to interact with the application, enabling efficient execution of commands, automation, and scripting.
+
+### 2. Key Features and Functionalities
+- **Command Parsing:** Accept and interpret user input commands and arguments.
+- **Help and Documentation:** Display usage instructions, command lists, and detailed help for each command.
+- **Error Handling:** Inform users of invalid commands, missing arguments, or incorrect syntax.
+- **Output Formatting:** Present results in a clear, readable format (e.g., tables, JSON, plain text).
+- **Configuration Support:** Allow users to specify configuration files or environment variables.
+- **Scripting Compatibility:** Support non-interactive use for automation (e.g., via shell scripts).
+- **Command History:** (Optional) Allow users to recall previous commands within a session.
+
+### 3. Critical Business Rules
+- Only authenticated users may execute sensitive or restricted commands.
+- All command executions must be logged for audit and troubleshooting purposes.
+- Default settings must be applied if no user configuration is provided.
+- Commands must fail gracefully without exposing sensitive information in error messages.
+
+### 4. User Requirements and Constraints
+- Users must be able to install and run the CLI on supported operating systems (e.g., Windows, macOS, Linux).
+- The CLI should require minimal dependencies and be easy to update.
+- Users should be able to access help and documentation directly from the CLI.
+- The interface must be accessible for users with varying levels of technical expertise.
+- Execution time for standard commands should not exceed a reasonable threshold (e.g., 2 seconds).
+
+### 5. Important Edge Cases to Handle
+- Invalid or unsupported commands and arguments.
+- Missing required parameters or configuration files.
+- Network or backend service unavailability.
+- Permission errors when accessing files or executing commands.
+- Handling of large input/output data without performance degradation.
+- Simultaneous execution of multiple CLI instances.
+- Backward compatibility with previous CLI versions (if applicable).## Usage Rules and Guidelines: Command-Line Interface
+
+This section outlines the correct usage, conventions, and best practices for working with the Command-Line Interface (CLI) component in the codebase. Follow these guidelines to ensure consistency, maintainability, and reliability.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Import the CLI module** using the designated entry point (e.g., `from myproject.cli import main`).
+- **Invoke the CLI** only from the main application entry point (e.g., inside `if __name__ == "__main__":` blocks).
+- **Pass arguments** using the standard `sys.argv` or via the provided argument parsing utilities.
+- **Handle exit codes** appropriately; ensure the CLI returns `0` for success and non-zero for errors.
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Command Naming:**  
+  - Use lowercase, hyphen-separated names for commands and subcommands (e.g., `generate-report`, not `GenerateReport`).
+- **Argument Parsing:**  
+  - Use the built-in `argparse` module or the project's designated CLI framework.
+  - Provide clear help messages for all arguments and options.
+- **Output:**  
+  - Print user-facing messages to `stdout`.
+  - Print errors and warnings to `stderr`.
+- **Logging:**  
+  - Use the standard logging configuration; avoid `print()` for debug or info messages.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Do not** hardcode file paths or environment-specific values.
+- **Avoid** global state or side effects outside of the main CLI function.
+- **Do not** catch and suppress exceptions without logging or reporting them.
+- **Avoid** duplicating command logic; use shared utility functions where possible.
+- **Do not** mix CLI logic with business logic—keep them separated for testability.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Add new commands** as separate functions or classes, registered via the CLI framework’s extension mechanism.
+- **Document all new commands** and options in the CLI help and project documentation.
+- **Write unit tests** for new commands and argument parsing logic.
+- **Maintain backward compatibility** for existing commands and options whenever possible.
+- **Use feature flags** or environment variables for experimental features.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Platform Support:**  
+  - The CLI is tested on Linux and macOS; Windows support is experimental.
+- **Python Version:**  
+  - Requires Python 3.8 or higher.
+- **No Interactive Prompts:**  
+  - The CLI should be fully scriptable; avoid interactive input unless explicitly required.
+- **Resource Usage:**  
+  - Long-running commands should provide progress output or logging.
+- **Security:**  
+  - Do not log sensitive information (e.g., passwords, API keys).
+
+---
+
+By following these rules and guidelines, you will help ensure that the Command-Line Interface remains robust, user-friendly, and maintainable. If you have questions or need to propose changes, consult the project maintainers.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `llm_example.py` | Sure! Please provide the columns or the content of `llm_example.py` so I can summarize accordingly. | Core functionality |
+
+# Functional Requirements & Features: Command-Line Interface
+
+This section defines the functional requirements and features for the **Command-Line Interface (CLI)** component of the `llm_example.py` demonstration script. The CLI is a critical interface for interacting with the script’s LLM integration and onboarding features.
+
+---
+
+## 1. Core Functionality
+
+The Command-Line Interface must provide the following primary features:
+
+- **Task Selection**:  
+  Allow users to select which demonstration task to run (`translate` or `analyze`) via a command-line argument.
+
+- **Provider Selection**:  
+  Allow users to specify the LLM provider (`anthropic` or `openai`) via a command-line argument.
+
+- **Argument Parsing**:  
+  Use Python’s `argparse` module to parse and validate command-line arguments.
+
+- **Task Dispatch**:  
+  Based on parsed arguments, dispatch execution to the appropriate function (`translate_text` or `analyze_code`).
+
+- **Result Output**:  
+  Print the result of the selected task to the console, including relevant LLM metadata (model name, temperature, provider).
+
+- **Default Values**:  
+  Provide sensible defaults for all arguments (e.g., default task is `translate`, default provider is determined by environment or set to `anthropic`).
+
+---
+
+## 2. User Problems Solved
+
+The CLI addresses the following user and business problems:
+
+- **Rapid Onboarding**:  
+  Enables new developers to quickly run and experiment with LLM integration examples without modifying code.
+
+- **Provider-Agnostic Testing**:  
+  Allows users to validate LLM abstraction and provider switching from the command line, ensuring the unified interface works as intended.
+
+- **Transparency and Debugging**:  
+  Outputs LLM metadata (model, temperature, provider) to help users verify correct configuration and facilitate debugging.
+
+- **Template for Best Practices**:  
+  Demonstrates recommended patterns for CLI-based LLM task selection and provider configuration.
+
+---
+
+## 3. Acceptance Criteria
+
+Any implementation of the CLI must satisfy the following requirements:
+
+1. **Argument Parsing**
+   - The CLI must accept the following arguments:
+     - `--provider`:  
+       - Optional.  
+       - Choices: `anthropic`, `openai`.  
+       - If omitted, use environment default or fallback to `anthropic`.
+     - `--task`:  
+       - Optional.  
+       - Choices: `translate`, `analyze`.  
+       - Default: `translate`.
+
+2. **Task Dispatch**
+   - If `--task translate` is selected (or by default), the script must:
+     - Use the `translate_text` function with a default example text.
+     - Pass the selected provider to the function.
+   - If `--task analyze` is selected, the script must:
+     - Use the `analyze_code` function with a default example code snippet.
+     - Pass the selected provider to the function.
+
+3. **Result Output**
+   - After task execution, the script must print:
+     - The result of the LLM task (translation or code analysis).
+     - The type of LLM object used.
+     - The model name (via `get_model_name`).
+     - The temperature setting (via `get_llm_attribute`).
+
+4. **Error Handling**
+   - The CLI must display a clear error message and exit if an invalid provider or task is specified.
+   - If required arguments are missing or invalid, the CLI must print usage instructions.
+
+5. **Extensibility**
+   - The CLI must be structured to allow easy addition of new tasks or providers in the future.
+
+---
+
+## 4. Feature Dependencies
+
+The CLI functionality depends on the following system components:
+
+- **LLM Factory Abstraction**:  
+  Requires the `get_llm(provider=None)` function to instantiate LLM objects in a provider-agnostic way.
+
+- **Task Functions**:  
+  Requires `translate_text` and `analyze_code` functions, each accepting a `provider` argument.
+
+- **Prompt Message Classes**:  
+  Relies on `SystemMessage` and `HumanMessage` for prompt construction within task functions.
+
+- **Metadata Utilities**:  
+  Requires `get_model_name` and `get_llm_attribute` to retrieve and print LLM metadata.
+
+- **Python Standard Library**:  
+  Uses the `argparse` module for argument parsing.
+
+---
+
+## 5. Edge Cases
+
+The CLI must handle the following edge and boundary cases:
+
+1. **Unknown Provider**
+   - If a user specifies a provider not in the allowed list, the CLI must reject the input and display an error.
+
+2. **Unknown Task**
+   - If a user specifies a task not in the allowed list, the CLI must reject the input and display an error.
+
+3. **No Arguments Provided**
+   - If the script is run without arguments, it must use default values and execute the default task with the default provider.
+
+4. **Missing LLM Provider in Environment**
+   - If no provider is specified and no environment default is set, the CLI must default to `anthropic` and notify the user.
+
+5. **Task Function Failure**
+   - If the selected task function raises an exception (e.g., LLM API error), the CLI must catch the exception, print an error message, and exit gracefully.
+
+6. **Non-Interactive Environments**
+   - The CLI must not require interactive input; all required parameters must be settable via command-line arguments.
+
+---
+
+**Summary:**  
+The Command-Line Interface in `llm_example.py` must provide a robust, user-friendly, and extensible mechanism for selecting LLM providers and demonstration tasks, outputting results and metadata, and handling all relevant edge cases. This ensures the script remains a reliable onboarding and validation tool for LLM integration in a provider-agnostic codebase.

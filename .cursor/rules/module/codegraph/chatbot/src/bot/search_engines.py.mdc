@@ -1,0 +1,144 @@
+---
+description: Implements search engine integration and query handling for the chatbot's information retrieval.
+globs: search_engines.py, text_to_cypher.py, vector_index.py, summarizer.py, config.py
+alwaysApply: false
+---
+
+# Documentation for `@search_engines.py`
+
+---
+
+## 1. File Purpose and Overview
+
+`@search_engines.py` implements the core search engine strategies for the chatbot system, enabling advanced querying and retrieval of codebase information. It provides multiple complementary search paradigms—including BM25 keyword search, semantic vector search, and Cypher graph search—by integrating with external services (Neo4j, Pinecone, LLMs) and internal utilities. This file solves the problem of efficiently surfacing relevant codebase files and relationships in response to natural language queries, forming the backbone of the chatbot’s code search and exploration capabilities.
+
+---
+
+## 2. Codebase Integration
+
+### ARCHITECTURAL ROLE
+
+`@search_engines.py` serves as the central search abstraction layer within the chatbot subsystem. It encapsulates and orchestrates different search methodologies, acting as the main interface between user queries and the underlying codebase knowledge graph, vector index, and keyword search mechanisms. This file is pivotal in translating user intent into actionable search operations, aggregating results, and providing structured outputs for downstream chatbot components.
+
+### KEY RESPONSIBILITIES
+
+- **Search Strategy Implementation:** Defines and manages BM25 keyword search, vector similarity search, and Cypher graph search.
+- **Orchestration:** Combines results from multiple search engines to maximize relevance and coverage.
+- **LLM Integration:** Leverages a large language model to generate Cypher queries from natural language, using context from initial search results.
+- **Result Standardization:** Wraps all search outputs into a consistent `SearchResult` format for downstream consumption.
+- **External Service Coordination:** Manages connections and queries to Neo4j (graph database) and Pinecone (vector database).
+
+### UPSTREAM DEPENDENCIES
+
+`@search_engines.py` depends on several internal and external modules:
+
+- **Neo4j Database:** Used by `BM25SearchEngine` and `CypherSearchEngine` for codebase graph storage and querying.
+- **Pinecone Vector Database:** Used by `VectorSearchEngine` for semantic similarity search.
+- **LLM Interface (`ChatAnthropic`):** Injected into `CypherSearchEngine` for Cypher query generation.
+- **Internal Utilities:**
+  - `get_embeddings` (from `codegraph/chatbot/src/bot/utils.py`): Generates vector embeddings for queries.
+  - `SearchResult` (from `codegraph/chatbot/src/bot/utils.py`): Standardizes search result objects.
+  - `get_schema_info`, `text_to_cypher` (from `codegraph/codegraph/text_to_cypher.py`): Used for schema extraction and Cypher query generation.
+- **Configuration Modules:**
+  - `codegraph/codegraph/config.py`, `codegraph/hi_docs/config.py`: Provide configuration for database connections and other parameters.
+- **Summarization:**
+  - `codegraph/chatbot/src/bot/summarizer.py`: May be used for summarizing code or documentation in search results.
+- **Vector Index Utilities:**
+  - `codegraph/chatbot/vector_index.py`: Supports vector search operations.
+
+### DOWNSTREAM DEPENDENTS
+
+- **`reflection_bot.py`:** The main chatbot logic imports and utilizes the search engines defined here to fulfill user queries, drive conversation, and provide codebase insights.
+- **Other Chatbot Components:** Any module requiring codebase search, file retrieval, or relationship exploration will interact with the search engines via this file.
+
+### INTERFACES & INTERACTIONS
+
+- **Class APIs:** Exposes `BM25SearchEngine`, `VectorSearchEngine`, `CodeVectorSearchEngine`, and `CypherSearchEngine` as the main interfaces for search operations.
+- **Data Flow:**
+  - User query → (BM25/Vector search) → relevant files → (LLM) → Cypher query → (Neo4j) → graph search results.
+  - All results are wrapped as `SearchResult` objects for uniformity.
+- **LLM Orchestration:** `CypherSearchEngine` uses BM25 and vector search to find relevant files, then prompts the LLM with this context to generate Cypher queries, which are executed against Neo4j.
+- **Error Handling:** Each engine handles its own exceptions and may provide fallback mechanisms (e.g., default Cypher queries if LLM generation fails).
+
+### INITIALIZATION & LIFECYCLE
+
+- **Initialization:** Search engine classes are instantiated by the chatbot at startup or on-demand, with required dependencies (e.g., LLM instance, database credentials) injected via constructors.
+- **Resource Management:** Database connections (Neo4j, Pinecone) are established during initialization and closed on destruction.
+- **Usage:** For each user query, the chatbot invokes the appropriate search engine(s) via their public methods, aggregates results, and presents them to the user.
+- **Lifecycle:** The search engines persist for the duration of the chatbot session or process, maintaining open connections as needed for performance.
+
+---
+
+## 3. Dependency Information
+
+- **Classes Defined:**
+  - `CypherSearchEngine`
+  - `VectorSearchEngine`
+  - `CodeVectorSearchEngine`
+  - `BM25SearchEngine`
+- **Depends On:**
+  - `codegraph/chatbot/src/bot/summarizer.py`
+  - `codegraph/chatbot/vector_index.py`
+  - `codegraph/codegraph/config.py`
+  - `codegraph/codegraph/text_to_cypher.py`
+  - `codegraph/hi_docs/config.py`
+- **Depended On By:**
+  - `codegraph/chatbot/src/bot/reflection_bot.py`
+- **Exports:**
+  - `SearchResult` (class)
+  - `get_embeddings` (function)
+  - `get_schema_info` (function)
+  - `text_to_cypher` (function)
+
+---
+
+## 4. File Structure
+
+- **`BM25SearchEngine`**
+  - Implements keyword-based search using the BM25 algorithm over codebase modules stored in Neo4j.
+  - Handles query preprocessing (tokenization, stop word removal) and scoring.
+- **`VectorSearchEngine`**
+  - Performs semantic similarity search using Pinecone and vector embeddings.
+  - Returns raw search results with file metadata.
+- **`CodeVectorSearchEngine`**
+  - Adapter/wrapper around `VectorSearchEngine`.
+  - Converts vector search results into standardized `SearchResult` objects.
+- **`CypherSearchEngine`**
+  - Orchestrates the search process: uses BM25 and vector search to find relevant files, then prompts the LLM to generate Cypher queries, which are executed against Neo4j.
+  - Aggregates and returns graph-based search results.
+- **Supporting Utilities (imported/exported):**
+  - `SearchResult`: Data class for search results.
+  - `get_embeddings`: Utility for generating vector representations.
+  - `get_schema_info`, `text_to_cypher`: Used for schema extraction and Cypher query generation.
+
+---
+
+## 5. Coding Rules and Guidelines
+
+1. **Search Engine Class Naming:** All search engine implementations must be suffixed with `SearchEngine` for clarity and consistency.
+2. **Result Standardization:** All search results must be wrapped in `SearchResult` objects before being returned to downstream consumers.
+3. **Dependency Injection:** LLM and database clients must be injected via constructors, not instantiated internally, to facilitate testing and configuration.
+4. **Configuration Management:** Hardcoded values (e.g., Pinecone index name) should be minimized; prefer configuration via environment variables or config files.
+5. **Type Hints:** All public methods must use explicit type hints for parameters and return values.
+
+---
+
+## 6. Anti-Patterns to Avoid
+
+1. **Direct LLM Instantiation:** Do not instantiate LLM clients (e.g., `ChatAnthropic`) inside search engine classes; always inject as a dependency.
+2. **Raw Result Passing:** Do not return raw search results (e.g., Pinecone or Neo4j records) directly; always convert to `SearchResult`.
+3. **Tight Coupling to External Services:** Avoid hardcoding service parameters (e.g., index names, credentials) within class bodies.
+4. **Mixing Search Strategies:** Do not intermingle logic for different search paradigms within a single class; keep BM25, vector, and Cypher search logic separated.
+
+---
+
+## 7. Testing Requirements
+
+- **Mock External Services:** All tests must mock Neo4j, Pinecone, and LLM interfaces to ensure deterministic and isolated test runs.
+- **Integration Tests:** End-to-end tests should verify that combined search strategies (BM25 + vector + Cypher) return consistent and relevant results for representative queries.
+- **Result Format Validation:** Tests must assert that all search results conform to the `SearchResult` structure.
+
+---
+
+**Summary:**  
+`@search_engines.py` is the central search abstraction for the chatbot, integrating multiple search paradigms and external services to provide robust, context-aware codebase querying. It is architecturally critical, serving as the main interface between user queries and the codebase’s knowledge representation, and is designed for extensibility, testability, and consistent result formatting. Its integration points, dependencies, and coding patterns are essential for maintaining the reliability and scalability of the chatbot’s search capabilities.

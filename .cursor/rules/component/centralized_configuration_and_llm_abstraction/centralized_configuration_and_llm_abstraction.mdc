@@ -1,0 +1,254 @@
+---
+description: Two semantically equivalent configuration modules (`codegraph/hi_docs/config.py` and `codegraph/codegraph/config.py`) provide environment-driven configuration, codebase language and schema detection, and provider-agnostic factory functions for instantiating LLM clients (Anthropic Claude, OpenAI, Google Gemini). They abstract SDK differences and enable consistent LLM usage across the codegraph ecosystem.
+globs: config.py, config.py
+alwaysApply: false
+---
+
+# Centralized Configuration and LLM Abstraction Documentation
+
+## Product Requirements: Centralized Configuration and LLM Abstraction
+
+### 1. Main Purpose
+
+- Provide a unified interface for managing configuration settings and abstracting interactions with multiple Large Language Models (LLMs).
+- Simplify integration, maintenance, and scalability of LLM-powered features across the platform.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Centralized Configuration Management**
+  - Store and retrieve environment-specific settings (API keys, endpoints, model parameters).
+  - Support for dynamic configuration updates without redeployment.
+  - Version control and rollback capabilities for configuration changes.
+
+- **LLM Abstraction Layer**
+  - Unified API for interacting with different LLM providers (e.g., OpenAI, Anthropic, Azure OpenAI).
+  - Model selection and routing based on use case, cost, or performance.
+  - Standardized request/response formats regardless of underlying LLM.
+
+- **Security and Access Control**
+  - Secure storage and access of sensitive configuration data (e.g., API keys).
+  - Role-based access to configuration management features.
+
+- **Monitoring and Logging**
+  - Track configuration changes and LLM usage.
+  - Error and performance logging for troubleshooting.
+
+---
+
+### 3. Critical Business Rules
+
+1. **Configuration Consistency:** All services must use the latest approved configuration; stale or unauthorized configurations are not permitted.
+2. **Provider Abstraction:** No business logic should depend on a specific LLM provider’s API; all interactions must go through the abstraction layer.
+3. **Security Compliance:** All sensitive data must be encrypted at rest and in transit, following company security policies.
+4. **Auditability:** All configuration changes must be logged with user, timestamp, and change details.
+
+---
+
+### 4. User Requirements and Constraints
+
+- **User Roles:** Only authorized users (e.g., admins, DevOps) can modify configurations; developers can read but not write.
+- **Usability:** Configuration changes should be possible via both UI and API.
+- **Performance:** Configuration retrieval and LLM routing must introduce minimal latency (<50ms overhead).
+- **Extensibility:** Must support adding new LLM providers with minimal code changes.
+- **Reliability:** System must handle configuration service outages gracefully (e.g., fallback to cached configs).
+
+---
+
+### 5. Important Edge Cases
+
+- **Partial Configuration Updates:** Handle scenarios where only part of the configuration is updated or fails to update.
+- **Provider Downtime:** If a selected LLM provider is unavailable, system should automatically reroute to a backup provider or return a meaningful error.
+- **Invalid Configurations:** Detect and reject malformed or incomplete configuration entries.
+- **Concurrent Updates:** Prevent race conditions or conflicts when multiple users attempt to update configurations simultaneously.
+- **Backward Compatibility:** Ensure that configuration changes do not break existing integrations or workflows.
+
+---## Usage Rules and Guidelines
+
+This section outlines the correct usage, conventions, and best practices for working with the **Centralized Configuration and LLM Abstraction** component in the codebase.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Import the Abstraction Layer:**  
+  Always interact with LLMs and configuration settings through the provided abstraction layer/module.  
+  ```python
+  from myproject.llm import LLMClient
+  from myproject.config import get_config
+  ```
+- **Centralized Access:**  
+  Retrieve configuration values using the centralized configuration API rather than hardcoding or duplicating settings.
+- **Initialization:**  
+  Initialize LLM clients or configuration objects using factory methods or context managers provided by the component.
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Single Source of Truth:**  
+  All LLM-related settings (API keys, model names, parameters) must be defined in the central configuration file or service.
+- **Consistent Naming:**  
+  Use standardized keys and variable names as defined in the configuration schema.
+- **Dependency Injection:**  
+  Pass configuration and LLM client instances explicitly to functions/classes rather than using global state.
+- **Environment Separation:**  
+  Use environment-specific configuration files (e.g., `config.dev.yaml`, `config.prod.yaml`) and never commit secrets to version control.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Bypassing the Abstraction:**  
+  _Do not_ call LLM APIs or access configuration values directly; always use the abstraction layer.
+- **Hardcoding Values:**  
+  Avoid hardcoding model names, API keys, or other settings in the code.
+- **Tight Coupling:**  
+  Do not couple business logic directly to a specific LLM implementation; rely on the abstraction interface.
+- **Ignoring Error Handling:**  
+  Always handle exceptions and errors as defined by the abstraction layer’s contract.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Follow Open/Closed Principle:**  
+  Extend the abstraction by adding new subclasses or configuration options, rather than modifying existing code.
+- **Document Changes:**  
+  Update documentation and configuration schemas when introducing new settings or LLM providers.
+- **Write Tests:**  
+  Add or update unit/integration tests to cover new configuration options or LLM behaviors.
+- **Backward Compatibility:**  
+  Ensure changes do not break existing consumers of the abstraction.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Supported LLMs:**  
+  Only LLMs explicitly supported by the abstraction layer can be used; adding new providers requires extending the abstraction.
+- **Configuration Reloading:**  
+  Dynamic reloading of configuration at runtime may not be supported; check documentation before relying on this feature.
+- **Performance Overhead:**  
+  Centralized abstraction may introduce minor latency; profile if performance is critical.
+- **Security:**  
+  Sensitive configuration (e.g., API keys) must be managed securely and never logged or exposed.
+
+---
+
+**For further details, refer to the component’s README and the configuration schema documentation.**## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `config.py` | Sure! Please provide the columns or the content of `config.py` you want summarized. | Core functionality |
+| `config.py` | Sure! Please provide the columns or the content of `config.py` you want summarized. | Core functionality |
+
+# Functional Requirements & Features: Centralized Configuration and LLM Abstraction
+
+This section defines the functional requirements and product features for the centralized configuration and LLM (Large Language Model) abstraction modules, as implemented in `codegraph/hi_docs/config.py` and `codegraph/codegraph/config.py`. These requirements are intended for AI coding agents and tools to ensure correct, maintainable, and provider-agnostic configuration and LLM usage across the codebase.
+
+---
+
+## 1. Core Functionality
+
+### 1.1. Centralized, Environment-Driven Configuration
+- **All configuration parameters** (API keys, URIs, credentials, provider/model selection, etc.) must be loaded from environment variables using `os.getenv()` and `dotenv.load_dotenv()`.
+- **No hardcoded secrets or environment-specific data** are permitted in the codebase.
+- The module must expose constants for all key configuration values (e.g., `NEO4J_URI`, `DEFAULT_LLM_PROVIDER`).
+
+### 1.2. LLM Provider Abstraction and Factory Pattern
+- Provide a **unified factory function** (`get_llm`) to instantiate LLM clients from different providers (Anthropic Claude, OpenAI, Google Gemini) with a consistent interface.
+- Implement **provider-specific factory functions**:
+  - `get_claude_llm` for Anthropic Claude
+  - `get_openai_llm` for OpenAI
+  - `get_gemini_llm` for Google Gemini
+- Support **dynamic provider selection** via environment variables (`DEFAULT_LLM_PROVIDER`, `PROVIDER`) and function parameters.
+- Allow **customization of LLM instantiation** via parameters such as `model_name`, `temperature`, `max_tokens`, `timeout`, `max_retries`, and API keys.
+
+### 1.3. Codebase Language and Schema Detection
+- Provide functions to **detect the primary programming language and schema** of the codebase by querying the Neo4j knowledge graph:
+  - `get_schema_info()`: Returns a schema string for Python or JS/TS, using cached results.
+  - `get_language_type()`: Returns a string (`'python'` or `'javascript'`) based on detected schema.
+- Use **hardcoded schema strings** for Python and JS/TS, returned based on detection logic.
+
+### 1.4. Provider-Agnostic Utility Functions
+- Implement utility functions for **provider-agnostic access**:
+  - `get_llm_attribute(llm, attr_name, default)`: Safely retrieves attributes from LLM instances, handling provider differences.
+  - `get_model_name(llm)`: Returns the model name string from an LLM instance, abstracting provider differences.
+
+### 1.5. Caching and Performance
+- Use `functools.lru_cache` to **cache expensive operations** (e.g., schema detection) and avoid redundant queries.
+
+---
+
+## 2. User Problems Solved
+
+- **Eliminates hardcoding of secrets and environment-specific data**, supporting secure and flexible deployments.
+- **Enables seamless switching between LLM providers** (Anthropic, OpenAI, Google) without code changes—just update environment variables.
+- **Abstracts provider-specific SDK differences**, allowing downstream modules to use LLMs in a provider-agnostic way.
+- **Automates codebase language and schema detection**, enabling language-aware workflows and prompt construction.
+- **Centralizes configuration and utility logic**, reducing duplication and risk of misconfiguration across the codebase.
+
+---
+
+## 3. Acceptance Criteria
+
+### 3.1. Configuration Loading
+- All sensitive or environment-specific values (API keys, URIs, credentials, provider/model selection) must be loaded from environment variables.
+- The module must fail gracefully (with clear error messages) if required environment variables are missing.
+
+### 3.2. LLM Factory and Abstraction
+- The `get_llm` function must:
+  - Select the correct provider based on parameters or environment variables.
+  - Delegate to the correct provider-specific factory function.
+  - Support all documented parameters (`model_name`, `temperature`, `max_tokens`, `timeout`, `max_retries`, `api_key`, etc.).
+  - Raise a `ValueError` for unsupported providers.
+- Provider-specific factory functions must:
+  - Use default model names if `model_name` is not provided, with `use_large_model` flag support.
+  - Map parameters to provider-specific SDKs (e.g., `max_output_tokens` for Gemini).
+  - Accept and pass through additional keyword arguments for extensibility.
+
+### 3.3. Provider Switching
+- Changing the `DEFAULT_LLM_PROVIDER` or `PROVIDER` environment variable must result in the correct LLM provider being instantiated throughout the system, without code changes.
+- Downstream modules must not instantiate LLM SDK clients directly; all instantiation must go through the config module’s factory functions.
+
+### 3.4. Language and Schema Detection
+- `get_schema_info()` must:
+  - Query Neo4j for the repository language.
+  - Return the correct schema string for Python or JS/TS.
+  - Use fallback logic if the language property is missing.
+  - Cache results for the process lifetime.
+- `get_language_type()` must return `'python'` or `'javascript'` based on schema detection.
+
+### 3.5. Utility Functions
+- `get_llm_attribute()` must safely retrieve attributes, handling provider-specific differences (e.g., nested attributes).
+- `get_model_name()` must return the correct model name for any supported LLM instance.
+
+### 3.6. Integration
+- The config module must be importable and usable by all major modules (workflows, node functions, chatbots, etc.).
+- All LLM instantiation and schema/language detection in the codebase must use this module.
+
+---
+
+## 4. Feature Dependencies
+
+- **Neo4j Database**: Required for schema and language detection functions.
+- **Environment Variable Management**: Relies on `os.getenv()` and `dotenv.load_dotenv()` for configuration.
+- **LLM SDKs**: Requires `langchain_anthropic`, `langchain_openai`, and `langchain_google_genai` for provider-specific LLM instantiation.
+- **Python Standard Library**: Uses `functools.lru_cache` for caching.
+
+---
+
+## 5. Edge Cases
+
+- **Missing Environment Variables**: If required variables (e.g., API keys, URIs) are missing, the module must raise clear, actionable errors.
+- **Unsupported Provider**: If an unknown provider is specified, `get_llm` must raise a `ValueError` with a descriptive message.
+- **Provider-Specific Parameter Differences**: The abstraction must handle differences in parameter names and required arguments (e.g., `max_output_tokens` for Gemini vs. `max_tokens` for others).
+- **Neo4j Unavailable**: If the Neo4j database is unreachable, schema detection must fail gracefully and default to a safe schema.
+- **Attribute Access**: Utility functions must not raise exceptions if an attribute is missing; they must return the provided default.
+- **Multiple Concurrent Calls**: Caching must not cause stale or incorrect results if the environment or database changes during process lifetime.
+
+---
+
+**Note:** All requirements above are mandatory for any code modifications or refactoring involving centralized configuration and LLM abstraction. Any changes must preserve these behaviors and interfaces to ensure system integrity and maintainability.

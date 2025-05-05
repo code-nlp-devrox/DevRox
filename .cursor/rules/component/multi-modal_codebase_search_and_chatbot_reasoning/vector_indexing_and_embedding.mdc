@@ -1,0 +1,255 @@
+---
+description: Extracts code and documentation modules from Neo4j, generates embeddings with OpenAI, and indexes them in Pinecone for semantic search.
+globs: vector_index.py
+alwaysApply: false
+---
+
+# Vector Indexing and Embedding Documentation
+
+## Product Requirements: Vector Indexing and Embedding
+
+### 1. Main Purpose
+
+- Enable efficient storage, retrieval, and similarity search of high-dimensional vector representations (embeddings) for data such as text, images, or other unstructured content.
+- Support downstream applications like semantic search, recommendation systems, and clustering.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Embedding Generation**
+  - Integrate with one or more embedding models (e.g., OpenAI, HuggingFace, custom models).
+  - Support batch and real-time embedding generation.
+- **Vector Indexing**
+  - Store and index embeddings for fast similarity search (e.g., using FAISS, Annoy, or Milvus).
+  - Support for adding, updating, and deleting vectors.
+- **Similarity Search**
+  - Provide APIs for k-nearest neighbor (KNN) and range queries.
+  - Support configurable distance metrics (e.g., cosine, Euclidean).
+- **Scalability**
+  - Handle large-scale datasets (millions of vectors).
+  - Support horizontal scaling and sharding.
+- **Metadata Association**
+  - Allow attaching metadata to each vector for filtering and retrieval.
+- **Security & Access Control**
+  - Enforce authentication and authorization for vector operations.
+
+---
+
+### 3. Critical Business Rules
+
+- All embeddings must be generated using approved and versioned models.
+- Vector data and associated metadata must be stored securely and comply with data privacy regulations.
+- Deletion of a vector must also remove all associated metadata.
+- Only authorized users/applications can add, update, or delete vectors.
+- Embedding updates must not break existing search or retrieval functionality.
+
+---
+
+### 4. User Requirements and Constraints
+
+- Users must be able to:
+  1. Submit raw data for embedding and indexing.
+  2. Query for similar items using a vector or raw input.
+  3. Filter search results using metadata.
+- System must support:
+  - Low-latency search (<100ms for typical queries).
+  - High throughput for batch operations.
+- Constraints:
+  - Maximum vector dimensionality (e.g., 4096).
+  - Maximum payload size per request.
+  - Embedding models must be updatable without downtime.
+
+---
+
+### 5. Important Edge Cases
+
+- Handling duplicate vectors or identical embeddings.
+- Managing missing or malformed input data.
+- Dealing with vectors of incorrect dimensionality.
+- Ensuring consistency during concurrent updates or deletions.
+- Graceful degradation if embedding model or index service is temporarily unavailable.
+- Handling requests for non-existent or deleted vectors.
+
+---## Usage Rules and Guidelines: Vector Indexing and Embedding
+
+This section outlines the correct usage, conventions, and best practices for working with the Vector Indexing and Embedding component in the codebase.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Initialization**: Always initialize the vector index with the appropriate embedding model and dimensionality.
+- **Adding Data**: Use the provided `add_vectors()` or `add_documents()` methods to insert data. Ensure input vectors are normalized if required by the index type.
+- **Querying**: Use `query()` or `search()` methods for similarity search. Pass queries in the same embedding space as the indexed data.
+- **Persistence**: Use built-in serialization methods (e.g., `save_index()`, `load_index()`) to persist and restore the index state.
+
+---
+
+### 2. Patterns and Conventions
+
+- **Naming**: Name index instances descriptively, e.g., `user_profile_index`, to clarify their purpose.
+- **Embedding Consistency**: Always use the same embedding model for both indexing and querying to ensure vector compatibility.
+- **Batch Operations**: Prefer batch methods (e.g., `add_vectors_batch()`) for large-scale data ingestion to improve performance.
+- **Type Annotations**: Use explicit type hints for vectors (e.g., `List[float]` or `np.ndarray`) in function signatures.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Mismatched Embeddings**: Avoid mixing embeddings from different models or with different dimensions in the same index.
+- **Rebuilding Index Unnecessarily**: Do not rebuild the index from scratch for every update; use incremental update methods when available.
+- **Ignoring Index Parameters**: Failing to tune index parameters (e.g., distance metric, number of trees/probes) can lead to poor performance.
+- **Direct Manipulation**: Do not directly modify the internal data structures of the index; always use the public API.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Subclassing**: When extending, subclass the base `VectorIndex` or `EmbeddingModel` and override only necessary methods.
+- **Documentation**: Document any new methods or changes to the indexing logic, especially if they affect performance or compatibility.
+- **Testing**: Add unit and integration tests for new features, especially for edge cases (e.g., empty queries, high-dimensional data).
+- **Performance Profiling**: Benchmark changes with realistic datasets to ensure no regressions in speed or memory usage.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Memory Usage**: Large indices can consume significant memory; monitor resource usage and consider sharding or disk-based indices for very large datasets.
+- **Thread Safety**: Most index implementations are **not** thread-safe. Use appropriate locking or process isolation if accessed concurrently.
+- **Model Compatibility**: Only use embedding models that output fixed-size, dense vectors compatible with the index.
+- **Index Mutability**: Some index types (e.g., certain ANN libraries) may not support dynamic updates after construction.
+- **Distance Metrics**: Not all distance metrics are supported by every index type; check compatibility before configuring.
+
+---
+
+**Note:** For further details or specific implementation examples, refer to the component's API documentation or consult with the module maintainers.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `vector_index.py` | Sure! Please provide the columns or content from `vector_index.py` you want summarized. | Core functionality |
+
+# Functional Requirements & Features: Vector Indexing and Embedding
+
+This section defines the functional requirements and product features for the **Vector Indexing and Embedding** component, as implemented in `vector_index.py`. These requirements are intended for AI coding agents and tools to ensure correct, robust, and maintainable implementation of the vector indexing pipeline for semantic codebase search and retrieval.
+
+---
+
+## 1. Core Functionality
+
+### 1.1 Data Extraction from Neo4j
+- Connect to a Neo4j database using environment variables for URI, username, and password.
+- Fetch all `MODULE` nodes, retrieving the following fields:
+  - `file_path`
+  - `code`
+  - `documentation`
+- Truncate `code` and `documentation` fields if they exceed a specified character or token limit (default: 30,000 characters) to ensure compatibility with embedding model constraints.
+
+### 1.2 Embedding Generation
+- Use OpenAI’s `"text-embedding-3-small"` model (or model specified by environment variable) to generate 1536-dimensional vector embeddings for both code and documentation.
+- For texts exceeding the model’s token limit (~8,000 tokens):
+  - Chunk the text into overlapping segments.
+  - Generate embeddings for each chunk.
+  - Average the chunk embeddings to produce a single vector per document.
+- Support batch processing of texts (default batch size: 20) to optimize API usage and avoid rate limits.
+- Lazy-load the OpenAI client, initializing it only when first needed, and read the API key from environment variables.
+
+### 1.3 Vector Index Management (Pinecone)
+- Create or retrieve a Pinecone index with a configurable name and dimension (default: 1536).
+- Support clearing (deleting) an existing index before re-creating it, based on a flag.
+- Wait for index readiness before use.
+- Use cosine similarity as the metric for vector search.
+- Use environment variables for Pinecone API key, cloud, and region configuration.
+
+### 1.4 Indexing Orchestration
+- Provide two main indexing functions:
+  - `index_module_code`: Indexes code snippets from modules.
+  - `index_module_documentation`: Indexes documentation snippets from modules.
+- Both functions:
+  - Fetch data from Neo4j.
+  - Generate embeddings.
+  - Upsert vectors into Pinecone with rich metadata, including:
+    - Unique ID (`{file_path}::code` or `{file_path}::docs`)
+    - Type (`code` or `documentation`)
+    - File path
+    - Document content
+    - Flags for presence of code and documentation
+- Support batch upserts (default batch size: 50).
+- Sort modules by size to optimize embedding calls.
+- `index_module_code` supports clearing the index before indexing; `index_module_documentation` appends to the existing index.
+
+### 1.5 Text Truncation Utility
+- Provide a utility to truncate long texts for embedding, preserving the beginning and end of the text and inserting a separator to indicate truncation.
+
+### 1.6 Command-Line Interface (CLI)
+- When run as a script, support a `--clear` flag to clear the Pinecone index before reindexing.
+- Execute code indexing first, then documentation indexing.
+
+---
+
+## 2. User Problems Solved
+
+- **Semantic Search in Large Codebases:** Enables users to find relevant code and documentation based on meaning, not just keywords, improving search relevance and developer productivity.
+- **Efficient Retrieval for Chatbots and Workflows:** Supports downstream AI agents (e.g., chatbots, documentation generators) in retrieving contextually relevant information for reasoning and answering queries.
+- **Scalability and Performance:** Handles large volumes of code and documentation efficiently, with batch processing and chunking to respect API and model limits.
+- **Up-to-date Knowledge Base:** Allows for reindexing and updating the vector index as the codebase evolves, ensuring search results remain current.
+
+---
+
+## 3. Acceptance Criteria
+
+### 3.1 Data Extraction
+- [ ] All `MODULE` nodes in Neo4j are fetched with `file_path`, `code`, and `documentation`.
+- [ ] Text fields exceeding 30,000 characters are truncated using the provided utility.
+
+### 3.2 Embedding Generation
+- [ ] Embeddings are generated using the specified OpenAI model.
+- [ ] Texts exceeding the token limit are chunked and averaged as described.
+- [ ] Batch processing is used for embedding API calls (batch size ≤ 20).
+- [ ] OpenAI client is initialized only once and uses the API key from environment variables.
+
+### 3.3 Vector Index Management
+- [ ] Pinecone index is created or retrieved with the correct name and dimension.
+- [ ] Index is cleared if the `clear_if_exists` flag is set.
+- [ ] Index readiness is checked before use.
+- [ ] Cosine similarity is used as the search metric.
+- [ ] Pinecone configuration is read from environment variables.
+
+### 3.4 Indexing Orchestration
+- [ ] Both code and documentation are indexed with unique IDs and correct metadata.
+- [ ] Batch upserts are performed (batch size ≤ 50).
+- [ ] `index_module_code` clears the index if specified; `index_module_documentation` does not clear the index.
+- [ ] Modules with empty code or documentation are skipped.
+
+### 3.5 Text Truncation
+- [ ] Truncated texts preserve the start and end, with a separator indicating truncation.
+
+### 3.6 CLI
+- [ ] The script accepts a `--clear` flag.
+- [ ] Code indexing runs before documentation indexing.
+
+---
+
+## 4. Feature Dependencies
+
+- **Neo4j Database:** Requires access to a Neo4j instance with `MODULE` nodes and the specified fields.
+- **OpenAI Embedding API:** Requires a valid OpenAI API key and access to the embedding model.
+- **Pinecone Vector Database:** Requires a valid Pinecone API key and access to the specified cloud/region.
+- **Environment Variables:** All external service credentials and configuration must be provided via environment variables.
+- **Downstream Consumers:** The vector index is consumed by search engines, chatbots, and documentation workflows.
+
+---
+
+## 5. Edge Cases
+
+- **Very Large Code/Documentation:** Texts exceeding the maximum allowed token count must be chunked and/or truncated to avoid API errors.
+- **Empty Fields:** Modules with empty `code` or `documentation` fields must be skipped during indexing.
+- **API Rate Limits:** Batch processing must be used to avoid exceeding OpenAI or Pinecone rate limits.
+- **Index Already Exists:** If the Pinecone index exists and `clear_if_exists` is not set, the index must not be deleted.
+- **Missing Environment Variables:** If required environment variables are missing, the process must fail with a clear error message.
+- **Partial Failures:** If embedding or upsert fails for a batch, errors must be logged and the process should continue with remaining batches.
+- **Concurrent Indexing:** Index readiness must be checked to avoid race conditions when creating or clearing indexes.
+
+---
+
+**Note:** All requirements must be implemented in a way that is robust, testable, and maintainable, with clear separation of concerns and modularity to support future enhancements and integration with other system components.

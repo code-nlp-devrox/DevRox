@@ -1,0 +1,396 @@
+---
+description: The `test_chatbot.py` script provides an interactive CLI for manual testing of the chatbot subsystem. It loads environment variables, instantiates the chatbot via a factory, and runs a REPL loop for user queries and responses. It aids developers in exploratory testing and debugging but is not intended for automated testing.
+globs: test_chatbot.py
+alwaysApply: false
+---
+
+# Interactive Manual Chatbot Testing Documentation
+
+## Product Requirements: Interactive Manual Chatbot Testing
+
+### 1. Main Purpose
+
+- To provide a user interface for testers and developers to manually interact with and validate chatbot responses in real time.
+- To facilitate the identification and reporting of issues, inconsistencies, or unexpected behaviors in chatbot conversations before deployment.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Live Chat Interface:**  
+  - Simulate end-user conversations with the chatbot.
+  - Display both user and bot messages in a conversational format.
+
+- **Session Management:**  
+  - Start, pause, resume, and end test sessions.
+  - Save and reload previous test sessions.
+
+- **Input Controls:**  
+  - Support for text, quick replies, and other input types the chatbot accepts.
+  - Ability to send custom payloads or events.
+
+- **Response Inspection:**  
+  - View raw response data (e.g., intents, entities, confidence scores).
+  - Highlight differences from expected responses.
+
+- **Issue Reporting:**  
+  - Flag and annotate problematic responses directly within the interface.
+  - Export conversation logs for bug tracking.
+
+- **Multi-Environment Support:**  
+  - Switch between development, staging, and production chatbot environments.
+
+---
+
+### 3. Critical Business Rules
+
+- All test data must be clearly separated from production data.
+- Only authorized users can access and operate the testing interface.
+- Conversation logs must be stored securely and comply with data privacy policies.
+- The chatbot must not trigger real-world actions (e.g., sending emails, making transactions) during manual testing.
+
+---
+
+### 4. User Requirements and Constraints
+
+- **User Roles:**  
+  - Only testers, developers, and QA engineers can access the tool.
+  - Role-based permissions for viewing, editing, and exporting logs.
+
+- **Accessibility:**  
+  - Interface must be usable with keyboard navigation and screen readers.
+
+- **Performance:**  
+  - Responses should be displayed with minimal latency (<2 seconds).
+
+- **Browser Compatibility:**  
+  - Support for latest versions of Chrome, Firefox, and Edge.
+
+- **Documentation:**  
+  - Clear instructions for starting sessions, reporting issues, and exporting logs.
+
+---
+
+### 5. Important Edge Cases
+
+- **Network Interruptions:**  
+  - Handle dropped connections gracefully and allow session recovery.
+
+- **Malformed Inputs:**  
+  - Prevent or handle invalid payloads without crashing the interface.
+
+- **Bot Downtime:**  
+  - Notify users if the chatbot service is unavailable and prevent further input.
+
+- **Session Timeouts:**  
+  - Warn users before automatic session expiration and allow extension.
+
+- **Concurrent Sessions:**  
+  - Prevent data leakage or cross-contamination between simultaneous test sessions.
+
+---## Usage Rules and Guidelines
+
+This section outlines the correct usage, conventions, and best practices for working with the **Interactive Manual Chatbot Testing** component. Follow these guidelines to ensure consistency, maintainability, and reliability when integrating or modifying this component in the codebase.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Import the Component Properly:**  
+  Always import the component from its designated module or package. For example:
+  ```js
+  import InteractiveManualChatbotTester from 'components/InteractiveManualChatbotTester';
+  ```
+- **Encapsulate in a Test Environment:**  
+  Use this component only within development or testing environments. Do not include it in production builds.
+- **Provide Required Props:**  
+  Ensure all mandatory props (e.g., `chatbotConfig`, `onTestComplete`) are supplied and correctly typed.
+- **Isolate State:**  
+  Use local state management for test sessions to avoid polluting global application state.
+
+---
+
+### 2. Patterns and Conventions
+
+- **Naming:**  
+  - Use the prefix `Test` or `ManualTest` for any helper functions or extensions related to this component.
+  - Maintain consistent naming for test cases and scenarios.
+- **File Structure:**  
+  - Place all related files in a dedicated `__tests__` or `manual-testing` directory.
+- **Documentation:**  
+  - Document any custom test flows or extensions in a `README.md` within the testing directory.
+- **Test Data:**  
+  - Use mock data or fixtures for chatbot responses to ensure repeatable tests.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Do Not Use in Production:**  
+  Never expose this component or its routes in production environments.
+- **Avoid Global State Mutations:**  
+  Do not modify global application state or context from within the testing component.
+- **Hardcoding Values:**  
+  Avoid hardcoding test data or configuration; use props or external fixtures instead.
+- **Ignoring Cleanup:**  
+  Always clean up event listeners, timers, or mock servers after each test session.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Component Modularity:**  
+  - Break down large test flows into smaller, reusable components.
+  - Use hooks for shared logic (e.g., `useChatbotTestSession`).
+- **Type Safety:**  
+  - Use TypeScript or PropTypes to enforce prop types and prevent runtime errors.
+- **Extensible Test Scenarios:**  
+  - Design the component to accept custom test scripts or scenarios via props.
+- **Accessibility:**  
+  - Ensure the UI is accessible for manual testers (keyboard navigation, ARIA labels).
+- **Version Control:**  
+  - Document and version any significant changes to the testing logic or interface.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Environment Restriction:**  
+  - This component is intended for local development and CI environments only.
+- **Performance:**  
+  - Not optimized for large-scale or automated testing; use dedicated test runners for automation.
+- **Security:**  
+  - Do not include sensitive data or credentials in test scripts or fixtures.
+- **Limited Integration:**  
+  - May not support all chatbot features (e.g., multimedia, third-party integrations) out of the box; extend as needed.
+
+---
+
+By following these rules and guidelines, developers can ensure that the Interactive Manual Chatbot Testing component remains robust, maintainable, and safe for use in development workflows.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `test_chatbot.py` | Sure! Please provide the columns or the content of `test_chatbot.py` you want summarized. | Core functionality |
+
+# Technical Analysis: Interactive Manual Chatbot Testing
+
+This section provides a comprehensive technical analysis of the `test_chatbot.py` component, which implements an interactive manual testing harness for the chatbot subsystem. The documentation is structured to support AI coding agents in understanding, modifying, or extending this code, with a focus on architecture, implementation, integration, technical rules, and example usage.
+
+---
+
+## 1. Architecture and Design Patterns
+
+### 1.1. Architectural Role
+
+- **Purpose:**  
+  `test_chatbot.py` serves as a standalone, developer-facing tool for manual, interactive testing of the chatbot’s behavior in a command-line environment. It is not part of automated or production code.
+
+### 1.2. Design Patterns
+
+- **REPL (Read-Eval-Print Loop):**  
+  The core user interaction is implemented as a REPL loop, which:
+  - Reads user input from the console.
+  - Passes input to the chatbot’s `analyze()` method.
+  - Prints the chatbot’s response.
+  - Handles errors gracefully.
+  - Allows the user to exit by typing `exit`.
+
+- **Factory Pattern for Chatbot Instantiation:**  
+  The chatbot instance is created via a factory function `get_bot()` imported from `src.bot.reflection_bot`. This abstracts away the details of chatbot construction and configuration, ensuring consistent setup and dependency injection.
+
+- **Configuration Management:**  
+  Environment variables are loaded at startup using `dotenv.load_dotenv()`, ensuring the chatbot is configured with the correct credentials and parameters.
+
+- **Script Execution Guard:**  
+  The script uses the `if __name__ == "__main__":` idiom to ensure it only runs when executed directly.
+
+---
+
+## 2. Technical Implementation
+
+### 2.1. Code Organization
+
+- **Imports:**
+  - `get_bot` from `src.bot.reflection_bot` (factory function for chatbot instantiation)
+  - `load_dotenv` from `dotenv` (for environment variable management)
+  - Standard library modules as needed (`sys`, `pathlib`)
+
+- **Environment Setup:**
+  - Loads environment variables at the start to ensure all dependencies (e.g., API keys, model parameters) are available.
+
+- **Main Function:**
+  - Instantiates the chatbot using `get_bot()`.
+  - Prints introductory messages.
+  - Enters a REPL loop for user interaction.
+
+- **REPL Loop:**
+  - Reads and trims user input.
+  - Ignores empty input.
+  - Exits on `exit` (case-insensitive).
+  - Calls `bot.analyze(user_input)` for processing.
+  - Handles exceptions and prints user-friendly error messages.
+
+- **Script Guard:**
+  - Ensures the script is only executed when run directly.
+
+### 2.2. Key Classes and Functions
+
+- **`get_bot()`**  
+  Factory function that returns a fully configured instance of `ReflectionBot`.
+
+- **`ReflectionBot.analyze(query: str) -> str`**  
+  Main interface for processing user queries. Internally orchestrates multiple search engines and LLMs.
+
+- **REPL Loop (in `main()`):**  
+  Handles user interaction and error management.
+
+#### Example: Main Structure
+
+```python
+from src.bot.reflection_bot import get_bot
+from dotenv import load_dotenv
+
+load_dotenv()  # Load environment variables
+
+def main():
+    bot = get_bot()  # Factory method returns a configured chatbot instance
+
+    print("Codebase Analysis Chatbot")
+    print("Type 'exit' to quit")
+    print("-" * 50)
+
+    while True:
+        user_input = input("\nYou: ").strip()
+
+        if not user_input:
+            continue  # Ignore empty input
+
+        if user_input.lower() == 'exit':
+            break  # Exit loop and end session
+
+        try:
+            print("\nAnalyzing...")
+            response = bot.analyze(user_input)  # Core chatbot interaction
+            print(f"\nBot: {response}")
+        except Exception as e:
+            print(f"\nError: {str(e)}")
+            print("Please try rephrasing your question.")
+
+    print("\nThanks for using the Codebase Analysis Bot!")
+
+if __name__ == "__main__":
+    main()
+```
+
+---
+
+## 3. Integration Points
+
+### 3.1. Chatbot Factory and Subsystem Integration
+
+- **`get_bot()` Factory:**
+  - Returns a singleton instance of `ReflectionBot`.
+  - Handles all necessary configuration and dependency injection.
+
+- **`ReflectionBot` Internal Components:**
+  - **BM25SearchEngine:** Keyword search over Neo4j.
+  - **CodeVectorSearchEngine:** Semantic search via Pinecone, with Neo4j enrichment.
+  - **CypherSearchEngine:** Graph-based search using LLM-generated Cypher queries and Neo4j.
+  - **LLM Providers:** For reasoning, filtering, and summarization.
+
+- **Search Engine Integration:**
+  - Each search engine is initialized and managed within `ReflectionBot`.
+  - The `analyze()` method orchestrates calls to these engines, fuses results, and generates responses.
+
+### 3.2. Data Flow
+
+1. User input is read in `test_chatbot.py`.
+2. Input is passed to `ReflectionBot.analyze()`.
+3. `ReflectionBot`:
+   - Runs BM25, vector, and Cypher searches.
+   - Fuses and deduplicates results.
+   - Applies LLM-based filtering and summarization.
+   - Returns a synthesized response.
+4. The response is printed to the console.
+
+---
+
+## 4. Technical Rules
+
+When working with or extending this code, adhere to the following rules:
+
+- **Do not bypass the `get_bot()` factory** for chatbot instantiation. All configuration and dependency management must go through this function.
+- **Do not modify the REPL loop** to introduce persistent state, logging, or file output unless explicitly required for new features.
+- **Always load environment variables** before instantiating the chatbot to ensure all dependencies are available.
+- **Handle exceptions gracefully** within the REPL loop to prevent the session from crashing on user or system errors.
+- **Do not import or use this script in production or automated test flows.** It is intended solely for manual, developer-facing testing.
+- **Preserve the script execution guard** (`if __name__ == "__main__":`) to prevent unintended execution when imported.
+
+---
+
+## 5. Example Usage
+
+### 5.1. Running the Manual Test Harness
+
+```bash
+python test_chatbot.py
+```
+
+### 5.2. Example User Interaction
+
+```
+Codebase Analysis Chatbot
+Type 'exit' to quit
+--------------------------------------------------
+
+You: How does the search engine interface with Neo4j?
+
+Analyzing...
+
+Bot: The search engine connects to the Neo4j knowledge graph using the BM25 algorithm...
+```
+
+### 5.3. Extending the REPL Loop (AI Agent Example)
+
+To add a new command (e.g., `/help`), modify the REPL loop as follows:
+
+```python
+while True:
+    user_input = input("\nYou: ").strip()
+
+    if not user_input:
+        continue
+
+    if user_input.lower() == 'exit':
+        break
+
+    if user_input.lower() == '/help':
+        print("Available commands: /help, exit")
+        continue
+
+    try:
+        print("\nAnalyzing...")
+        response = bot.analyze(user_input)
+        print(f"\nBot: {response}")
+    except Exception as e:
+        print(f"\nError: {str(e)}")
+        print("Please try rephrasing your question.")
+```
+
+---
+
+## Summary Table
+
+| Aspect                      | Pattern / Approach                  | Description                                                                                  |
+|-----------------------------|-------------------------------------|----------------------------------------------------------------------------------------------|
+| Chatbot Instantiation       | Factory Pattern                     | Uses `get_bot()` to create and configure the chatbot instance.                               |
+| Interactive Loop            | REPL                                | Implements a continuous input-process-output loop for user interaction.                      |
+| Error Handling              | Try-Except Block                    | Catches and handles exceptions during chatbot analysis.                                      |
+| Configuration Management    | Environment Loader                  | Loads environment variables at startup using `dotenv.load_dotenv()`.                         |
+| Script Execution Control    | `if __name__ == "__main__"` Guard   | Ensures script runs only when executed directly.                                             |
+
+---
+
+## Conclusion
+
+The `test_chatbot.py` file is a clean, modular, and developer-friendly manual testing harness for the chatbot subsystem. It leverages a factory pattern for instantiation, a REPL loop for interaction, and robust error handling. All integration with the underlying search engines, vector index, and Neo4j knowledge graph is abstracted through the `ReflectionBot` class, ensuring that manual tests closely mirror production configuration and behavior. This design enables rapid, reliable, and isolated manual testing for chatbot development and debugging.

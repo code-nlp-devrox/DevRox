@@ -1,0 +1,256 @@
+---
+description: API keys, environment, and index names for Pinecone vector search integration.
+globs: .env, .env, .env, .env
+alwaysApply: false
+---
+
+# Vector Database (Pinecone) Configuration Documentation
+
+## Product Requirements: Vector Database (Pinecone) Configuration
+
+### 1. Main Purpose
+
+- To provide a scalable, high-performance vector database solution for storing, indexing, and querying vector embeddings, enabling efficient similarity search and retrieval operations within the application.
+
+### 2. Key Features and Functionalities
+
+- **Index Creation and Management**
+  - Support for creating, updating, and deleting vector indexes.
+  - Configurable index types (e.g., dense, sparse, hybrid).
+- **Vector Upsert and Deletion**
+  - Batch and single upsert (insert/update) of vector data.
+  - Deletion of vectors by ID or filter criteria.
+- **Similarity Search**
+  - Fast, approximate nearest neighbor (ANN) search for vector queries.
+  - Support for filtering search results based on metadata.
+- **Scalability and Performance**
+  - Automatic sharding and replication for horizontal scaling.
+  - Configurable performance parameters (e.g., pod type, pod count).
+- **Security and Access Control**
+  - API key management for secure access.
+  - Role-based access controls (RBAC) for different user groups.
+- **Monitoring and Logging**
+  - Real-time monitoring of index health and usage.
+  - Logging of query and update operations for audit purposes.
+
+### 3. Critical Business Rules
+
+- All vector data must be associated with unique, immutable IDs.
+- Metadata attached to vectors must conform to predefined schemas.
+- Indexes must be configured to meet latency and throughput SLAs as defined by the business.
+- Data retention and deletion policies must comply with regulatory requirements (e.g., GDPR).
+- Only authorized users or services may create, modify, or delete indexes and vectors.
+
+### 4. User Requirements and Constraints
+
+- Users must be able to configure and manage indexes via a user interface or API.
+- The system must support batch operations for high-throughput use cases.
+- Users should be able to specify index parameters (e.g., dimension, metric type) at creation time.
+- The configuration process must validate user input and provide clear error messages.
+- The system must support integration with existing authentication and authorization systems.
+- Constraints on maximum vector dimension and index size must be enforced.
+
+### 5. Important Edge Cases
+
+- Handling upserts or deletions for non-existent vector IDs gracefully.
+- Managing index configuration changes while queries are in progress (e.g., resizing, reindexing).
+- Ensuring data consistency and availability during node failures or network partitions.
+- Preventing duplicate vector IDs within the same index.
+- Handling malformed or incompatible vector data (e.g., wrong dimension, invalid metadata).
+- Graceful degradation or informative errors when resource limits (e.g., storage, throughput) are exceeded.## Usage Rules and Guidelines
+
+This section outlines the correct usage, conventions, and best practices for configuring and working with the **Vector Database (Pinecone) Configuration** component in the codebase.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Initialization**: Always initialize the Pinecone client using the provided configuration utility/module. Do not instantiate the client directly in application code.
+- **Configuration Source**: Store API keys, environment, and index names in environment variables or a secure configuration file. Never hardcode sensitive information.
+- **Connection Lifecycle**: Ensure the Pinecone client is initialized once per application lifecycle. Avoid re-initializing in every function or request handler.
+- **Index Management**: Use the configuration component to create, connect to, or delete indexes. Do not perform these operations ad hoc in business logic.
+
+---
+
+### 2. Patterns and Conventions
+
+- **Naming**: Follow the naming convention for indexes and namespaces as defined in the configuration (e.g., `project_env_indexname`).
+- **Environment Separation**: Use separate indexes or namespaces for development, staging, and production environments.
+- **Configuration Files**: Place all Pinecone-related configuration in a dedicated module or file (e.g., `pinecone_config.py` or `config/pinecone.js`).
+- **Dependency Injection**: Where possible, inject the Pinecone client or configuration into services rather than importing globally.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Hardcoding Credentials**: Never hardcode API keys or environment details in the codebase.
+- **Multiple Initializations**: Avoid initializing the Pinecone client multiple times, which can lead to resource leaks or inconsistent state.
+- **Ignoring Index Existence**: Do not assume an index exists; always check and create if necessary.
+- **Tight Coupling**: Avoid coupling business logic directly to Pinecone API calls; use abstraction layers where possible.
+- **Uncontrolled Index Growth**: Monitor and manage index size to avoid exceeding Pinecone limits.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Centralize Changes**: Make all configuration changes in the dedicated configuration module to ensure consistency.
+- **Version Control**: Document and version any changes to index schemas or configuration parameters.
+- **Testing**: Use mock or test indexes for development and automated testing. Never run tests against production data.
+- **Documentation**: Update internal documentation when adding new configuration options or changing existing ones.
+- **Error Handling**: Implement robust error handling for all Pinecone operations, including retries and fallbacks.
+
+---
+
+### 5. Constraints and Limitations
+
+- **API Rate Limits**: Be aware of Pinecone’s API rate limits and design your application to handle throttling gracefully.
+- **Index Size and Dimension Limits**: Respect Pinecone’s maximum index size and vector dimension constraints.
+- **Data Consistency**: Pinecone may have eventual consistency for some operations; design your workflows accordingly.
+- **Cost Management**: Monitor usage to avoid unexpected costs, especially when creating or scaling indexes.
+- **Feature Availability**: Some Pinecone features may be limited or unavailable depending on your plan or environment.
+
+---
+
+**Note:** For further details or updates, refer to the official Pinecone documentation and the internal configuration guidelines.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `.env` |  | Purpose                          | Key Components                          |
+|---------------------------------|---------------------------------------|
+| Store environment variables securely for app configuration. | Key-value pairs defining settings like API keys, database URLs, and secrets. | |
+| `.env` |  | Purpose                          | Key Components                          |
+|---------------------------------|---------------------------------------|
+| Store environment variables securely for app configuration and secrets management. | Key-value pairs defining environment-specific settings like API keys, database URLs, and ports. | |
+| `.env` |  | Purpose                          | Key Components                          |
+|---------------------------------|---------------------------------------|
+| Store environment variables securely for app configuration and secrets management. | Key-value pairs defining environment-specific settings like API keys, database URLs, and ports. | |
+| `.env` |  | Purpose                          | Key Components                          |
+|---------------------------------|---------------------------------------|
+| Store environment variables securely for app configuration. | Key-value pairs defining settings like API keys, database URLs, and ports. | |
+
+# Functional Requirements & Features: Vector Database (Pinecone) Configuration
+
+This section defines the functional requirements and product features for the Pinecone vector database configuration as implemented via environment files in the `codegraph` codebase. The configuration is managed through `.env` files in the following subsystems:
+
+- `codegraph/hi_docs/.env`
+- `codegraph/chatbot/.env`
+- `codegraph/kg_gen_workflow/.env`
+- `codegraph/filewise_documentation/.env`
+
+These requirements are intended for AI coding agents and tools to ensure correct, secure, and consistent handling of Pinecone configuration across all relevant codebase components.
+
+---
+
+## 1. Core Functionality
+
+- **Centralized Configuration Management**
+  - Store Pinecone credentials and settings in environment files (`.env`) external to application code.
+  - Support the following environment variables:
+    - `PINECONE_API_KEY`: API key for authenticating with Pinecone.
+    - `PINECONE_ENV`: Pinecone environment/region (e.g., `us-east-1`).
+    - `PINECONE_INDEX`: Name of the Pinecone vector index to use.
+
+- **Dynamic Environment Loading**
+  - Load Pinecone configuration from environment variables at application startup.
+  - Allow different values per subsystem or deployment environment (development, staging, production).
+
+- **Secure Credential Handling**
+  - Ensure API keys and sensitive configuration are never hardcoded in source code.
+  - Prevent accidental exposure of secrets in logs, error messages, or version control.
+
+- **Runtime Configuration Access**
+  - Provide runtime access to Pinecone configuration for all modules requiring vector database operations (e.g., semantic clustering, vector search, embedding storage).
+
+- **Operational Flexibility**
+  - Enable switching Pinecone indexes or environments by changing environment variables and restarting the application, without code changes.
+
+---
+
+## 2. User Problems Solved
+
+- **Security & Compliance**
+  - Prevents accidental leakage of Pinecone API keys and sensitive configuration.
+  - Supports compliance with secret management best practices.
+
+- **Environment Isolation**
+  - Allows each subsystem or deployment to use its own Pinecone configuration, supporting modularity and multi-environment workflows.
+
+- **Operational Agility**
+  - Facilitates rapid switching between Pinecone projects, indexes, or regions for testing, staging, or production use cases.
+
+- **Error Prevention**
+  - Reduces risk of misconfiguration by centralizing and standardizing Pinecone settings.
+
+---
+
+## 3. Acceptance Criteria
+
+1. **Environment Variable Presence**
+   - The following variables MUST be defined in each relevant `.env` file:
+     - `PINECONE_API_KEY`
+     - `PINECONE_ENV`
+     - `PINECONE_INDEX`
+
+2. **No Hardcoded Secrets**
+   - No Pinecone API keys or sensitive configuration values MAY appear in source code files or be committed to version control.
+
+3. **Runtime Loading**
+   - Application MUST load Pinecone configuration from environment variables at startup.
+   - If any required variable is missing or malformed, the application MUST fail to start with a clear error message.
+
+4. **Secure Access Control**
+   - `.env` files containing real secrets MUST NOT be committed to version control.
+   - Only authorized deployment processes or personnel MAY access `.env` files with real credentials.
+
+5. **Dynamic Reconfiguration**
+   - Changing Pinecone environment variables and restarting the application MUST result in the new configuration being used without code changes.
+
+6. **Consistent Formatting**
+   - All environment variables MUST use the format `KEY=VALUE` with no spaces around `=`.
+   - Values containing spaces or special characters MUST be quoted.
+
+7. **No Runtime Exposure**
+   - Pinecone API keys and sensitive configuration MUST NOT be logged or exposed in error messages.
+
+8. **Validation**
+   - Application startup MUST validate the presence and format of all required Pinecone variables before proceeding.
+
+---
+
+## 4. Feature Dependencies
+
+- **Environment Variable Loader**
+  - Requires a dotenv loader or equivalent mechanism to read `.env` files and inject variables into the process environment.
+
+- **Pinecone Client Library**
+  - Application modules that interact with Pinecone MUST consume configuration from environment variables.
+
+- **Deployment Security**
+  - Relies on deployment environment and file system permissions to restrict access to `.env` files.
+
+- **Workflow Control Flags**
+  - May depend on additional environment variables (e.g., `DRY_RUN`, `PROVIDER`) for operational control and safe testing.
+
+---
+
+## 5. Edge Cases
+
+- **Missing or Malformed Variables**
+  - If any required Pinecone variable is missing or incorrectly formatted, the application MUST halt startup and provide a clear, actionable error.
+
+- **Environment Variable Collisions**
+  - If multiple `.env` files are loaded, the system MUST define a clear precedence or merging strategy to avoid conflicts.
+
+- **Secret Exposure in Debugging**
+  - Debug or error logs MUST NOT print the values of Pinecone API keys or other sensitive configuration.
+
+- **Hot Reloading**
+  - Changes to `.env` files MUST NOT affect a running application instance; a restart is required for changes to take effect.
+
+- **Multiple Indexes/Regions**
+  - If a subsystem needs to interact with multiple Pinecone indexes or regions, the configuration MUST support explicit selection and prevent accidental cross-environment access.
+
+---
+
+**Summary:**  
+The Pinecone vector database configuration must be externalized, secure, and flexible, supporting modular and environment-specific operation across all codegraph subsystems. All AI coding agents and tools must preserve these requirements to ensure safe, compliant, and robust integration with Pinecone.

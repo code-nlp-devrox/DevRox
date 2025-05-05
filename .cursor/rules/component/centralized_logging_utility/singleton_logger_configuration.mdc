@@ -1,0 +1,301 @@
+---
+description: Defines a single logger named 'codegraph' with console output and uniform formatting.
+globs: logger.py
+alwaysApply: false
+---
+
+# Singleton Logger Configuration Documentation
+
+## Product Requirements: Singleton Logger Configuration
+
+### 1. Main Purpose
+
+- Ensure a single, globally accessible logger instance is used throughout the application to provide consistent logging behavior and configuration.
+
+### 2. Key Features and Functionalities
+
+- **Singleton Pattern Implementation:** Only one instance of the logger exists during the application's lifecycle.
+- **Thread Safety:** Logger instance creation and access must be thread-safe.
+- **Configurable Output:** Support for multiple output targets (e.g., console, file, remote server).
+- **Log Level Management:** Ability to set and change log levels (e.g., DEBUG, INFO, WARN, ERROR) at runtime.
+- **Formatting Options:** Support for customizable log message formats (timestamps, log levels, etc.).
+- **Dynamic Configuration:** Allow runtime updates to logger configuration without requiring application restart.
+- **Error Handling:** Graceful handling of logging failures (e.g., disk full, network errors).
+
+### 3. Critical Business Rules
+
+- **Single Instance Guarantee:** No more than one logger instance may exist at any time.
+- **Consistent Configuration:** All components must use the same logger configuration once initialized.
+- **No Data Loss:** Logging operations must not lose messages, even under high concurrency or configuration changes.
+- **Fail-Safe Operation:** Logging failures must not crash or halt the main application.
+
+### 4. User Requirements and Constraints
+
+- **Easy Integration:** Developers must be able to access the logger from any part of the codebase with minimal setup.
+- **Minimal Overhead:** Logger should not introduce significant performance overhead.
+- **Configuration Simplicity:** Users must be able to configure the logger via a simple API or configuration file.
+- **Security:** Sensitive information must be protected and not logged unless explicitly allowed.
+- **Compatibility:** Logger must work across all supported platforms and environments.
+
+### 5. Important Edge Cases
+
+- **Concurrent Initialization:** Multiple threads attempt to initialize the logger simultaneously.
+- **Configuration Changes at Runtime:** Logger configuration is updated while logging is in progress.
+- **Output Target Unavailability:** Log file or remote server becomes unavailable during operation.
+- **Large Volume Logging:** High-frequency logging scenarios (e.g., burst logs) do not cause message loss or application slowdown.
+- **Shutdown Handling:** Ensuring all log messages are flushed and persisted before application shutdown.
+- **Recursive Logging:** Logging within logger error handlers does not cause infinite loops or stack overflows.## Usage Rules and Guidelines: Singleton Logger Configuration
+
+This section provides practical guidance for developers working with the Singleton Logger Configuration component. Follow these rules and best practices to ensure consistent, reliable logging across the codebase.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Access the Logger via the Singleton Instance:**  
+  Always retrieve the logger using the designated `getInstance()` or equivalent method.  
+  ```python
+  logger = Logger.getInstance()
+  logger.info("Message")
+  ```
+- **Initialize Once:**  
+  Ensure the logger is configured only once, typically at application startup, before any logging occurs.
+- **Thread Safety:**  
+  Use the provided thread-safe singleton implementation; do not attempt to create new logger instances manually.
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Centralized Configuration:**  
+  All logger configuration (formatters, handlers, log levels) must be set in the singleton, not scattered throughout the codebase.
+- **Consistent Access:**  
+  Always use the singleton logger; do not instantiate or configure loggers in individual modules or classes.
+- **Naming Conventions:**  
+  If the logger supports named loggers, follow the project’s naming conventions (e.g., use module names).
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Avoid Multiple Instantiations:**  
+  Do not bypass the singleton pattern by creating new logger objects directly.
+- **No Reconfiguration at Runtime:**  
+  Avoid changing logger configuration after initialization, as this can lead to inconsistent logging behavior.
+- **Do Not Store Logger as Global Variable:**  
+  Always access the logger via the singleton accessor, not as a global or module-level variable.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Use Inheritance Carefully:**  
+  If extending the logger, ensure the singleton property is preserved in subclasses.
+- **Add Handlers/Formatters via Singleton:**  
+  Register new handlers or formatters through the singleton instance to maintain centralized control.
+- **Document Changes:**  
+  Clearly document any modifications to the logger configuration or behavior for other developers.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Single Configuration Source:**  
+  Only one configuration is supported per application process; per-module or per-thread configurations are not allowed.
+- **Not Suitable for Short-Lived Scripts:**  
+  The singleton logger is designed for long-running applications; for short scripts, simpler logging may suffice.
+- **Dependency on Initialization Order:**  
+  Logger must be configured before any logging calls; late configuration may result in missed or misformatted logs.
+
+---
+
+By following these guidelines, you will ensure robust, maintainable, and consistent logging throughout your application.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `logger.py` | Sure! Please provide the columns or the content of `logger.py` you want summarized. | Core functionality |
+
+# Technical Analysis: Singleton Logger Configuration
+
+This section provides a comprehensive technical analysis of the singleton logger configuration implemented in `codegraph/utils/logger.py`. The documentation is structured to support AI coding agents in understanding, modifying, or extending the logger component while maintaining system-wide consistency and reliability.
+
+---
+
+## 1. Architecture and Design Patterns
+
+### 1.1. Module-Level Singleton Pattern
+
+- **Singleton Instance:**  
+  The logger is instantiated once at the module level. This instance is shared across the entire codebase by importing it wherever logging is required.
+- **Module as Singleton Container:**  
+  The Python module itself acts as the singleton container, avoiding the need for a class-based singleton implementation.
+- **Centralized Configuration:**  
+  All logger setup (log level, handlers, formatters) is performed in `logger.py`, making it the single source of truth for logging configuration.
+- **Environment-Driven Configuration:**  
+  The logger’s log level is dynamically set based on the `LOG_LEVEL` environment variable, defaulting to `"INFO"` if not set. This enables flexible, environment-specific logging without code changes.
+- **Standard Library Only:**  
+  The implementation uses only Python’s built-in `logging` and `os` modules, ensuring no external dependencies.
+
+---
+
+## 2. Technical Implementation
+
+### 2.1. Code Organization
+
+- **File Location:**  
+  `codegraph/utils/logger.py`
+- **Key Elements:**
+  - Module-level logger instance named `"codegraph"`
+  - Log level configuration via environment variable
+  - Single `StreamHandler` for console output
+  - Standardized log message formatter
+
+### 2.2. Key Classes and Functions
+
+- **Logger Instance:**  
+  ```python
+  logger = logging.getLogger("codegraph")
+  ```
+- **Log Level Configuration:**  
+  ```python
+  log_level = os.getenv("LOG_LEVEL", "INFO")
+  logger.setLevel(log_level.upper())
+  ```
+- **Handler and Formatter Setup:**  
+  ```python
+  ch = logging.StreamHandler()
+  formatter = logging.Formatter('%(asctime)s [%(levelname)s] %(name)s: %(message)s')
+  ch.setFormatter(formatter)
+  logger.addHandler(ch)
+  ```
+
+### 2.3. Complete Example from `logger.py`
+
+```python
+import logging
+import os
+
+# Read log level from environment variable, default to INFO
+log_level = os.getenv("LOG_LEVEL", "INFO")
+
+# Create a single logger instance named "codegraph"
+logger = logging.getLogger("codegraph")
+logger.setLevel(log_level.upper())
+
+# Create a stream handler for console output
+ch = logging.StreamHandler()
+
+# Define a consistent log message format
+formatter = logging.Formatter('%(asctime)s [%(levelname)s] %(name)s: %(message)s')
+ch.setFormatter(formatter)
+
+# Attach the handler to the logger
+logger.addHandler(ch)
+```
+
+---
+
+## 3. Integration Points
+
+### 3.1. Import and Usage Across the Codebase
+
+- **Import Pattern:**  
+  All modules import the singleton logger directly:
+  ```python
+  from codegraph.utils.logger import logger
+  ```
+- **Usage Example:**  
+  ```python
+  logger.info("Processing started")
+  logger.error("Failed to process file")
+  logger.debug("Debugging details here")
+  ```
+
+### 3.2. System-Wide Consistency
+
+- All log messages, regardless of origin, are routed through the same logger instance.
+- Ensures uniform log formatting and centralized log level control.
+
+---
+
+## 4. Technical Rules
+
+AI coding agents and developers must adhere to the following rules when working with the singleton logger:
+
+- **Do Not Instantiate Additional Loggers:**  
+  Only use the `logger` instance from `codegraph.utils.logger`. Do not create new logger instances elsewhere.
+- **Do Not Add or Remove Handlers:**  
+  Do not modify handlers or formatters on the logger outside of `logger.py`. This prevents duplicate logs and inconsistent formatting.
+- **Do Not Change Log Level Programmatically:**  
+  The log level is set via the `LOG_LEVEL` environment variable at import time. Do not change it in code after import.
+- **No Dynamic Reconfiguration:**  
+  Logger configuration is static after import. Do not attempt to reconfigure or reset the logger during runtime.
+- **Import-Only Usage:**  
+  Always import the logger using:
+  ```python
+  from codegraph.utils.logger import logger
+  ```
+- **Restart Required for Log Level Changes:**  
+  To change the log level, set the `LOG_LEVEL` environment variable and restart the application.
+
+---
+
+## 5. Example Usage
+
+### 5.1. Basic Logging in a Module
+
+```python
+from codegraph.utils.logger import logger
+
+def process_data():
+    logger.info("Starting data processing")
+    try:
+        # processing logic
+        logger.debug("Processing details...")
+    except Exception as e:
+        logger.error(f"Error during processing: {e}")
+```
+
+### 5.2. Environment Variable Control
+
+To set the log level to DEBUG for a session:
+```bash
+export LOG_LEVEL=DEBUG
+python your_script.py
+```
+
+### 5.3. Consistent Import Pattern
+
+**Correct:**
+```python
+from codegraph.utils.logger import logger
+logger.warning("This is a warning")
+```
+
+**Incorrect (do not do this):**
+```python
+# BAD: Do not create new loggers or handlers
+import logging
+my_logger = logging.getLogger("other")
+my_logger.addHandler(logging.StreamHandler())
+```
+
+---
+
+## Summary Table
+
+| Aspect                | Details                                                                 |
+|-----------------------|-------------------------------------------------------------------------|
+| Logger Instance       | Singleton `logger` object named `"codegraph"`                           |
+| Location              | Defined in `codegraph/utils/logger.py`                                  |
+| Import Usage          | `from codegraph.utils.logger import logger`                             |
+| Configuration         | Set once at import time, log level from `LOG_LEVEL` env var, default `"INFO"` |
+| Handlers & Formatters | Single `StreamHandler` with standardized formatter; no changes allowed elsewhere |
+| Restrictions          | No new loggers, no reconfiguration, no hardcoded log levels outside `logger.py` |
+| Purpose               | Ensure consistent, centralized, and environment-configurable logging    |
+
+---
+
+## Conclusion
+
+The singleton logger in `codegraph/utils/logger.py` is a robust, centralized logging solution. It enforces consistency, maintainability, and flexibility across the codebase. AI coding agents must follow the outlined technical rules and integration patterns to ensure reliable and uniform logging behavior throughout the system.

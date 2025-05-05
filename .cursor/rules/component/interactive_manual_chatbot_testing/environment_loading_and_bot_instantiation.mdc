@@ -1,0 +1,242 @@
+---
+description: Loads `.env` variables and creates chatbot instance via `get_bot()`.
+globs: test_chatbot.py
+alwaysApply: false
+---
+
+# Environment Loading and Bot Instantiation Documentation
+
+## Product Requirements: Environment Loading and Bot Instantiation
+
+### 1. Main Purpose
+
+- To initialize and configure the simulation/game environment and instantiate bots (AI agents or NPCs) within it, ensuring a consistent and reliable starting state for each session.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Environment Loading**
+  - Load environment assets, configurations, and parameters from predefined sources (e.g., files, databases).
+  - Support for multiple environment types or scenarios.
+  - Validate environment integrity before proceeding.
+
+- **Bot Instantiation**
+  - Spawn bots at designated spawn points or according to scenario rules.
+  - Assign initial properties, behaviors, and roles to each bot.
+  - Support for variable bot counts and types per session.
+
+- **Initialization Sequence**
+  - Ensure environment is fully loaded before bot instantiation begins.
+  - Provide hooks/events for custom initialization logic.
+
+- **Error Handling and Logging**
+  - Log errors and warnings during loading and instantiation.
+  - Provide clear feedback on failures or missing resources.
+
+---
+
+### 3. Critical Business Rules
+
+- The environment must be fully loaded and validated before any bots are instantiated.
+- Each bot must be assigned a unique identifier within the session.
+- Bots must not spawn in invalid or restricted areas (e.g., outside map bounds, overlapping with obstacles).
+- All required assets and configurations must be present; missing resources should halt the process and trigger error reporting.
+- The process must be deterministic when using the same seed/configuration (for reproducibility).
+
+---
+
+### 4. User Requirements and Constraints
+
+- Users must be able to select or specify the environment and bot configuration before loading.
+- The system should support both manual and automated (scripted) environment/bot setup.
+- Loading and instantiation should complete within a reasonable time frame (e.g., under 10 seconds for standard scenarios).
+- The process must be compatible with the target platforms (e.g., Windows, Linux, cloud environments).
+- Users should be notified of any issues preventing successful loading or instantiation.
+
+---
+
+### 5. Important Edge Cases
+
+- **Missing or Corrupted Assets:** Handle gracefully with clear error messages and rollback.
+- **Invalid Bot Configurations:** Prevent instantiation and report configuration errors.
+- **Resource Limits:** Handle scenarios where the number of bots or environment size exceeds system capabilities.
+- **Concurrent Sessions:** Ensure isolation between multiple simultaneous environment loads/instantiations.
+- **Partial Failures:** If some bots fail to instantiate, decide whether to proceed, retry, or abort the session.
+- **Version Mismatches:** Detect and handle incompatibilities between environment and bot versions.
+
+---## Usage Rules and Guidelines: Environment Loading and Bot Instantiation
+
+This section provides practical guidance for developers working with the Environment Loading and Bot Instantiation component. Follow these rules and best practices to ensure reliability, maintainability, and consistency across the codebase.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Initialization Order:**  
+  Always load the environment before instantiating any bots. This ensures all required configuration and dependencies are available.
+- **Centralized Loading:**  
+  Use the provided `loadEnvironment()` function (or equivalent) at the application entry point. Avoid loading environments in multiple places.
+- **Bot Creation:**  
+  Instantiate bots using the designated factory or builder methods (e.g., `BotFactory.createBot(config)`), not by directly calling constructors.
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Configuration Source:**  
+  - Store environment variables in `.env` files or a centralized configuration service.
+  - Use a consistent naming convention for environment variables (e.g., `BOT_API_KEY`, `ENVIRONMENT_MODE`).
+- **Singleton Pattern:**  
+  - Ensure the environment loader is a singleton to prevent redundant loads.
+  - Bots should be instantiated once per logical context (e.g., per user session or per application instance).
+- **Dependency Injection:**  
+  - Pass environment configuration to bots via dependency injection, not global variables.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Direct Instantiation:**  
+  - **Avoid:** Creating bot instances with `new Bot()` directly in application code.
+  - **Do:** Use the provided factory or instantiation method.
+- **Hardcoding Values:**  
+  - **Avoid:** Hardcoding environment values or bot parameters in the code.
+  - **Do:** Always reference configuration through the environment loader.
+- **Multiple Loads:**  
+  - **Avoid:** Calling the environment loader multiple times, which can lead to inconsistent state.
+- **Ignoring Errors:**  
+  - **Avoid:** Failing to handle errors during environment loading or bot instantiation. Always check for missing or invalid configuration.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Extending Bots:**  
+  - Subclass the base `Bot` class and register new types with the factory.
+  - Keep bot-specific configuration separate from global environment settings.
+- **Adding Environment Variables:**  
+  - Document all new environment variables in the README or configuration reference.
+  - Validate new variables in the environment loader.
+- **Testing:**  
+  - Use mock environments and bots for unit tests to avoid side effects.
+  - Provide sample configuration files for development and testing.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Immutability:**  
+  - Once loaded, environment configuration should be treated as immutable for the lifetime of the application.
+- **Thread Safety:**  
+  - Ensure that environment loading and bot instantiation are thread-safe if used in concurrent contexts.
+- **Platform Support:**  
+  - Some environment features may not be supported on all platforms (e.g., certain environment variables may be unavailable in serverless environments).
+- **Resource Management:**  
+  - Bots may hold resources (e.g., network connections). Always provide a way to clean up or dispose of bots when no longer needed.
+
+---
+
+By following these guidelines, you will help maintain a robust and scalable system for environment loading and bot instantiation. For further details, refer to the component documentation or contact the maintainers.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `test_chatbot.py` | Sure! Please provide the columns or the content of `test_chatbot.py` so I can summarize accordingly. | Core functionality |
+
+# Functional Requirements & Features: Environment Loading and Bot Instantiation
+
+This section defines the functional requirements and product features for the **Environment Loading and Bot Instantiation** component as implemented in `test_chatbot.py`. These requirements are optimized for AI coding agents and must be preserved in any code modifications.
+
+---
+
+## 1. Core Functionality
+
+**Environment Loading and Bot Instantiation** is responsible for:
+
+- **Loading Environment Variables**
+  - Loads configuration parameters (e.g., API keys, model settings) from a `.env` file using `dotenv.load_dotenv()` before any chatbot logic is executed.
+- **Chatbot Instantiation**
+  - Instantiates the chatbot using the canonical factory function `get_bot()` from `src.bot.reflection_bot`.
+  - Ensures the chatbot is initialized with production-like settings and is ready to process user queries.
+- **Pre-Interaction Validation**
+  - Verifies that all required environment variables are present and valid before allowing user interaction.
+- **Error Propagation**
+  - If environment loading or bot instantiation fails, the script must provide a clear, user-friendly error message and prevent further execution.
+
+---
+
+## 2. User Problems Solved
+
+This component addresses the following user and business problems:
+
+- **Configuration Consistency**
+  - Ensures that the chatbot is always initialized with the correct environment and configuration, reducing the risk of misconfiguration during manual testing.
+- **Rapid Debugging**
+  - Provides immediate feedback if environment variables are missing or invalid, allowing developers to quickly identify and resolve setup issues.
+- **Reliable Manual Testing**
+  - Guarantees that the chatbot instance used for manual testing matches production settings, increasing confidence in test results.
+- **Isolation from Production**
+  - Prevents accidental use of incorrect or incomplete configurations that could affect production or automated test environments.
+
+---
+
+## 3. Acceptance Criteria
+
+Any implementation of this component must satisfy the following requirements:
+
+1. **Environment Variable Loading**
+   - The script must call `dotenv.load_dotenv()` (or equivalent) before any chatbot instantiation.
+   - All required environment variables for chatbot operation must be loaded and available.
+2. **Chatbot Factory Usage**
+   - The chatbot must be instantiated via the `get_bot()` factory function from `src.bot.reflection_bot`.
+   - Direct instantiation or bypassing the factory is not permitted.
+3. **Error Handling**
+   - If environment loading fails (e.g., missing `.env` file or required variables), the script must:
+     - Print a clear error message to the user.
+     - Terminate execution before entering the interactive loop.
+   - If bot instantiation fails (e.g., due to misconfiguration), the script must:
+     - Print a clear error message.
+     - Terminate execution before entering the interactive loop.
+4. **No Persistent State**
+   - The component must not write to disk or modify persistent state during environment loading or bot instantiation.
+5. **Production Parity**
+   - The chatbot instance must be configured identically to production, using only environment variables and the factory function.
+
+---
+
+## 4. Feature Dependencies
+
+This functionality depends on the following system components:
+
+- **dotenv Library**
+  - Required for loading environment variables from a `.env` file.
+- **Chatbot Factory (`get_bot`)**
+  - The factory function in `src.bot.reflection_bot` must be available and correctly implement chatbot instantiation.
+- **Environment Configuration**
+  - A valid `.env` file with all required variables must be present in the expected location.
+- **Error Reporting Mechanism**
+  - The script must be able to print error messages to the console.
+
+---
+
+## 5. Edge Cases
+
+The implementation must handle the following edge cases:
+
+1. **Missing `.env` File**
+   - If the `.env` file is absent, the script must notify the user and terminate.
+2. **Missing or Invalid Environment Variables**
+   - If required variables are missing or malformed, the script must print a descriptive error and terminate.
+3. **Bot Factory Failure**
+   - If `get_bot()` raises an exception (e.g., due to invalid configuration), the script must catch the exception, print the error, and terminate.
+4. **Redundant or Unused Variables**
+   - The presence of extra, unused environment variables must not affect bot instantiation or cause errors.
+5. **Multiple Instantiations**
+   - The chatbot must only be instantiated once per session; repeated or redundant instantiation is not permitted.
+6. **Non-Interactive Environments**
+   - If the script is run in a non-interactive environment (e.g., no stdin), it must fail gracefully during environment loading or bot instantiation, not during user interaction.
+
+---
+
+**Summary:**  
+The Environment Loading and Bot Instantiation component ensures that manual chatbot testing always occurs in a correctly configured, production-like environment. It provides robust error handling and clear user feedback, forming the foundation for reliable, developer-focused manual testing workflows. All requirements in this section must be preserved in any code modifications.

@@ -1,0 +1,268 @@
+---
+description: API keys for OpenAI, Anthropic, LangChain, and provider selection flags enabling dynamic AI backend usage.
+globs: .env, .env, .env, .env
+alwaysApply: false
+---
+
+# AI Provider API Keys and Selection Documentation
+
+## Product Requirements: AI Provider API Keys and Selection
+
+### 1. Main Purpose
+
+- Enable users or systems to securely manage, store, and select API keys for multiple AI providers (e.g., OpenAI, Anthropic, Google).
+- Facilitate seamless switching and configuration of AI providers for downstream services or applications.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **API Key Management**
+  - Add, edit, and delete API keys for supported AI providers.
+  - Secure storage and encryption of API keys.
+- **Provider Selection**
+  - UI and/or API to select the active AI provider per user, workspace, or application context.
+  - Display available providers and their status (e.g., valid, expired, missing key).
+- **Validation**
+  - Validate API keys upon entry (format and/or test connection).
+  - Notify users of invalid or expired keys.
+- **Usage Tracking (Optional)**
+  - Track usage per provider and key for monitoring and billing.
+- **Access Control**
+  - Restrict who can view, add, or modify API keys based on roles/permissions.
+
+---
+
+### 3. Critical Business Rules
+
+- API keys must never be exposed in plaintext in logs, UI, or API responses.
+- Only authorized users can manage (add/edit/delete) API keys.
+- Each context (e.g., user, team, project) can have only one active key per provider at a time.
+- Switching providers should not disrupt in-progress operations.
+- All changes to API keys must be auditable (who, what, when).
+
+---
+
+### 4. User Requirements and Constraints
+
+- Users must be able to:
+  1. Add new API keys for supported providers.
+  2. Select or switch the active provider easily.
+  3. View the status of their API keys (valid/invalid/expired).
+  4. Remove or update existing keys.
+- Constraints:
+  - API keys must meet provider-specific format requirements.
+  - Users cannot select a provider without a valid key.
+  - Maximum number of keys per provider may be limited (configurable).
+
+---
+
+### 5. Important Edge Cases
+
+- Attempting to select a provider with no valid API key.
+- Entering a malformed or expired API key.
+- Deleting the only valid key for a currently active provider.
+- Simultaneous updates to keys by multiple users (race conditions).
+- Provider API outages or changes in key validation requirements.
+- Migration from one provider to another with different key requirements.
+
+---## Usage Rules and Guidelines: AI Provider API Keys and Selection
+
+This section outlines the correct usage, conventions, and best practices for working with the **AI Provider API Keys and Selection** component in the codebase.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Centralized Management:**  
+  Always use the designated configuration or secrets management system to store and retrieve API keys. Do not hardcode keys directly in the source code.
+- **Provider Selection:**  
+  Use the provided interface or configuration mechanism to select the desired AI provider (e.g., OpenAI, Anthropic) at runtime or via environment variables.
+- **Initialization:**  
+  Initialize the provider selection logic early in the application lifecycle, typically during app startup or dependency injection setup.
+- **Access Patterns:**  
+  Access API keys and provider selection only through the approved abstraction layer (e.g., `AIProviderManager` or similar), not directly from environment variables or config files.
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Naming Conventions:**  
+  - Use clear, provider-specific environment variable names (e.g., `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`).
+  - For provider selection, use a single, well-named variable (e.g., `AI_PROVIDER`).
+- **Configuration Files:**  
+  - Store provider keys in `.env` or secrets files, never in version-controlled code.
+  - Document all required keys and selection variables in the project’s README or setup documentation.
+- **Abstraction:**  
+  - Interact with providers through a common interface or service to allow easy swapping or extension.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Hardcoding API Keys:**  
+  Never commit API keys to the repository or hardcode them in the codebase.
+- **Direct Provider Calls:**  
+  Avoid bypassing the abstraction layer to call provider APIs directly; this breaks encapsulation and makes future changes harder.
+- **Inconsistent Selection Logic:**  
+  Do not mix multiple mechanisms for provider selection (e.g., both config files and environment variables) without clear precedence.
+- **Ignoring Error Handling:**  
+  Always handle missing or invalid API keys gracefully, with clear error messages.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Adding New Providers:**  
+  - Implement the new provider behind the existing abstraction/interface.
+  - Add new environment variables or config entries as needed, following established naming conventions.
+  - Update documentation and tests to cover the new provider.
+- **Key Rotation:**  
+  - Support dynamic reloading or hot-swapping of API keys if possible.
+  - Document the process for rotating keys securely.
+- **Testing:**  
+  - Use mock keys and providers in tests; never use real API keys in test environments.
+  - Ensure provider selection logic is covered by unit and integration tests.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Single Provider at a Time:**  
+  The current implementation may only support one active provider per environment or session.
+- **Key Exposure:**  
+  API keys must be treated as sensitive secrets; exposure in logs, error messages, or client-side code is strictly prohibited.
+- **Provider-Specific Features:**  
+  Some features may only be available with certain providers; ensure fallback or error handling is in place.
+- **Rate Limits and Quotas:**  
+  Be aware of each provider’s rate limits and handle quota errors appropriately.
+
+---
+
+**Note:**  
+Always refer to the latest project documentation and security guidelines when working with API keys and provider selection. If you are unsure about a change, consult with the project maintainers or security team.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `.env` |  | Purpose                              | Key Components                          |
+|------------------------------------|---------------------------------------|
+| Store environment variables securely for app configuration and secrets management. | Key-value pairs defining settings like API keys, database URLs, and environment modes. | |
+| `.env` | Sure! Here's a brief summary for the purpose and key components of a `.env` file: | Purpose                          | Key Components                      |
+|---------------------------------|-----------------------------------|
+| Store environment variables securely for app configuration. | Key-value pairs defining environment-specific settings. | |
+| `.env` | Sure! Here's a brief summary for the purpose and key components of a `.env` file: | Purpose                          | Key Components                      |
+|---------------------------------|-----------------------------------|
+| Store environment variables securely for app configuration. | Key-value pairs defining environment-specific settings. | |
+| `.env` | Sure! Here's a brief summary for the purpose and key components of a `.env` file: | Purpose                          | Key Components                      |
+|---------------------------------|-----------------------------------|
+| Store environment variables securely for app configuration. | Key-value pairs defining environment-specific settings. | |
+
+# Functional Requirements & Features: AI Provider API Keys and Selection
+
+This section defines the functional requirements and product features for the **AI Provider API Keys and Selection** component, as implemented via environment configuration files in the CodeGraph system (e.g., `codegraph/hi_docs/.env`, `codegraph/chatbot/.env`, `codegraph/kg_gen_workflow/.env`, `codegraph/filewise_documentation/.env`). These requirements are intended for AI coding agents and tools to ensure correct, secure, and flexible handling of AI provider credentials and selection logic.
+
+---
+
+## 1. Core Functionality
+
+- **Centralized API Key Management**
+  - Store all AI provider API keys (e.g., OpenAI, Anthropic, LangChain) in environment files, external to the codebase.
+  - Ensure keys are loaded at runtime by relevant subsystems for authentication.
+
+- **Dynamic AI Provider Selection**
+  - Use an environment variable (e.g., `PROVIDER`) to select the active AI backend at runtime.
+  - Support switching between multiple providers (e.g., `"openai"`, `"anthropic"`, `"langchain"`) without code changes.
+
+- **Workflow Control via Feature Flags**
+  - Support workflow flags (e.g., `DRY_RUN`) to control execution modes (test, simulation, production).
+  - Allow toggling of features such as tracing (e.g., `LANGCHAIN_TRACING_V2`).
+
+- **Integration with Subsystems**
+  - Ensure all AI-driven modules (code analysis, NLP, semantic clustering, documentation generation) consume provider selection and API keys from environment variables.
+
+- **Environment-Specific Configuration**
+  - Allow different API keys and provider selections per deployment environment (development, staging, production) via separate `.env` files.
+
+---
+
+## 2. User Problems Solved
+
+- **Security & Credential Management**
+  - Prevents hardcoding of sensitive API keys in source code, reducing risk of exposure and simplifying credential rotation.
+
+- **Provider Flexibility**
+  - Enables rapid switching between AI providers for cost, performance, or feature optimization without code modification.
+
+- **Deployment Flexibility**
+  - Supports environment-specific configurations, allowing safe and reliable operation across multiple deployment targets.
+
+- **Centralized Configuration**
+  - Reduces configuration errors and maintenance overhead by consolidating all credentials and provider settings in a single location.
+
+- **Operational Control**
+  - Allows safe testing and debugging via execution flags (e.g., `DRY_RUN`), minimizing risk during development.
+
+---
+
+## 3. Acceptance Criteria
+
+1. **API Key Storage & Loading**
+   - All AI provider API keys must be stored in environment files and never hardcoded in source code.
+   - The system must load the correct API key for the selected provider at runtime.
+
+2. **Provider Selection**
+   - The `PROVIDER` environment variable must control which AI backend is used.
+   - Changing the `PROVIDER` value in the environment file must switch the provider without requiring code changes or redeployment.
+
+3. **Multi-Provider Support**
+   - The system must support at least OpenAI, Anthropic, and LangChain as selectable providers.
+   - If a provider is selected, but its API key is missing, the system must fail gracefully with a clear error.
+
+4. **Workflow Flags**
+   - The `DRY_RUN` flag must enable a mode where AI calls are mocked or skipped, with no side effects on production data.
+   - The `LANGCHAIN_TRACING_V2` flag must enable or disable tracing for LangChain interactions as documented.
+
+5. **Environment-Specific Operation**
+   - The system must support loading different `.env` files for different environments, with no cross-environment credential leakage.
+
+6. **Subsystem Integration**
+   - All AI-driven subsystems must consume provider selection and API keys exclusively from environment variables.
+
+---
+
+## 4. Feature Dependencies
+
+- **Environment Variable Loader**
+  - Requires a reliable mechanism to load and parse `.env` files at application startup.
+
+- **AI Client Modules**
+  - Each AI provider client (OpenAI, Anthropic, LangChain) must support dynamic configuration via environment variables.
+
+- **Workflow Orchestration**
+  - Workflow controllers must respect the `DRY_RUN` and provider selection flags.
+
+- **Error Handling & Logging**
+  - Must provide clear error messages if required environment variables are missing or invalid.
+
+---
+
+## 5. Edge Cases
+
+- **Missing or Invalid API Key**
+  - If the selected provider’s API key is missing or malformed, the system must not attempt to connect and must log a clear, actionable error.
+
+- **Unknown Provider Value**
+  - If `PROVIDER` is set to an unrecognized value, the system must fail gracefully and log the supported options.
+
+- **Simultaneous Multi-Provider Use**
+  - If a workflow attempts to use multiple providers simultaneously, the system must ensure each uses the correct API key and configuration.
+
+- **Environment Variable Overriding**
+  - If environment variables are overridden at runtime (e.g., via process environment), these must take precedence over `.env` file values.
+
+- **Flag Inconsistencies**
+  - If `DRY_RUN` is enabled but a workflow attempts to perform a write operation, the system must block the operation and log a warning.
+
+---
+
+**Note:** These requirements must be preserved and validated by any AI coding tool or agent modifying the relevant code or configuration logic. All changes must maintain secure, flexible, and environment-agnostic handling of AI provider API keys and selection.

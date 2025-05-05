@@ -1,0 +1,168 @@
+---
+description: Implements functions to compute and manage topological ordering of nodes in a graph.
+globs: topological_order.py, filewise_documentation_workflow.py, node_functions.py, config.py
+alwaysApply: false
+---
+
+# Documentation for `@topological_order.py`
+
+---
+
+## 1. File Purpose and Overview
+
+`@topological_order.py` is a core analytical module that enables the codebase to prioritize and organize source files for documentation generation. It achieves this by combining graph-based relevance scoring (using Neo4j) with semantic clustering (using code embeddings from Pinecone or synthetic generation). This dual approach allows the system to identify the most important files and group them by topic or functionality, forming the backbone for downstream documentation workflows.
+
+---
+
+## 2. Codebase Integration
+
+### ARCHITECTURAL ROLE
+
+`@topological_order.py` serves as the **central engine for file prioritization and semantic grouping** within the documentation generation pipeline. It bridges the gap between raw codebase structure (as represented in a Neo4j knowledge graph) and higher-level documentation workflows that require both importance ranking and topic-based clustering of files. Its outputs—relevance scores, clusters, and key file selections—are consumed by orchestrator modules to drive what gets documented and in what order.
+
+### KEY RESPONSIBILITIES
+
+- **File Relevance Scoring:**  
+  Calculates normalized importance scores for each file using graph metrics (in-degree, out-degree) and content features (line count, richness) from Neo4j.
+- **Semantic Clustering:**  
+  Groups files into semantically coherent clusters using vector embeddings (from Pinecone or synthetic generation), with adaptive clustering parameters based on language and codebase size.
+- **Key File Selection:**  
+  Identifies representative files within each cluster to ensure documentation covers both breadth and depth.
+- **Language Adaptation:**  
+  Adjusts scoring and clustering logic for Python vs. JavaScript/TypeScript projects, supporting codebase-specific nuances.
+
+### UPSTREAM DEPENDENCIES
+
+- **Neo4j (via driver):**  
+  Provides the knowledge graph for file relationships, metrics, and language detection. All scoring and fallback embedding generation depend on Neo4j queries.
+- **Pinecone:**  
+  Supplies precomputed code embeddings for semantic clustering. If unavailable, the module synthesizes embeddings from Neo4j data.
+- **Config Modules:**  
+  - `codegraph/codegraph/config.py` and `codegraph/hi_docs/config.py` supply configuration parameters for clustering, scoring, and service endpoints.
+- **Scientific Libraries:**  
+  Uses `numpy`, `scikit-learn`, and `scipy` for numerical operations, dimensionality reduction, and clustering.
+
+### DOWNSTREAM DEPENDENTS
+
+- **`filewise_documentation_workflow.py`:**  
+  The main orchestrator for file-level documentation. It imports `FileRelevanceScorer` and `CodeEmbeddingClusterer` to:
+  - Score and cluster files.
+  - Select key files for documentation.
+  - Drive the STORM workflow for file-level doc generation.
+- **`hi_docs/node_functions.py`:**  
+  Handles high-level documentation and codebase overviews. Uses this module to:
+  - Organize files into clusters for summarization.
+  - Prioritize modules for high-level documentation.
+- **Indirect Dependents:**  
+  - `storm_workflow.py` and `chatbot/vector_index.py` use the outputs (clusters, key files) for documentation reports and search indexing.
+
+### INTERFACES & INTERACTIONS
+
+- **Class APIs:**  
+  - `FileRelevanceScorer(driver)`: Instantiated with a Neo4j driver; provides `compute_file_scores()` and language detection.
+  - `CodeEmbeddingClusterer(neo4j_driver, pinecone_index_name, ...)`: Instantiated with service handles and parameters; provides methods for embedding retrieval, clustering, and key file selection.
+- **Utility Functions:**  
+  - `filter_by_relevance`, `analyze_clusters`, `get_key_files_by_cluster`, and `print_cluster_analysis` are used by orchestrators to filter, analyze, and present clustering results.
+- **Data Flow:**  
+  1. Orchestrator initializes Neo4j and Pinecone connections.
+  2. Calls `FileRelevanceScorer` to get file scores.
+  3. Calls `CodeEmbeddingClusterer` to get embeddings, perform clustering, and select key files.
+  4. Uses results to drive documentation generation and storage.
+
+### INITIALIZATION & LIFECYCLE
+
+- **Initialization:**  
+  Instantiated by orchestrator modules at the start of documentation workflows, after service connections are established.
+- **Usage:**  
+  - Scoring and clustering are typically performed once per documentation run.
+  - Outputs are passed downstream for documentation, summarization, and indexing.
+- **Lifecycle:**  
+  - Not a persistent service; operates as a stateless analytical component within each workflow execution.
+
+---
+
+## 3. Dependency Information
+
+- **Classes:**
+  - `FileRelevanceScorer`: Computes file relevance scores from Neo4j.
+  - `CodeEmbeddingClusterer`: Clusters files using embeddings from Pinecone or Neo4j.
+- **Functions:**
+  - `filter_by_relevance`: Filters files by relevance.
+  - `sort_cluster_id`: Sorts cluster IDs for output.
+  - `analyze_clusters`: Analyzes clusters and key files.
+  - `get_key_files_by_cluster`: Main entry point for clustering and key file selection.
+  - `print_cluster_analysis`: Formats and prints cluster analysis.
+- **Depends on:**
+  - `codegraph/codegraph/config.py`
+  - `codegraph/hi_docs/config.py`
+- **Depended on by:**
+  - `codegraph/filewise_documentation/filewise_documentation_workflow.py`
+  - `codegraph/hi_docs/node_functions.py`
+- **Exports:**
+  - `get_language_type` (function)
+
+---
+
+## 4. File Structure
+
+- **Classes:**
+  - **FileRelevanceScorer**
+    - Computes and normalizes file relevance scores from Neo4j graph data.
+    - Detects codebase language type.
+  - **CodeEmbeddingClusterer**
+    - Retrieves code embeddings (from Pinecone or Neo4j).
+    - Performs adaptive, hierarchical clustering.
+    - Selects key files per cluster using relevance scores.
+    - Handles language-specific and size-specific parameter tuning.
+- **Functions:**
+  - **filter_by_relevance**
+    - Filters files by computed relevance, ensuring minimum coverage.
+  - **sort_cluster_id**
+    - Sorts cluster IDs (numeric or hierarchical) for output consistency.
+  - **analyze_clusters**
+    - Analyzes clusters and key files, returning structured statistics.
+  - **get_key_files_by_cluster**
+    - Orchestrates the full process: initializes services, clusters files, selects key files, and returns analysis.
+  - **print_cluster_analysis**
+    - Formats and prints cluster analysis for CLI/debugging.
+- **Exported Utility:**
+  - **get_language_type**
+    - Detects and returns the codebase language type.
+
+---
+
+## 5. Coding Rules and Guidelines
+
+1. **Service Handles as Constructor Arguments:**  
+   Always pass Neo4j driver and Pinecone index name as explicit arguments to ensure testability and decoupling.
+2. **Language-Specific Logic:**  
+   All language-dependent parameter tuning and logic must be centralized within the relevant class or function, not scattered throughout the codebase.
+3. **Adaptive Parameterization:**  
+   Clustering and scoring parameters should be set adaptively based on codebase size and language, not hardcoded for a single use case.
+4. **Fallback Logic:**  
+   Embedding retrieval must always include a fallback to synthetic generation if Pinecone is unavailable, ensuring robustness.
+
+---
+
+## 6. Anti-Patterns to Avoid
+
+1. **Direct Service Calls Outside Classes:**  
+   Do not query Neo4j or Pinecone directly from outside `FileRelevanceScorer` or `CodeEmbeddingClusterer`; always use the provided class interfaces.
+2. **Hardcoding Clustering Parameters:**  
+   Avoid hardcoding clustering thresholds or parameters in orchestrator modules; always use the adaptive logic in this file.
+3. **Duplicating Language Detection:**  
+   Do not reimplement language detection elsewhere; use the `get_language_type` function or class methods provided here.
+
+---
+
+## 7. Testing Requirements
+
+- Use service mocks for Neo4j and Pinecone when unit testing scoring and clustering logic.
+- Integration tests should cover the full workflow: scoring, embedding retrieval (with and without Pinecone), clustering, and key file selection.
+- Test both Python and JavaScript/TypeScript codebases to ensure adaptive logic functions correctly.
+- Validate fallback embedding generation by simulating Pinecone unavailability.
+
+---
+
+**Summary:**  
+`@topological_order.py` is a foundational analytical module that enables the codebase to intelligently prioritize and group files for documentation. It is tightly integrated with both upstream (Neo4j, Pinecone, config) and downstream (documentation orchestrators) components, and its adaptive, language-aware logic is central to the system’s ability to generate relevant, organized documentation at scale. All interactions with file scoring and clustering should be routed through its well-defined class interfaces to ensure maintainability and consistency.

@@ -1,0 +1,170 @@
+---
+description: Implements a chatbot that answers user queries using codebase reflection and analysis.
+globs: reflection_bot.py, result_fusion.py, vector_index.py, config.py, search_engines.py
+alwaysApply: false
+---
+
+# Documentation for `@reflection_bot.py`
+
+---
+
+## 1. File Purpose and Overview
+
+The `@reflection_bot.py` file implements the core logic for the chatbot agent responsible for answering user queries about a codebase through iterative, multi-modal search and reasoning. It encapsulates the `ReflectionBot` class, which orchestrates various search engines, result fusion, LLM-based filtering, and response refinement to deliver high-quality, context-aware answers. This file solves the problem of synthesizing information from heterogeneous sources (keyword, vector, and graph search) and leveraging LLMs to iteratively improve the relevance and clarity of responses.
+
+---
+
+## 2. Codebase Integration
+
+### ARCHITECTURAL ROLE
+
+`@reflection_bot.py` serves as the central orchestrator for the chatbot’s code analysis and question-answering capabilities. It acts as the main engine that processes user queries, coordinates multiple search strategies, applies LLM-based reasoning, and manages the iterative refinement of answers. Within the overall system, it is the primary component responsible for transforming raw user input into actionable, context-rich responses about the codebase.
+
+### KEY RESPONSIBILITIES
+
+- **Query Orchestration:** Accepts user queries and manages the full lifecycle of query analysis, including search, filtering, fusion, and response generation.
+- **Multi-Modal Search Coordination:** Integrates and coordinates three distinct search engines:
+  - **BM25SearchEngine** for keyword-based search.
+  - **CodeVectorSearchEngine** for semantic vector similarity search.
+  - **CypherSearchEngine** for graph-based queries over the codebase knowledge graph.
+- **Result Fusion:** Utilizes the `ResultFusion` component to intelligently merge, deduplicate, and rank results from different search modalities.
+- **LLM Integration:** Employs two LLM providers (a "big" and a "small" model) for tasks such as relevance filtering, query refinement, and answer summarization.
+- **State Management:** Maintains and updates an immutable `AgentState` structure to track the conversation and search context across iterations.
+- **Iterative Reasoning:** Supports multi-step refinement, allowing the bot to re-query, filter, and improve its answers based on intermediate results and LLM feedback.
+- **Error Handling:** Provides fallback mechanisms and error tracking to ensure robust operation even when external services fail.
+
+### UPSTREAM DEPENDENCIES
+
+`@reflection_bot.py` depends on several internal modules and external services:
+
+- **Internal Modules:**
+  - `result_fusion.py`: Provides the `ResultFusion` class for merging and ranking search results.
+  - `search_engines.py`: Supplies the `BM25SearchEngine`, `CodeVectorSearchEngine`, and `CypherSearchEngine` classes.
+  - `vector_index.py`: Handles embedding management for vector search.
+  - `codegraph/codegraph/config.py`: Supplies configuration, LLM providers, and schema information.
+  - `codegraph/codegraph/text_to_cypher.py`: Converts natural language queries to Cypher queries for graph search.
+  - `hi_docs/config.py`: Supplies additional configuration for documentation workflows.
+
+- **External Services:**
+  - LLM providers (e.g., OpenAI, custom providers) for reasoning, filtering, and summarization.
+  - Neo4j or similar graph database for Cypher-based codebase queries.
+
+These dependencies are instantiated or accessed within the bot, often via helper functions or configuration modules.
+
+### DOWNSTREAM DEPENDENTS
+
+Several key modules and workflows depend on `@reflection_bot.py`:
+
+- **API Layer:**
+  - `lambda_function.py`: Imports the `get_bot` factory function to instantiate the bot for handling API requests. It delegates user query processing to the bot’s `analyze()` method and manages the request lifecycle.
+- **CLI/Test Harness:**
+  - `test_chatbot.py`: Uses `get_bot` to create a bot instance for interactive command-line testing, simulating user-bot conversations.
+- **Documentation and Analysis Workflows:**
+  - `storm_workflow.py`, `hi_docs_workflow.py`, `node_functions.py`, `topicwise_documentation_workflow.py`: These modules may use the bot for advanced codebase analysis, topic extraction, or documentation generation, leveraging its search and reasoning capabilities.
+
+### INTERFACES & INTERACTIONS
+
+- **Factory Function (`get_bot`):** External modules instantiate the bot via the `get_bot()` function, which encapsulates all necessary initialization and configuration.
+- **Primary API (`analyze`):** The main interface is the `analyze(query: str) -> str` method, which processes a user query through the full search and reasoning pipeline and returns a final answer.
+- **State Passing:** The bot manages an `AgentState` object, which is updated and passed through each iteration of the reasoning loop.
+- **Search Engine APIs:** Internally, the bot interacts with search engine classes via their respective search methods, aggregating and fusing results.
+- **LLM APIs:** The bot calls LLM providers for filtering, scoring, and refining responses, abstracted through configuration and helper functions.
+
+### INITIALIZATION & LIFECYCLE
+
+- **Initialization:** The bot is instantiated via `get_bot()`, which sets up all required search engines, LLM providers, and configuration.
+- **Usage Flow:**
+  1. **Instantiation:** External caller invokes `get_bot()` to obtain a `ReflectionBot` instance.
+  2. **Query Handling:** The caller invokes `analyze(query)` for each user query.
+  3. **Processing:** The bot performs iterative search, fusion, filtering, and refinement, updating its internal state.
+  4. **Response:** The final answer is returned to the caller.
+- **Lifecycle Management:** The bot is typically stateless between queries, with state managed per interaction. Error handling and fallback logic ensure resilience during failures.
+
+---
+
+## 3. Dependency Information
+
+**Classes:**
+- `AgentState`: TypedDict for managing the bot’s immutable state across iterations.
+- `ReflectionBot`: Main class implementing the chatbot’s search and reasoning logic.
+
+**Functions:**
+- `get_bot`: Factory function for bot instantiation.
+- `keep_first_nonempty_str`: Utility for state merging.
+- `add_with_limit`: Utility for merging lists with a length cap.
+- `trim_state`: Utility for reducing state to essential elements.
+
+**Depends On:**
+- `result_fusion.py` (ResultFusion)
+- `search_engines.py` (CypherSearchEngine, CodeVectorSearchEngine, BM25SearchEngine)
+- `vector_index.py` (get_embeddings)
+- `codegraph/config.py` (get_schema_info, get_llm, get_openai_llm, get_provider_llm)
+- `text_to_cypher.py` (text_to_cypher)
+- `hi_docs/config.py`
+
+**Depended On By:**
+- `lambda_function.py`
+- `test_chatbot.py`
+- `storm_workflow.py`
+- `hi_docs_workflow.py`
+- `node_functions.py`
+- `topicwise_documentation_workflow.py`
+
+**Exports:**
+- Search engine classes and helper functions for use by other modules.
+
+---
+
+## 4. File Structure
+
+- **AgentState (TypedDict):**
+  - Defines the structure for the bot’s immutable state, including messages, search results, query, iteration count, error count, and start time.
+- **keep_first_nonempty_str (function):**
+  - Custom merge operator to retain the first non-empty string during state updates.
+- **add_with_limit (function):**
+  - Merges two lists, limiting the total length to a specified maximum.
+- **trim_state (function):**
+  - Produces a trimmed version of the state, keeping only the initial query and most recent message.
+- **ReflectionBot (class):**
+  - Implements the main chatbot logic, including:
+    - Initialization of search engines and LLMs.
+    - Methods for BM25, vector, and Cypher search.
+    - Result fusion and deduplication.
+    - LLM-based filtering and scoring.
+    - Iterative reasoning and response refinement.
+    - Error handling and fallback.
+- **get_bot (function):**
+  - Factory function to instantiate and configure a `ReflectionBot` with all dependencies.
+
+---
+
+## 5. Coding Rules and Guidelines
+
+1. **State Immutability:** All updates to `AgentState` must produce a new state object; in-place mutation is prohibited.
+2. **Merge Operators:** When merging state, use custom operators (`keep_first_nonempty_str`, `add_with_limit`) as defined, not generic Python operators.
+3. **Factory Instantiation:** Always instantiate the bot via `get_bot()`; do not construct `ReflectionBot` directly in downstream code.
+4. **Encapsulation of Search Engines:** Search engine and LLM instantiation/configuration must be encapsulated within the bot or the factory, not exposed to external modules.
+5. **Single Entry Point:** All external interactions should use the `analyze()` method; do not call internal methods directly.
+
+---
+
+## 6. Anti-Patterns to Avoid
+
+1. **Direct State Mutation:** Never mutate the `AgentState` dictionary in place; always create a new state object for each update.
+2. **Bypassing Result Fusion:** Do not aggregate or rank search results outside the `ResultFusion` component; always use the provided fusion logic.
+3. **Direct Instantiation:** Avoid directly instantiating `ReflectionBot` or search engine classes outside of `get_bot()`.
+4. **Hardcoding LLM Providers:** Do not hardcode LLM provider details; always use configuration and helper functions for LLM access.
+
+---
+
+## 7. Testing Requirements
+
+- Use the CLI harness (`test_chatbot.py`) for interactive, end-to-end testing of the bot’s search and reasoning pipeline.
+- When testing in isolation, mock LLM and search engine dependencies to ensure deterministic results.
+- Validate that state immutability is preserved across all bot operations.
+- Ensure error handling and fallback logic are exercised by simulating failures in search engines or LLM providers.
+
+---
+
+**Summary:**  
+`@reflection_bot.py` is the architectural core of the chatbot’s codebase analysis and Q&A system. It integrates multiple search modalities, LLM-based reasoning, and robust state management to deliver high-quality, iterative answers to user queries. Its design emphasizes encapsulation, immutability, and modularity, serving as the primary engine for both API and CLI chatbot interfaces, as well as advanced documentation workflows. All integration and extension should respect its factory-based instantiation, state management conventions, and encapsulated search/LLM logic.

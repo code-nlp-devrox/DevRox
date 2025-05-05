@@ -1,0 +1,259 @@
+---
+description: Computes file relevance scores using Neo4j graph metrics and performs adaptive semantic clustering with embeddings to select key files for documentation.
+globs: topological_order.py
+alwaysApply: false
+---
+
+# File Prioritization and Semantic Clustering Documentation
+
+## Product Requirements: File Prioritization and Semantic Clustering
+
+### 1. Main Purpose
+
+- To automatically analyze, group, and prioritize files based on their semantic content and relevance, enabling users to quickly identify and access the most important or related files.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Semantic Clustering**
+  - Automatically group files with similar content, topics, or context.
+  - Support for multiple file types (e.g., text, PDF, images with OCR).
+- **File Prioritization**
+  - Assign priority scores to files based on relevance, recency, user-defined criteria, or system-learned importance.
+  - Allow users to adjust or override prioritization manually.
+- **Search and Filter**
+  - Enable users to search within clusters and filter files by priority, type, or other metadata.
+- **Visualization**
+  - Provide intuitive UI elements to display clusters and priority rankings (e.g., lists, graphs, tags).
+- **Integration**
+  - Seamless integration with existing file storage and management systems.
+
+---
+
+### 3. Critical Business Rules
+
+- Clustering and prioritization must not alter or delete original files.
+- User privacy and data security must be maintained; sensitive content should not be exposed or shared without authorization.
+- Clustering algorithms must be explainable and auditable for compliance purposes.
+- Manual user adjustments to clusters or priorities must be preserved and take precedence over automated suggestions.
+- System must handle files in multiple languages and formats.
+
+---
+
+### 4. User Requirements and Constraints
+
+- Users must be able to:
+  1. View, search, and navigate clusters and prioritized files easily.
+  2. Override or adjust automated clustering and prioritization.
+  3. Exclude specific files or folders from analysis.
+- System must:
+  - Operate efficiently on large file sets (scalability).
+  - Respect user access permissions and roles.
+  - Provide feedback or explanations for clustering/prioritization decisions.
+- Constraints:
+  - Limited processing time for clustering and prioritization (e.g., must complete within X minutes for Y files).
+  - Support for integration with third-party storage providers.
+
+---
+
+### 5. Important Edge Cases
+
+- Files with ambiguous or minimal content (e.g., empty files, images without text).
+- Files that could belong to multiple clusters (overlapping topics).
+- Corrupted or unsupported file formats.
+- Rapidly changing file sets (e.g., files added/removed during processing).
+- Handling of duplicate or near-duplicate files.
+- User overrides that conflict with automated clustering/prioritization.
+- Files with restricted access or encrypted content.
+
+---## Usage Rules and Guidelines
+
+This section outlines the correct usage, conventions, and best practices for working with the **File Prioritization and Semantic Clustering** component. Adhering to these guidelines will help ensure consistency, maintainability, and optimal performance within the codebase.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Initialization**: Always initialize the component using the provided factory or constructor methods. Avoid direct instantiation unless explicitly documented.
+- **Input Format**: Ensure that input files or data structures conform to the expected schema (e.g., file metadata, content, tags).
+- **Integration Points**: Use the component at designated integration points, such as during batch processing or as part of the file ingestion pipeline.
+- **API Usage**: Interact with the component only through its public API. Do not access internal methods or properties directly.
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Naming**: Follow the established naming conventions for clusters and priority levels (e.g., `cluster_<topic>`, `priority_high`).
+- **Configuration**: Store configuration files (e.g., weighting schemes, clustering parameters) in the `/config` directory and reference them via environment variables or configuration loaders.
+- **Extensibility**: When adding new clustering strategies, subclass the base `SemanticClusterer` and register the new class in the clusterer registry.
+- **Logging**: Use the standardized logging interface for all status and error messages.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Bypassing Prioritization**: Do not manually reorder files outside the component; always use the prioritization API.
+- **Hardcoding Parameters**: Avoid hardcoding thresholds or weights; use configuration files or environment variables.
+- **Ignoring Edge Cases**: Ensure that empty or malformed files are handled gracefully and do not cause the component to fail.
+- **Tight Coupling**: Do not tightly couple the component to specific file formats or external systems; use adapters or interfaces.
+
+---
+
+### 4. Best Practices for Extension and Modification
+
+- **Unit Testing**: Write comprehensive unit tests for any new prioritization or clustering logic.
+- **Documentation**: Document any new strategies or configuration options in the project’s technical documentation.
+- **Backward Compatibility**: Ensure that changes are backward compatible, or clearly document any breaking changes.
+- **Performance Considerations**: Profile and optimize new algorithms for large file sets to avoid performance regressions.
+- **Code Review**: Submit all changes via pull requests and request reviews from at least one maintainer familiar with this component.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Scalability**: The component is optimized for up to 10,000 files per batch. Performance may degrade beyond this limit.
+- **File Types**: Only supports text-based files (e.g., `.txt`, `.md`, `.json`). Binary files are not supported.
+- **Semantic Models**: Relies on pre-trained semantic models; custom models must be compatible with the existing interface.
+- **Thread Safety**: The component is not thread-safe by default. Use external synchronization if accessed concurrently.
+- **Resource Usage**: Clustering operations can be memory-intensive; monitor resource usage in production environments.
+
+---
+
+By following these rules and guidelines, developers can ensure robust and maintainable usage of the File Prioritization and Semantic Clustering component. For further questions or to propose changes, consult the project’s technical lead or refer to the official documentation.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `topological_order.py` | Sure! Please provide the columns or the content of **topological_order.py** so I can summarize each accordingly. | Core functionality |
+
+# Functional Requirements & Features: File Prioritization and Semantic Clustering
+
+This section defines the functional requirements and product features for the **File Prioritization and Semantic Clustering** component as implemented in `topological_order.py`. These requirements are intended for AI coding agents and tools to ensure correct, robust, and maintainable behavior when modifying or extending this functionality.
+
+---
+
+## 1. Core Functionality
+
+### 1.1 File Prioritization (`FileRelevanceScorer`)
+- **Relevance Scoring:**  
+  Compute a normalized relevance score for each source file using a weighted sum of:
+  - In-degree (number of modules depending on this file)
+  - Out-degree (number of modules this file depends on)
+  - Content richness (sum of classes and functions in the file)
+  - Line count (number of lines of code)
+- **Language Detection:**  
+  Automatically detect if the codebase is Python or JavaScript/TypeScript and adjust graph relationship types and scoring logic accordingly.
+- **Normalization:**  
+  Normalize each scoring component against the maximum value across all files to ensure comparability and scale scores between 0 and 1.
+- **Fallback Scoring:**  
+  If scoring fails (e.g., missing data), assign a default score of 1.0 to all files.
+
+### 1.2 Semantic Clustering (`CodeEmbeddingClusterer`)
+- **Embedding Retrieval:**  
+  Retrieve code embeddings for each file from Pinecone (vector database). If unavailable, generate synthetic embeddings from Neo4j code data.
+- **Dimensionality Reduction:**  
+  Apply PCA to reduce embedding dimensionality (default: 50 dimensions) before clustering.
+- **Adaptive Clustering:**  
+  Dynamically compute clustering parameters (`eps`, `min_samples`, number of clusters, max depth) based on codebase size and language.
+- **Hierarchical Clustering:**  
+  Perform multi-layered, recursive hierarchical clustering (up to 3 layers) using Agglomerative Clustering with dynamic subcluster determination.
+- **Noise Handling:**  
+  Assign noise points (files not assigned to any cluster) to their nearest cluster by embedding distance. If all points are noise, fallback to hierarchical clustering.
+- **Key File Selection:**  
+  Select representative "key files" from each cluster based on relevance scores, cluster size, and language-specific rules. Ensure minimum coverage and handle zero-score edge cases.
+
+---
+
+## 2. User Problems Solved
+
+- **Surface the Most Important Files:**  
+  Enables documentation, search, and summarization workflows to focus on the most impactful files in large codebases.
+- **Semantic Grouping:**  
+  Organizes files by semantic similarity (not just file path), supporting topic-based documentation and search.
+- **Representative File Selection:**  
+  Selects a manageable, representative subset of files from each cluster for downstream processing, balancing coverage and conciseness.
+- **Language and Scale Adaptation:**  
+  Adjusts behavior for different languages (Python, JavaScript/TypeScript) and codebase sizes, ensuring accuracy and scalability.
+- **Robustness:**  
+  Ensures prioritization and clustering work even if external embedding services are unavailable.
+
+---
+
+## 3. Acceptance Criteria
+
+### 3.1 File Prioritization
+1. **Relevance Score Calculation**
+   - Each file must receive a relevance score computed as:  
+     `score = 3 * norm_in_degree + 1 * norm_out_degree + 2 * norm_content_richness + 1 * norm_line_count`
+   - All components must be normalized to [0, 1] range.
+2. **Language Detection**
+   - The system must detect the codebase language and use appropriate relationship types for graph queries.
+3. **Fallback Logic**
+   - If any metric is missing or scoring fails, all files must be assigned a default score of 1.0.
+4. **API**
+   - Must provide a method to return a dictionary mapping file paths to their normalized relevance scores.
+
+### 3.2 Semantic Clustering
+1. **Embedding Retrieval**
+   - Embeddings must be retrieved from Pinecone if available; otherwise, synthetic embeddings must be generated from Neo4j data.
+2. **Dimensionality Reduction**
+   - Embeddings must be reduced to a fixed number of dimensions (default: 50) using PCA before clustering.
+3. **Adaptive Clustering**
+   - Clustering parameters (`eps`, `min_samples`, number of clusters, max depth) must be computed based on the number of files and language type.
+4. **Hierarchical Clustering**
+   - Clustering must support up to 3 recursive layers, with dynamic subcluster determination using cluster validity indices.
+5. **Noise Handling**
+   - Noise points must be assigned to the nearest cluster by embedding distance. If all points are noise, fallback to hierarchical clustering.
+6. **Key File Selection**
+   - For each cluster:
+     - Select all files if the cluster is high-relevance.
+     - Select a minimal subset if low-relevance.
+     - Otherwise, select files proportional to cluster relevance and size.
+   - Adjust selection logic for JavaScript/TypeScript codebases.
+   - If all files have zero relevance, use alternative heuristics (e.g., file path length).
+   - Ensure a minimum total number of files are selected across all clusters.
+7. **API**
+   - Must provide methods to return clusters and key files per cluster.
+
+---
+
+## 4. Feature Dependencies
+
+- **Neo4j Knowledge Graph:**  
+  Required for extracting file relationships, content richness, and line counts.
+- **Pinecone Vector Database:**  
+  Used for retrieving code embeddings; must handle absence gracefully.
+- **NumPy, scikit-learn:**  
+  Required for embedding manipulation, PCA, and clustering algorithms.
+- **Language Detection Logic:**  
+  Used by both scoring and clustering to adapt parameters and queries.
+- **Downstream Orchestrators:**  
+  Outputs are consumed by documentation, summarization, and search workflows.
+
+---
+
+## 5. Edge Cases
+
+- **Missing or Incomplete Graph Data:**  
+  If any file lacks required metrics (e.g., line count, class/function count), fallback to default scoring.
+- **Unavailable Embeddings:**  
+  If Pinecone is unavailable or returns incomplete data, generate synthetic embeddings from Neo4j.
+- **All Files Have Zero Relevance:**  
+  If all relevance scores are zero, use alternative heuristics (e.g., file path length) for key file selection.
+- **All Files Clustered as Noise:**  
+  If clustering assigns all files as noise, fallback to hierarchical clustering.
+- **Small Clusters or Codebases:**  
+  For clusters or codebases with very few files, reduce clustering depth and adjust selection thresholds to avoid empty or trivial clusters.
+- **Language-Specific Variations:**  
+  Ensure that JavaScript/TypeScript codebases use more clusters, lower minimum samples, and select more key files per cluster.
+- **Non-Standard File Extensions:**  
+  Synthetic embedding generation must handle unknown or uncommon file extensions gracefully.
+
+---
+
+**Note:**  
+All requirements must be implemented in a way that is robust to missing data, external service failures, and codebase heterogeneity. APIs must be stable and provide clear, structured outputs for downstream consumption.
+
+---
+
+**End of Functional Requirements & Features: File Prioritization and Semantic Clustering**

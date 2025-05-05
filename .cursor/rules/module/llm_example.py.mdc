@@ -1,0 +1,134 @@
+---
+description: Demonstrates usage examples for integrating and interacting with LLM models in the codebase.
+globs: llm_example.py, config.py
+alwaysApply: false
+---
+
+# Documentation for @llm_example.py
+
+---
+
+## 1. File Purpose and Overview
+
+@llm_example.py is a demonstration and educational script that showcases how to interact with a unified Large Language Model (LLM) abstraction layer within the codebase. It provides concrete examples for performing text translation and code analysis tasks using either Anthropic or OpenAI LLM providers, selected via command-line arguments. The file’s core purpose is to illustrate the usage of the LLM factory interface, enabling developers to understand and test the integration of LLMs in a provider-agnostic manner.
+
+---
+
+## 2. Codebase Integration
+
+### ARCHITECTURAL ROLE
+
+@llm_example.py serves as an integration and usage example for the codebase’s LLM abstraction layer. It is not a core processing module but acts as a reference implementation and a developer tool, demonstrating how to leverage the LLM factory and message structuring utilities. Its role is to bridge the gap between the LLM provider-agnostic infrastructure and practical, user-facing tasks, making it a key onboarding and testing resource.
+
+### KEY RESPONSIBILITIES
+
+- **Demonstrate LLM Usage:** Provides clear, runnable examples of how to use the LLM factory to perform real-world tasks (translation and code analysis).
+- **Showcase Abstraction Layer:** Illustrates how the codebase abstracts over multiple LLM providers, allowing seamless switching between Anthropic and OpenAI.
+- **Educate Developers:** Acts as a template for developers to build their own LLM-powered features using the codebase’s unified interface.
+- **Surface LLM Metadata:** Prints out model metadata (e.g., model name, temperature) to help users understand which provider and configuration are in use.
+
+### UPSTREAM DEPENDENCIES
+
+@llm_example.py depends on the following modules and components:
+
+- **codegraph/codegraph/config.py**
+  - `get_llm(provider=None)`: Factory function to instantiate an LLM object for the specified provider.
+  - `get_model_name(llm)`: Utility to retrieve the model name from an LLM instance.
+  - `get_llm_attribute(llm, attribute)`: Utility to fetch specific attributes (e.g., temperature) from the LLM instance.
+- **langchain_core.messages**
+  - `SystemMessage` and `HumanMessage`: Classes used to structure prompts for the LLM, ensuring consistent formatting and context.
+- **argparse** (standard library): Used for parsing command-line arguments to select the provider and task.
+
+### DOWNSTREAM DEPENDENTS
+
+- **Developers and Example Consumers:** The primary dependents are developers who use @llm_example.py as a reference or starting point for integrating LLMs into their own scripts or applications.
+- **Testing and Onboarding Scripts:** Other onboarding or test scripts may reference @llm_example.py for usage patterns or as a template for new LLM-based features.
+- **Documentation and Tutorials:** This file may be referenced in documentation or tutorials to illustrate best practices for LLM integration.
+
+### INTERFACES & INTERACTIONS
+
+- **LLM Factory Interface:** The script interacts with the LLM abstraction layer exclusively through the `get_llm` factory, which returns a provider-specific LLM object with a unified interface.
+- **Prompt Construction:** Uses `SystemMessage` and `HumanMessage` to build structured prompts, which are then passed to the LLM’s `invoke` method.
+- **Metadata Retrieval:** After invoking the LLM, the script retrieves and prints model metadata using `get_model_name` and `get_llm_attribute`.
+- **Command-Line Interface:** Exposes a CLI for selecting the provider and task, making the script interactive and flexible for different demonstration scenarios.
+
+### INITIALIZATION & LIFECYCLE
+
+- **Startup:** When executed as a script, @llm_example.py’s `main()` function is invoked.
+- **Argument Parsing:** The script parses CLI arguments to determine the LLM provider and the task (translate or analyze).
+- **Task Dispatch:** Based on the selected task, it calls either `translate_text` or `analyze_code`, each of which:
+  - Instantiates the LLM via `get_llm`.
+  - Constructs the appropriate prompt.
+  - Invokes the LLM and processes the response.
+  - Prints relevant metadata and the LLM’s output.
+- **Termination:** The script exits after completing the selected task and printing results.
+
+---
+
+## 3. Dependency Information
+
+**Direct Dependencies:**
+- **codegraph/codegraph/config.py**
+  - Provides: `get_llm`, `get_model_name`, `get_llm_attribute`
+- **codegraph/hi_docs/config.py**
+  - (Referenced in dependency info, but not directly imported in the main script; may be used transitively.)
+- **langchain_core.messages**
+  - Provides: `SystemMessage`, `HumanMessage`
+- **argparse** (standard library)
+
+**Exported Functions:**
+- While @llm_example.py does not formally export functions for import, it defines:
+  - `translate_text`
+  - `analyze_code`
+  - `main`
+
+---
+
+## 4. File Structure
+
+- **translate_text(text, target_language="French", provider=None)**
+  - Demonstrates translating input text to a target language using the selected LLM provider.
+  - Constructs a prompt with `SystemMessage` and `HumanMessage`, invokes the LLM, and prints metadata.
+- **analyze_code(code, provider=None)**
+  - Demonstrates code analysis using the selected LLM provider.
+  - Constructs a prompt for code review, invokes the LLM, and prints metadata.
+- **main()**
+  - Entry point for CLI usage.
+  - Parses arguments for provider and task, dispatches to the appropriate function, and prints results.
+
+---
+
+## 5. Coding Rules and Guidelines
+
+1. **Provider-Agnostic Abstraction:**  
+   Always use the `get_llm` factory and related utilities (`get_model_name`, `get_llm_attribute`) for LLM instantiation and metadata access. Do not instantiate provider-specific LLMs directly.
+2. **Prompt Structuring:**  
+   Use `SystemMessage` and `HumanMessage` for all LLM prompts to ensure consistent formatting and context.
+3. **CLI Argument Handling:**  
+   All user-facing configuration (provider, task) must be handled via `argparse` to maintain script flexibility and clarity.
+4. **Metadata Logging:**  
+   Always print model name and temperature after LLM invocation for transparency and debugging.
+
+---
+
+## 6. Anti-Patterns to Avoid
+
+1. **Direct Provider Instantiation:**  
+   Do not bypass the LLM factory by instantiating provider-specific LLMs directly; this breaks the abstraction and reduces maintainability.
+2. **Unstructured Prompts:**  
+   Avoid sending raw strings to the LLM; always use the message classes for prompt construction.
+3. **Hardcoding Provider Logic:**  
+   Do not hardcode provider-specific logic or checks in the example functions; rely on the abstraction layer for provider handling.
+
+---
+
+## 7. Testing Requirements
+
+- When testing @llm_example.py, use mock LLM providers that conform to the factory interface to avoid real API calls.
+- Validate that both tasks (translation and code analysis) work with all supported providers.
+- Ensure CLI argument parsing and error handling are covered in tests.
+
+---
+
+**Summary:**  
+@llm_example.py is a key integration and demonstration script that exemplifies the codebase’s approach to LLM abstraction. It is tightly coupled to the LLM factory and message structuring utilities, serving as both a reference and a testbed for provider-agnostic LLM usage. Its design enforces abstraction, consistent prompt formatting, and transparent metadata reporting, making it an essential resource for developers working with LLMs in this codebase.

@@ -1,0 +1,266 @@
+---
+description: The `lambda_function.py` file implements the AWS Lambda handler that processes chatbot analysis requests. It parses incoming events, invokes the chatbot via a factory, persists results or failure status to DynamoDB, and logs all steps. It acts as the serverless entry point for asynchronous chatbot job processing, ensuring observability, error handling, and state tracking.
+globs: lambda_function.py
+alwaysApply: false
+---
+
+# AWS Lambda Handler for Chatbot Analysis Documentation
+
+## Product Requirements: AWS Lambda Handler for Chatbot Analysis
+
+### 1. Main Purpose
+
+- To process and analyze chatbot interactions in real-time or batch mode using AWS Lambda.
+- To provide actionable insights, metrics, or responses based on chatbot conversation data.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Event-Driven Invocation:** Triggered by events (e.g., new message in S3, API Gateway request, or DynamoDB stream).
+- **Input Parsing:** Accepts and validates chatbot conversation data (JSON format).
+- **Analysis Engine:** Performs sentiment analysis, intent detection, or other NLP tasks.
+- **Result Output:** Stores or forwards analysis results to downstream services (e.g., S3, DynamoDB, SNS).
+- **Error Handling:** Logs errors and returns appropriate status codes/messages.
+- **Scalability:** Handles varying loads efficiently, leveraging Lambda’s auto-scaling.
+- **Security:** Ensures data privacy and access control via IAM roles and environment variables.
+
+---
+
+### 3. Critical Business Rules
+
+1. **Data Integrity:** All input data must be validated for required fields and correct formats before processing.
+2. **Timeliness:** Each Lambda invocation must complete within the configured timeout (e.g., 15 seconds).
+3. **Idempotency:** Duplicate events must not result in duplicate analysis or data storage.
+4. **Compliance:** All data handling must comply with relevant data privacy regulations (e.g., GDPR).
+5. **Auditability:** All analysis actions and errors must be logged for traceability.
+
+---
+
+### 4. User Requirements and Constraints
+
+- **Input Format:** Users must provide chatbot data in a predefined JSON schema.
+- **API Limits:** Users are subject to AWS Lambda and API Gateway limits (e.g., payload size, execution time).
+- **Authentication:** Only authorized users/services can trigger the Lambda function.
+- **Configuration:** Users can configure analysis parameters via environment variables.
+- **No State Persistence:** Lambda must not rely on local state between invocations.
+
+---
+
+### 5. Important Edge Cases to Handle
+
+- **Malformed Input:** Gracefully handle and log invalid or incomplete JSON payloads.
+- **Empty Conversations:** Return a specific response or skip processing if no messages are present.
+- **Unsupported Languages:** Detect and handle messages in unsupported languages.
+- **Downstream Failures:** Retry or queue results if downstream storage or notification services are unavailable.
+- **Large Payloads:** Reject or truncate payloads exceeding Lambda’s size limits, with appropriate error messages.
+- **Timeouts:** Abort processing and log if analysis exceeds Lambda’s execution time.
+
+---## Usage Rules and Guidelines
+
+This section provides practical guidance for developers integrating or modifying the **AWS Lambda Handler for Chatbot Analysis** within the codebase.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Import and Invocation:**
+  - Always import the Lambda handler from its designated module (e.g., `from chatbot_analysis.lambda_handler import handler`).
+  - The handler function should be the entry point for AWS Lambda, accepting `event` and `context` parameters.
+- **Event Structure:**
+  - Ensure the incoming event matches the expected schema (e.g., contains required fields like `message`, `user_id`, etc.).
+  - Validate event data before processing to avoid runtime errors.
+- **Deployment:**
+  - Package all dependencies as required by AWS Lambda (e.g., using a deployment package or Lambda layers).
+  - Set the handler in AWS Lambda configuration to the correct module and function (e.g., `chatbot_analysis.lambda_handler.handler`).
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Naming Conventions:**
+  - Use `handler` as the function name for the Lambda entry point.
+  - Follow snake_case for function and variable names.
+- **Logging:**
+  - Use structured logging (e.g., `logger.info`, `logger.error`) for traceability.
+  - Avoid printing sensitive information in logs.
+- **Error Handling:**
+  - Catch and handle exceptions gracefully; return meaningful error messages and status codes.
+  - Use custom exception classes where appropriate.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Hardcoding Configuration:**
+  - Do not hardcode environment-specific values (e.g., API keys, database URIs); use environment variables or AWS Secrets Manager.
+- **Ignoring Event Validation:**
+  - Failing to validate the event structure can lead to unhandled exceptions.
+- **Blocking Operations:**
+  - Avoid long-running or blocking operations; Lambda has a maximum execution time (default 3 seconds, up to 15 minutes).
+- **Large Dependencies:**
+  - Keep the deployment package size within AWS Lambda limits (50 MB zipped, 250 MB unzipped).
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Modular Design:**
+  - Refactor business logic into separate modules/functions to keep the handler lightweight and maintainable.
+- **Testing:**
+  - Write unit tests for the handler and supporting functions using mock events and contexts.
+  - Use AWS SAM or localstack for integration testing.
+- **Documentation:**
+  - Document any new parameters or changes to the event schema.
+  - Update usage examples and README files as needed.
+- **Backward Compatibility:**
+  - Ensure changes do not break existing integrations or event formats.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Resource Limits:**
+  - Be aware of AWS Lambda limits (memory, execution time, package size).
+- **Statelessness:**
+  - Lambda functions are stateless; do not rely on local file system or in-memory state between invocations.
+- **Cold Starts:**
+  - Initial invocation may have higher latency due to cold starts; optimize initialization code.
+- **Concurrency:**
+  - Ensure downstream services (e.g., databases, APIs) can handle concurrent Lambda invocations.
+
+---
+
+By following these rules and guidelines, developers can ensure robust, maintainable, and scalable integration of the AWS Lambda Handler for Chatbot Analysis.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `lambda_function.py` | Sure! Please provide the columns or the content of `lambda_function.py` you want summarized. | Core functionality |
+
+# Functional Requirements & Features: AWS Lambda Handler for Chatbot Analysis
+
+This section defines the functional requirements and product features for the AWS Lambda Handler implemented in `codegraph/chatbot/lambda_function.py`. These requirements are intended for AI coding agents and must be preserved in any code modifications.
+
+---
+
+## 1. Core Functionality
+
+The AWS Lambda Handler must provide the following primary features:
+
+- **Event-Driven Entry Point**
+  - Expose a function `lambda_handler(event, context)` as the Lambda entry point.
+  - Accept events containing at least `jobId` (string) and `query` (string) fields.
+
+- **Chatbot Analysis Orchestration**
+  - Instantiate a chatbot via the `get_bot()` factory from `codegraph.chatbot.src.bot.reflection_bot`.
+  - Invoke the chatbot’s `analyze(query)` method to process the user query.
+
+- **Result Persistence**
+  - Persist job status and results to a DynamoDB table named `ChatbotResults`.
+  - On success, set status to `"COMPLETED"` and store the chatbot’s response under `bot_response`.
+  - On failure, set status to `"FAILED"` and store the error message under `error_message`.
+
+- **Structured Logging**
+  - Log all major steps: event receipt, analysis start/completion, DynamoDB updates, and errors, using Python’s `logging` module at INFO or ERROR level.
+
+- **Error Handling and Propagation**
+  - Catch all exceptions during processing.
+  - Log the error, update DynamoDB with failure status and error message, and re-raise the exception to enable AWS Lambda retry or dead-letter queue mechanisms.
+
+- **HTTP Response**
+  - Return a JSON response with HTTP status code 200 and a body containing `status: "success"` and the `jobId` on successful completion.
+
+---
+
+## 2. User Problems Solved
+
+The Lambda Handler addresses the following business and user problems:
+
+- **Scalable, Serverless Processing**
+  - Enables asynchronous, event-driven chatbot analysis without server management.
+- **Reliable Orchestration**
+  - Ensures consistent invocation of chatbot logic and result generation.
+- **Persistent Job Tracking**
+  - Allows users and systems to track job status and retrieve results reliably.
+- **Operational Observability**
+  - Provides clear, structured logs for monitoring, debugging, and alerting.
+- **AWS Ecosystem Integration**
+  - Seamlessly integrates with AWS event sources (API Gateway, SQS, Step Functions) and DynamoDB for workflow orchestration.
+
+---
+
+## 3. Acceptance Criteria
+
+Any implementation or modification must satisfy the following:
+
+1. **Event Validation**
+   - The handler must fail gracefully and log an error if `jobId` or `query` is missing from the event.
+
+2. **Chatbot Invocation**
+   - The handler must use `get_bot()` to obtain the chatbot instance and call `analyze(query)`.
+
+3. **DynamoDB Updates**
+   - On success:
+     - Update the `ChatbotResults` table with `jobId`, set `status` to `"COMPLETED"`, and store the chatbot’s response in `bot_response`.
+   - On failure:
+     - Update the same table with `jobId`, set `status` to `"FAILED"`, and store the error message in `error_message`.
+
+4. **Logging**
+   - Log the following at INFO level:
+     - Event receipt
+     - Start and completion of analysis
+     - DynamoDB update
+   - Log errors at ERROR level with job ID and error details.
+
+5. **Error Propagation**
+   - After updating DynamoDB on failure, re-raise the exception to allow AWS Lambda’s retry or dead-letter queue mechanisms.
+
+6. **Response Format**
+   - On success, return:
+     ```json
+     {
+       "statusCode": 200,
+       "body": "{\"status\": \"success\", \"jobId\": \"<jobId>\"}"
+     }
+     ```
+
+7. **AWS Resource Initialization**
+   - Use `boto3.resource('dynamodb', region_name='us-east-1')` and table name `ChatbotResults` (unless parameterized).
+
+---
+
+## 4. Feature Dependencies
+
+- **Chatbot Logic**
+  - Depends on `get_bot()` and the chatbot’s `analyze(query)` method from `codegraph.chatbot.src.bot.reflection_bot`.
+- **AWS DynamoDB**
+  - Requires access to the `ChatbotResults` table in DynamoDB.
+- **AWS Lambda Runtime**
+  - Must be deployed as an AWS Lambda function, triggered by supported AWS event sources.
+- **Logging**
+  - Relies on Python’s `logging` module for observability.
+
+---
+
+## 5. Edge Cases
+
+The handler must correctly handle the following boundary conditions:
+
+- **Missing or Malformed Event Data**
+  - If `jobId` or `query` is missing or not a string, log an error, update DynamoDB with status `"FAILED"`, and propagate the error.
+
+- **Chatbot Analysis Failure**
+  - If `bot.analyze(query)` raises an exception, ensure the error is logged, DynamoDB is updated with status `"FAILED"` and the error message, and the exception is re-raised.
+
+- **DynamoDB Update Failure**
+  - If updating DynamoDB fails (e.g., due to network issues), log the error and propagate the exception.
+
+- **Non-JSON-Serializable Bot Response**
+  - If the chatbot response cannot be serialized to JSON, handle the serialization error as a failure, log it, update DynamoDB, and propagate the error.
+
+- **Cold Start Initialization**
+  - Ensure that global resources (DynamoDB client, logger) are initialized only once per Lambda container lifecycle.
+
+---
+
+**Note:** All requirements above must be preserved in any refactoring or enhancement to ensure functional integrity and compatibility with the DevRox (Codegraph) platform’s event-driven architecture.

@@ -1,0 +1,223 @@
+---
+description: Prevents sensitive files from inclusion and reduces build time and image size.
+globs: .dockerignore
+alwaysApply: false
+---
+
+# Security and Performance Documentation
+
+## Product Requirements: Security and Performance
+
+### 1. Main Purpose of this Component
+- Ensure the application is protected against security threats and vulnerabilities.
+- Optimize system performance to provide a fast, reliable, and scalable user experience.
+
+### 2. Key Features and Functionalities
+- **Authentication & Authorization:** Secure user login, role-based access control.
+- **Data Encryption:** Encrypt sensitive data at rest and in transit.
+- **Input Validation & Sanitization:** Prevent injection attacks and data corruption.
+- **Rate Limiting & Throttling:** Protect against abuse and denial-of-service attacks.
+- **Performance Monitoring:** Real-time tracking of system metrics (latency, throughput, error rates).
+- **Caching:** Implement caching strategies to reduce load and improve response times.
+- **Resource Management:** Efficient use of CPU, memory, and storage.
+- **Audit Logging:** Track security-relevant events and access patterns.
+
+### 3. Critical Business Rules that Must Be Preserved
+1. Only authenticated and authorized users can access protected resources.
+2. All sensitive data must be encrypted according to industry standards.
+3. System must maintain an uptime of 99.9% or higher.
+4. All security incidents must be logged and reported within 24 hours.
+5. User data privacy must comply with relevant regulations (e.g., GDPR, HIPAA).
+
+### 4. User Requirements and Constraints
+- Users must be able to securely log in and manage their sessions.
+- System should respond to user actions within 2 seconds under normal load.
+- Users should be notified of suspicious account activity.
+- Access to personal data must be restricted based on user roles.
+- The system must support a minimum of 10,000 concurrent users.
+
+### 5. Important Edge Cases that Must Be Handled
+- Handling of brute-force login attempts (e.g., account lockout, CAPTCHA).
+- Graceful degradation under high load or partial system failures.
+- Recovery from failed authentication or expired sessions.
+- Handling malformed or malicious input without exposing system details.
+- Ensuring data consistency and security during system updates or rollbacks.## Usage Rules and Guidelines: Security and Performance
+
+This section outlines the essential rules, conventions, and best practices for using and maintaining the **Security and Performance** component in the codebase. Adhering to these guidelines will help ensure robust security, optimal performance, and maintainable code.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Import the component only where necessary** to avoid unnecessary dependencies and potential security exposure.
+- **Initialize the component with required configuration options** (e.g., security policies, performance thresholds) as documented in the API reference.
+- **Use provided interfaces and methods**; avoid accessing internal properties or methods directly.
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Follow naming conventions**: Use `SecurityAndPerformance` as the component name and prefix related variables/functions with `secPerf_`.
+- **Encapsulate sensitive logic**: Place all security-related logic within the component; do not duplicate or bypass it elsewhere.
+- **Use async/await for all asynchronous operations** to ensure non-blocking performance.
+- **Log security events** using the standardized logging utility provided.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns to Avoid
+
+- **Do not hardcode secrets or credentials** within the component or its configuration.
+- **Avoid direct manipulation of DOM or global state** from within the component, as this can introduce security vulnerabilities.
+- **Do not disable built-in security checks** (e.g., input validation, rate limiting) unless absolutely necessary and justified.
+- **Avoid synchronous/blocking operations** that can degrade performance.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Extend via documented extension points** (e.g., hooks, middleware) rather than modifying core logic.
+- **Write comprehensive unit and integration tests** for any changes, especially those affecting security or performance.
+- **Document all changes** in the component’s CHANGELOG and update relevant documentation.
+- **Review all modifications with a security-focused code review** before merging.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Component is not designed for client-side use**; restrict usage to server-side or trusted environments.
+- **Performance optimizations are tuned for typical workloads**; extreme use cases may require additional profiling and tuning.
+- **Security features rely on up-to-date dependencies**; ensure all packages are regularly updated.
+- **Not compatible with legacy browsers or environments** lacking ES2018+ support.
+
+---
+
+> **Note:** For further details or updates, refer to the official documentation or contact the security team. Always prioritize security and performance when integrating or modifying this component.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `.dockerignore` |  | Purpose                              | Key Components                          |
+|------------------------------------|---------------------------------------|
+| Exclude files from Docker build    | Patterns matching files/directories   |
+| context to reduce image size       | Comments, negation rules, wildcards   | |
+
+# Functional Requirements & Features: Security and Performance of `.dockerignore`
+
+## 1. Core Functionality
+
+The `.dockerignore` file is a configuration artifact that defines patterns for files and directories to be excluded from the Docker build context. Its primary features and capabilities include:
+
+- **Exclusion of Sensitive and Unnecessary Files:**  
+  Prevents specified files and directories from being sent to the Docker daemon during the build process.
+- **Pattern-Based Filtering:**  
+  Uses glob-like patterns to match and exclude files/directories (e.g., `.venv/`, `.git/`, `*.pyc`).
+- **Automatic Enforcement:**  
+  The Docker CLI automatically reads and applies these exclusions at the start of every `docker build` command.
+- **Build Context Optimization:**  
+  Reduces the size of the build context, leading to faster builds and smaller images.
+- **Security Hardening:**  
+  Ensures that secrets, credentials, and internal metadata are not included in the final Docker image.
+
+**Default Exclusion Patterns:**
+```plaintext
+.venv/
+.git/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+.env
+.pytest_cache/
+```
+
+---
+
+## 2. User Problems Solved
+
+The `.dockerignore` file addresses the following business and user problems:
+
+- **Prevents Sensitive Data Leakage:**  
+  Excludes files like `.env` and `.git/` to avoid accidental inclusion of secrets, credentials, and repository history in Docker images.
+- **Reduces Build Times and Image Sizes:**  
+  Excludes large or unnecessary files (e.g., `.venv/`, cache directories) to minimize the build context, resulting in faster builds and smaller images.
+- **Ensures Build Consistency:**  
+  Excludes compiled files and test caches to prevent environment drift and ensure reproducible builds.
+- **Improves Security Posture:**  
+  Reduces the attack surface by ensuring only essential files are present in the image.
+- **Supports Compliance and Best Practices:**  
+  Enforces organizational or regulatory requirements for secure and efficient container builds.
+
+---
+
+## 3. Acceptance Criteria
+
+Any implementation or modification of the `.dockerignore` functionality must satisfy the following requirements:
+
+1. **Pattern Enforcement:**  
+   - All files and directories matching the specified patterns must be excluded from the Docker build context.
+   - Patterns must support glob-like syntax as interpreted by Docker.
+
+2. **Security Compliance:**  
+   - Sensitive files (e.g., `.env`, `.git/`) must never be included in the build context or resulting image.
+   - Exclusion of these files must be verifiable via inspection of the build context and final image.
+
+3. **Performance Optimization:**  
+   - Exclusion of bulky directories (e.g., `.venv/`, `__pycache__/`) must result in a measurable reduction in build context size and build time.
+   - The build process must not be delayed or blocked by the presence of excluded files.
+
+4. **Build Consistency:**  
+   - Excluded files (e.g., `*.pyc`, `.pytest_cache/`) must not appear in the final Docker image under any circumstances.
+   - The build context must remain consistent across different environments and build agents.
+
+5. **Maintainability:**  
+   - The `.dockerignore` file must be human-readable, with grouped patterns and optional inline comments for clarity.
+   - Updates to the file must be straightforward and documented as the project evolves.
+
+6. **Automated Validation:**  
+   - CI/CD pipelines must include checks to verify that no excluded files are present in the build context or final image.
+
+---
+
+## 4. Feature Dependencies
+
+The `.dockerignore` functionality depends on the following system components:
+
+- **Docker CLI:**  
+  Responsible for reading and applying the `.dockerignore` patterns during the `docker build` process.
+- **Project Directory Structure:**  
+  The effectiveness of exclusions depends on the correct placement and naming of files/directories in the project root.
+- **CI/CD Pipeline Integration:**  
+  Automated validation and enforcement of exclusion rules may depend on pipeline scripts or Docker plugins.
+- **Documentation and Developer Guidelines:**  
+  Developers must be aware of the patterns and update the `.dockerignore` file as new sensitive or unnecessary files are introduced.
+
+---
+
+## 5. Edge Cases
+
+The following boundary conditions and special cases must be handled:
+
+1. **Pattern Overlap and Precedence:**  
+   - If multiple patterns could match a file, the most specific pattern must take precedence as per Docker’s pattern matching rules.
+   - Negated patterns (e.g., `!important.txt`) must be supported if used.
+
+2. **Hidden and Nested Files:**  
+   - Hidden files (e.g., `.env`, `.git/`) and deeply nested directories (e.g., `src/__pycache__/`) must be excluded if matched by patterns.
+
+3. **Case Sensitivity:**  
+   - Pattern matching must respect the case sensitivity rules of the underlying filesystem and Docker’s implementation.
+
+4. **Pattern Syntax Errors:**  
+   - Invalid or malformed patterns must not cause the build process to fail; they should be ignored or reported as warnings.
+
+5. **File Additions/Removals:**  
+   - The `.dockerignore` file must be updated promptly when new sensitive or bulky files are added to the project.
+   - Failure to update may result in accidental inclusion of unwanted files.
+
+6. **Manual Overrides:**  
+   - If a file is explicitly added in the Dockerfile (e.g., via `ADD` or `COPY`), it must still be excluded if matched by `.dockerignore`, unless Docker’s documented exceptions apply.
+
+---
+
+**Summary:**  
+The `.dockerignore` file is a critical component for secure and performant Docker builds. It must reliably exclude all specified files and directories, prevent sensitive data leakage, optimize build performance, and ensure consistent, reproducible images. All changes to this functionality must preserve these requirements and handle the outlined edge cases.

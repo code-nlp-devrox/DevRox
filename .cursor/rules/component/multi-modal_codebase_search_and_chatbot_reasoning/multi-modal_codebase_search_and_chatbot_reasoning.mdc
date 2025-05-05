@@ -1,0 +1,334 @@
+---
+description: A sophisticated AI-powered chatbot subsystem enabling natural language querying and exploration of codebases. It integrates graph-based knowledge representation (Neo4j), semantic vector search (Pinecone + OpenAI embeddings), keyword search (BM25), and LLM-powered reasoning to iteratively refine answers. The ReflectionBot class orchestrates multi-engine search, result fusion, and iterative query refinement. The system also includes file prioritization and semantic clustering to guide documentation workflows.
+globs: reflection_bot.py, topological_order.py, vector_index.py, search_engines.py, text_to_cypher.py
+alwaysApply: false
+---
+
+# Multi-Modal Codebase Search and Chatbot Reasoning Documentation
+
+## Product Requirements: Multi-Modal Codebase Search and Chatbot Reasoning
+
+### 1. Main Purpose
+
+- Enable users to search, navigate, and reason about large codebases using natural language and multi-modal (text, code, diagrams) queries.
+- Provide an interactive chatbot interface that can answer questions, explain code, and assist with code-related tasks.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Natural Language Search:**  
+  Users can search codebases using plain English queries (e.g., "Where is the user authentication logic?").
+- **Multi-Modal Input Support:**  
+  Accepts queries and context in various formats, including text, code snippets, and diagrams (e.g., UML, flowcharts).
+- **Contextual Chatbot Reasoning:**  
+  The chatbot can answer questions, explain code, suggest improvements, and provide code examples.
+- **Code Navigation:**  
+  Direct links to relevant files, functions, or classes in the codebase.
+- **Summarization:**  
+  Summarizes code sections, pull requests, or architectural diagrams.
+- **Conversation History:**  
+  Maintains context across multiple user interactions for coherent, multi-turn conversations.
+- **Source Attribution:**  
+  Provides references to code locations or documentation for each answer.
+
+---
+
+### 3. Critical Business Rules
+
+- **Data Privacy:**  
+  User queries and codebase data must be handled securely and comply with organizational privacy policies.
+- **Accuracy:**  
+  The chatbot must not hallucinate or fabricate code; all responses must be grounded in the actual codebase.
+- **Access Control:**  
+  Users can only search and interact with codebases they are authorized to access.
+- **Auditability:**  
+  All interactions should be logged for compliance and traceability.
+
+---
+
+### 4. User Requirements and Constraints
+
+- **Supported Codebases:**  
+  Must support multiple programming languages and large, monolithic repositories.
+- **Performance:**  
+  Search and response times should be under 3 seconds for typical queries.
+- **Interface:**  
+  Available via web UI and API endpoints.
+- **Accessibility:**  
+  Must be usable by people with disabilities (WCAG 2.1 compliance).
+- **User Authentication:**  
+  Integration with SSO or enterprise authentication systems.
+
+---
+
+### 5. Important Edge Cases
+
+- **Ambiguous Queries:**  
+  The system should prompt users for clarification if a query is too vague or matches multiple code sections.
+- **Incomplete or Corrupted Code:**  
+  Must handle and gracefully report on incomplete, missing, or syntactically invalid code.
+- **Unsupported Modalities:**  
+  If a user submits an unsupported file type or diagram, the system should notify them and suggest alternatives.
+- **Large Query Results:**  
+  For queries returning too many results, the system should summarize or paginate responses.
+- **Concurrent Sessions:**  
+  Handle multiple users and sessions without cross-contamination of context or data.
+
+---## Usage Rules and Guidelines
+
+This section provides practical guidance for developers integrating or extending the **Multi-Modal Codebase Search and Chatbot Reasoning** component. Follow these rules and best practices to ensure correct usage, maintainability, and optimal performance.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Initialization**:  
+  - Always initialize the component with the required configuration parameters (e.g., model paths, API keys, index locations).
+  - Ensure all dependencies (e.g., NLP models, vector databases, image processors) are available and properly configured.
+
+- **Invocation**:  
+  - Use the provided API methods for search and reasoning tasks (e.g., `search_codebase(query)`, `chatbot_respond(input)`).
+  - For multi-modal queries, supply both text and supported media types (e.g., images, code snippets) as specified in the API documentation.
+
+- **Integration**:  
+  - Integrate the component at the service or application layer, not directly within low-level modules.
+  - Handle all input/output through the defined interfaces to maintain modularity.
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Naming Conventions**:  
+  - Use descriptive variable and function names (e.g., `multi_modal_query`, `reasoning_context`).
+  - Follow the codebase’s established naming and formatting standards.
+
+- **Error Handling**:  
+  - Always check for and handle exceptions, especially for unsupported file types or malformed queries.
+  - Log errors using the standard logging framework.
+
+- **Data Formats**:  
+  - Ensure all inputs conform to the expected data schemas (e.g., JSON for queries, base64 for images).
+  - Use provided data validation utilities where available.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Bypassing Interfaces**:  
+  - **Do not** call internal methods or access private attributes directly; always use the public API.
+
+- **Unsupported Modalities**:  
+  - Avoid passing unsupported media types or excessively large files, which may cause failures or degraded performance.
+
+- **Hardcoding Paths or Keys**:  
+  - Never hardcode model paths, API keys, or configuration values; use environment variables or configuration files.
+
+- **Ignoring Context**:  
+  - Do not submit queries without sufficient context, as this can lead to irrelevant or inaccurate results.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Modular Extensions**:  
+  - Add new modalities (e.g., audio, video) by implementing new handler classes and registering them via the extension interface.
+  - Keep new logic decoupled from core search and reasoning modules.
+
+- **Testing**:  
+  - Write comprehensive unit and integration tests for any new features or modifications.
+  - Use mock data to simulate multi-modal inputs during testing.
+
+- **Documentation**:  
+  - Document all new APIs, configuration options, and extension points.
+  - Update usage examples and README files as needed.
+
+- **Performance Considerations**:  
+  - Profile new code for latency and memory usage, especially when handling large or complex inputs.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Supported Modalities**:  
+  - Only the following input types are currently supported: text, code snippets, and images. Other modalities require explicit extension.
+
+- **Resource Usage**:  
+  - The component may consume significant memory and compute resources, especially for large codebases or high-concurrency scenarios.
+
+- **Model Limitations**:  
+  - Reasoning capabilities are limited by the underlying models’ training data and context window size.
+
+- **Security**:  
+  - Do not process untrusted or user-uploaded files without proper sanitization to prevent security vulnerabilities.
+
+- **Concurrency**:  
+  - The component is not guaranteed to be thread-safe; use appropriate synchronization mechanisms in multi-threaded environments.
+
+---
+
+By adhering to these rules and guidelines, developers can ensure robust, maintainable, and effective use of the Multi-Modal Codebase Search and Chatbot Reasoning component.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `reflection_bot.py` | Sure! Please provide the columns or the content of reflection_bot.py so I can summarize accordingly. | Core functionality |
+| `topological_order.py` | Sure! Please provide the columns or the content of `topological_order.py` you want summarized. | Core functionality |
+| `vector_index.py` | Sure! Please provide the columns or content from `vector_index.py` you want summarized. | Core functionality |
+| `search_engines.py` | Sure! Please provide the columns or the content of `search_engines.py` so I can summarize each accordingly. | Core functionality |
+| `text_to_cypher.py` | Sure! Please provide the columns or the content of **text_to_cypher.py** you want summarized. | Core functionality |
+
+# Functional Requirements & Features: Multi-Modal Codebase Search and Chatbot Reasoning
+
+This section defines the functional requirements and product features for the multi-modal codebase search and chatbot reasoning system, as implemented across `reflection_bot.py`, `search_engines.py`, `vector_index.py`, `topological_order.py`, and `text_to_cypher.py`. These requirements are intended for AI coding agents and tools to ensure preservation of core functionality during code modifications.
+
+---
+
+## 1. Core Functionality
+
+### 1.1 Multi-Modal Search Orchestration
+- **Parallel Search Execution:**  
+  The system must execute three distinct search strategies in parallel for any user query:
+  - **BM25 Keyword Search** (BM25SearchEngine): Keyword-based retrieval over code and documentation.
+  - **Semantic Vector Search** (CodeVectorSearchEngine): Embedding-based semantic similarity search using Pinecone.
+  - **Graph-Based Cypher Search** (CypherSearchEngine): LLM-generated Cypher queries executed on a Neo4j code/documentation graph.
+
+### 1.2 Result Fusion and Deduplication
+- **Result Aggregation:**  
+  All search results must be collected, deduplicated, and merged using a dedicated `ResultFusion` component.
+- **Score Normalization and Weighting:**  
+  Results from each modality must be normalized and weighted (default: BM25=0.3, Vector=0.3, Cypher=0.4).
+- **Enhanced Duplicate Detection:**  
+  Deduplication must consider normalized file paths and content similarity, with LLM-based filtering for ambiguous cases.
+- **Content Merging:**  
+  Duplicate results must be merged to create richer, unified entries.
+
+### 1.3 LLM-Based Relevance Filtering
+- **Relevance Scoring:**  
+  Fused results must be scored for relevance (0–10 scale) by an LLM, with explanations.
+- **Chunked Processing:**  
+  If results exceed token limits, they must be chunked (max 5 per chunk) and processed iteratively.
+- **Threshold Filtering:**  
+  Only results with a relevance score ≥4, or at least the top 3, must be retained for answer generation.
+
+### 1.4 Iterative Reasoning and State Management
+- **Stateful Workflow:**  
+  The system must maintain an immutable state object (`AgentState`) tracking:
+  - Conversation history
+  - Search results
+  - Iteration and error counts
+  - Timing information
+- **Multi-Step Reasoning:**  
+  The system must support iterative refinement, re-querying, and answer improvement up to a configurable recursion limit (default: 3 iterations).
+
+### 1.5 Final Answer Generation
+- **Context-Aware Response:**  
+  The final answer must be generated by an LLM, using the filtered, fused search results as context, and must directly address the user query with relevant details and code snippets.
+
+### 1.6 Error Handling and Fallbacks
+- **Graceful Degradation:**  
+  If errors occur in any search or reasoning step, the system must provide fallback responses and error messages, ensuring a user-facing answer is always produced.
+
+### 1.7 Public API
+- **Query Interface:**  
+  - `analyze(query: str) -> str`: Processes a user query and returns a comprehensive answer.
+  - `get_bot()`: Factory function to instantiate or retrieve the singleton chatbot instance.
+
+---
+
+## 2. User Problems Solved
+
+- **Comprehensive Codebase Understanding:**  
+  Users can ask complex, natural language questions about a codebase and receive accurate, context-rich answers.
+- **Multi-Modal Coverage:**  
+  The system leverages keyword, semantic, and graph-based search to maximize recall and precision, overcoming the limitations of any single search modality.
+- **Relevance and Clarity:**  
+  LLM-based filtering ensures that only the most pertinent information is presented, reducing noise and improving answer quality.
+- **Iterative Refinement:**  
+  The chatbot can refine its answers through multiple reasoning steps, increasing the likelihood of addressing nuanced or multi-part queries.
+- **Error Resilience:**  
+  Users receive informative responses even when some search modalities fail or return incomplete data.
+
+---
+
+## 3. Acceptance Criteria
+
+### 3.1 Search Orchestration
+- [ ] All three search engines (BM25, Vector, Cypher) must be invoked in parallel for each query.
+- [ ] Each search engine must deduplicate its own results before aggregation.
+- [ ] Search results must be tagged by type (`bm25`, `vector`, `cypher`) in the state.
+
+### 3.2 Result Fusion
+- [ ] The `ResultFusion` component must:
+  - Normalize scores within each search type.
+  - Apply configurable weights to each modality.
+  - Deduplicate results using both file path and content similarity.
+  - Merge duplicate content into unified results.
+  - Use LLM-based filtering for ambiguous duplicates.
+
+### 3.3 Relevance Filtering
+- [ ] Fused results must be scored for relevance by an LLM.
+- [ ] Only results with a score ≥4, or at least the top 3, must be retained.
+- [ ] Filtering must handle token limits by chunking results.
+
+### 3.4 Answer Generation
+- [ ] The final answer must:
+  - Be generated by an LLM using the filtered, fused results as context.
+  - Directly address the original user query.
+  - Include relevant details and code snippets where applicable.
+
+### 3.5 Iterative Reasoning
+- [ ] The system must support up to 3 reasoning iterations (configurable).
+- [ ] Each iteration must update the state and refine the answer if necessary.
+
+### 3.6 Error Handling
+- [ ] If any search or reasoning step fails, a fallback response must be generated.
+- [ ] Error messages must be informative and user-facing.
+
+### 3.7 API Compliance
+- [ ] The `analyze(query: str) -> str` method must return a final, user-ready answer for any valid input.
+- [ ] The `get_bot()` function must return a singleton instance.
+
+---
+
+## 4. Feature Dependencies
+
+- **Search Engines:**  
+  - BM25SearchEngine, CodeVectorSearchEngine, and CypherSearchEngine must be available and correctly configured.
+- **Vector Index:**  
+  - Pinecone vector index must be populated and accessible for semantic search.
+- **Graph Database:**  
+  - Neo4j instance must be available for both BM25 and Cypher search.
+- **LLM Providers:**  
+  - Both "big" and "small" LLMs must be accessible for filtering, scoring, and answer generation.
+- **ResultFusion Component:**  
+  - Must be initialized with an LLM for deduplication and filtering.
+- **State Management:**  
+  - AgentState and StateGraph must be implemented for workflow control.
+- **text_to_cypher.py:**  
+  - Must provide LLM-driven Cypher query generation and execution for graph-based search.
+
+---
+
+## 5. Edge Cases
+
+- **Token Limit Exceeded:**  
+  - If the number of search results or their content exceeds LLM token limits, results must be chunked and processed in batches.
+- **Empty or Invalid Query:**  
+  - The system must detect and reject empty or invalid queries, returning a prompt for valid input.
+- **No Search Results:**  
+  - If all search engines return no results, the system must generate a fallback answer indicating no relevant information was found.
+- **Partial Engine Failure:**  
+  - If one or more search engines fail (e.g., database unavailable), the system must continue with available results and inform the user of partial coverage.
+- **Duplicate Results Across Modalities:**  
+  - Results that appear in multiple search modalities must be merged and not presented redundantly.
+- **Timeouts:**  
+  - If the reasoning process exceeds the configured timeout, the system must return the best available answer and indicate that the response may be incomplete.
+- **Malformed Cypher Queries:**  
+  - If LLM-generated Cypher queries are invalid or fail to execute, errors must be caught and fallback responses provided.
+- **Large Result Sets:**  
+  - If a Cypher query or search returns an excessively large result set, results must be truncated and summarized to fit within token and display constraints.
+
+---
+
+**Note:**  
+All requirements above must be preserved and verifiable by automated or manual tests. Any code modifications must not break the orchestration, fusion, filtering, or answer generation logic as described.

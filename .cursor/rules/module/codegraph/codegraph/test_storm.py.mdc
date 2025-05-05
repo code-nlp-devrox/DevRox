@@ -1,0 +1,138 @@
+---
+description: Tests the functionality and integration of Storm-related components in the codegraph module.
+globs: test_storm.py, storm_workflow.py
+alwaysApply: false
+---
+
+# Documentation for `@test_storm.py`
+
+---
+
+## 1. File Purpose and Overview
+
+`@test_storm.py` serves as a command-line interface (CLI) integration test script for the codegraph system, specifically designed to execute and validate the STORM workflow on a given source code file and topic description. Its core purpose is to provide a practical, end-to-end mechanism for running the STORM workflow, generating comprehensive and concise documentation reports, and saving these outputs for further review or validation. This script addresses the need for manual and automated integration testing of the STORM workflow, ensuring that all its components work together as intended.
+
+---
+
+## 2. Codebase Integration
+
+### ARCHITECTURAL ROLE
+
+`@test_storm.py` acts as an integration test harness and CLI utility within the codegraph architecture. It is not a unit test or a reusable library module, but rather a script that orchestrates the execution of the STORM workflow in a real-world scenario. By running the workflow on actual code files and topics, it validates the seamless operation of the system’s core documentation generation pipeline, bridging the gap between development and production environments.
+
+### KEY RESPONSIBILITIES
+
+- **Workflow Orchestration:**  
+  Initiates and manages the execution of the `STORMWorkflow` class, which encapsulates the AI-driven code analysis, knowledge graph querying, and report generation.
+- **CLI Argument Parsing:**  
+  Provides a user-friendly command-line interface for specifying the codebase topic, file path, output location, and report type.
+- **Report Management:**  
+  Handles the extraction, formatting, and saving of both comprehensive and concise reports produced by the workflow.
+- **Integration Validation:**  
+  Ensures that the STORM workflow and its dependencies (e.g., AI models, Neo4j, report generators) function together as expected in an integrated environment.
+
+### UPSTREAM DEPENDENCIES
+
+- **`codegraph/codegraph/storm_workflow.py` (`STORMWorkflow` class):**  
+  The primary dependency, this class is responsible for the actual execution of the STORM workflow, including AI interviews, knowledge graph interactions, and report assembly. `@test_storm.py` instantiates and invokes this class, passing user-supplied parameters.
+- **Standard Python Libraries:**  
+  - `argparse`: Used for parsing CLI arguments.
+  - `sys`: Used for manipulating the Python path (to resolve imports) and for script exit codes.
+- **Project Path Configuration:**  
+  The script appends a hardcoded project root to `sys.path` to ensure internal imports work, which is a workaround for local development environments.
+
+### DOWNSTREAM DEPENDENTS
+
+- **Manual and Automated Test Runners:**  
+  Developers and CI/CD pipelines may invoke `@test_storm.py` to validate the STORM workflow’s integration, using its CLI interface to specify test cases and output locations.
+- **Report Consumers:**  
+  The generated reports (saved as Markdown files) may be consumed by documentation systems, reviewers, or further automated processes for validation or publication.
+
+### INTERFACES & INTERACTIONS
+
+- **CLI Interface:**  
+  Exposes a command-line interface with arguments for topic, file path, output file, and report type. This is the primary entry point for both human users and automated scripts.
+- **Workflow Invocation:**  
+  Interacts with the `STORMWorkflow` class via direct instantiation and method calls (`run()`), passing user-supplied parameters.
+- **File I/O:**  
+  Writes the generated reports to disk, using naming conventions to distinguish between comprehensive and integration reports.
+- **Console Output:**  
+  Provides status and progress messages to the user via standard output.
+
+### INITIALIZATION & LIFECYCLE
+
+- **Startup:**  
+  When run as a script, `@test_storm.py` parses CLI arguments and sets up the Python path for internal imports.
+- **Execution:**  
+  Instantiates the `STORMWorkflow` with the provided topic and file path, then executes the workflow.
+- **Report Handling:**  
+  Extracts the resulting reports and saves them to disk according to the user’s specifications.
+- **Termination:**  
+  Prints completion messages and exits with a status code indicating success or failure.
+
+---
+
+## 3. Dependency Information
+
+- **Functions:**
+  - `main`: The entry point for CLI execution, responsible for argument parsing, workflow orchestration, and report management.
+- **Depends On:**
+  - `codegraph/codegraph/storm_workflow.py`: Specifically, the `STORMWorkflow` class, which performs the core analysis and report generation.
+- **Exports:**
+  - None directly; the script is intended to be run, not imported. However, it utilizes the `STORMWorkflow` class from its dependency.
+
+---
+
+## 4. File Structure
+
+- **Function: `main()`**
+  - Parses command-line arguments (`--topic`, `--file-path`, `--output`, `--report-type`).
+  - Instantiates and runs the `STORMWorkflow`.
+  - Extracts `"comprehensive_report"` and `"concise_report"` from the workflow’s output.
+  - Saves reports to disk, handling naming based on the report type.
+  - Prints status messages and returns an exit code.
+- **Script Entry Point:**
+  - `if __name__ == "__main__": sys.exit(main())`
+    - Ensures the script runs as a standalone CLI tool.
+
+---
+
+## 5. Coding Rules and Guidelines
+
+1. **CLI-First Design:**  
+   All user interaction and configuration must be handled via command-line arguments, not hardcoded values (except for the temporary project path workaround).
+2. **Report Naming Convention:**  
+   When generating both report types, output files must be suffixed with `_comprehensive` and `_integration` to prevent overwriting.
+3. **Direct Workflow Invocation:**  
+   The script must always instantiate and run the `STORMWorkflow` directly, without intermediate abstraction layers.
+4. **Path Handling:**  
+   The current use of a hardcoded project path in `sys.path` is a known workaround; future refactoring should replace this with a more portable solution.
+
+---
+
+## 6. Anti-Patterns to Avoid
+
+1. **Test Function Misplacement:**  
+   Do not add unit test functions or classes to this file; it is not a test suite and should remain a CLI runner.
+2. **Importing from This Script:**  
+   Do not import from `@test_storm.py` in other modules; it is intended solely for direct execution.
+3. **Silent Failure:**  
+   Avoid suppressing exceptions or errors during workflow execution or file I/O; failures should be visible and, ideally, logged or reported.
+4. **Mixing CLI and Library Logic:**  
+   Do not embed reusable business logic in this script; keep all core functionality within the `STORMWorkflow` and related modules.
+
+---
+
+## 7. Testing Requirements
+
+- **Integration Test Role:**  
+  This script is intended for integration testing only; it should be run on real code files and topics to validate the end-to-end STORM workflow.
+- **No Unit Tests in File:**  
+  Do not add unit tests to this script; instead, test CLI logic and workflow integration in separate, dedicated test modules.
+- **Manual and CI Usage:**  
+  Ensure the script can be invoked both manually and from CI pipelines, with clear CLI argument documentation and predictable output file handling.
+
+---
+
+**Summary:**  
+`@test_storm.py` is a CLI integration test script that orchestrates the execution of the STORM workflow on specified code files and topics, generating and saving documentation reports. It is tightly coupled to the `STORMWorkflow` class and serves as a critical validation tool within the codegraph architecture, ensuring that the system’s documentation generation pipeline functions correctly in real-world scenarios. Its design emphasizes direct workflow invocation, clear CLI interfaces, and robust report management, while avoiding test logic or reusable business code within the script itself.

@@ -1,0 +1,241 @@
+---
+description: Uses `get_llm` factory to instantiate LLMs without provider-specific code.
+globs: llm_example.py
+alwaysApply: false
+---
+
+# Provider-Agnostic LLM Factory Usage Documentation
+
+## Product Requirements: Provider-Agnostic LLM Factory Usage
+
+### 1. Main Purpose
+- To provide a unified interface for interacting with multiple Large Language Model (LLM) providers, enabling seamless switching and integration without codebase changes.
+
+### 2. Key Features and Functionalities
+- **Provider Abstraction:** Standardized API for accessing LLMs from different vendors (e.g., OpenAI, Anthropic, Google).
+- **Dynamic Provider Selection:** Ability to select or switch providers at runtime based on configuration or business logic.
+- **Request Routing:** Intelligent routing of requests to the appropriate provider based on criteria such as cost, latency, or availability.
+- **Fallback Mechanism:** Automatic failover to alternative providers in case of errors or outages.
+- **Unified Error Handling:** Consistent error and exception management across all providers.
+- **Extensibility:** Easy integration of new LLM providers with minimal changes.
+- **Configuration Management:** Centralized management of provider credentials, endpoints, and usage policies.
+
+### 3. Critical Business Rules
+- **Data Privacy:** No sensitive data should be logged or exposed during provider interactions.
+- **Provider Quotas:** Adhere to usage limits and quotas for each provider to avoid service disruptions.
+- **Cost Control:** Implement mechanisms to prevent excessive spending by monitoring and limiting usage per provider.
+- **Compliance:** Ensure all provider interactions comply with relevant legal and regulatory requirements (e.g., GDPR).
+
+### 4. User Requirements and Constraints
+- **Seamless Integration:** Users should not need to modify their code when switching providers.
+- **Minimal Latency:** The factory should introduce negligible overhead to LLM requests.
+- **Configurability:** Users must be able to configure provider preferences, priorities, and credentials easily.
+- **Observability:** Users require access to logs and metrics for monitoring usage and performance.
+- **Security:** All credentials and sensitive information must be securely stored and transmitted.
+
+### 5. Important Edge Cases to Handle
+- **Provider Downtime:** Graceful degradation and automatic failover if a provider is unavailable.
+- **Partial Failures:** Handling scenarios where a provider returns incomplete or malformed responses.
+- **Rate Limiting:** Managing and retrying requests when rate limits are exceeded.
+- **Inconsistent API Responses:** Normalizing differences in response formats and error codes across providers.
+- **Credential Expiry:** Detecting and alerting when provider credentials are invalid or expired.
+- **Unsupported Features:** Handling requests for features not supported by all providers (e.g., function calling, streaming).
+
+---
+
+This section outlines the essential requirements for developing a robust, provider-agnostic LLM factory component, ensuring flexibility, reliability, and ease of use for developers and end-users.## Usage Rules and Guidelines
+
+This section outlines the correct usage, conventions, and best practices for working with the **Provider-Agnostic LLM Factory** component. Adhering to these guidelines will help ensure consistency, maintainability, and reliability when integrating or extending this component in the codebase.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Initialization**: Always instantiate the LLM Factory using the provided factory method (e.g., `LLMFactory.create(provider, config)`), rather than directly constructing provider-specific classes.
+- **Provider Selection**: Pass the desired provider identifier (e.g., `"openai"`, `"anthropic"`, `"azure"`) and configuration object to the factory.
+- **Interface Usage**: Interact with the returned LLM instance via the common interface (e.g., `LLM.generate(prompt)`), not provider-specific methods.
+- **Dependency Injection**: Where possible, inject the factory or LLM instance rather than hard-coding instantiation within business logic.
+
+---
+
+### 2. Patterns and Conventions
+
+- **Naming**: Use clear, provider-agnostic variable names (e.g., `llm`, `llmInstance`) instead of provider-specific ones (e.g., `openaiLlm`).
+- **Configuration**: Store provider configurations in a centralized location (e.g., environment variables, config files) and avoid hard-coding sensitive information.
+- **Error Handling**: Always handle exceptions thrown by the LLM interface, as different providers may have different failure modes.
+- **Extensibility**: When adding new providers, follow the existing provider registration and interface implementation patterns.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Direct Instantiation**: Avoid directly instantiating provider-specific LLM classes; always use the factory.
+- **Leaking Provider-Specific Logic**: Do not check for provider types or use provider-specific methods outside the factory or provider implementation.
+- **Tight Coupling**: Avoid coupling business logic to a specific LLM provider; rely on the abstract interface.
+- **Ignoring Configuration Validation**: Ensure all required configuration fields are validated before instantiating the LLM.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Implement the Interface**: New providers must fully implement the common LLM interface.
+- **Register Providers**: Add new providers to the factory’s registry or switch logic in a consistent manner.
+- **Unit Testing**: Write comprehensive tests for new provider implementations, including edge cases and error handling.
+- **Documentation**: Update documentation and usage examples when adding or modifying providers.
+- **Backward Compatibility**: Ensure changes do not break existing provider integrations or interface contracts.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Supported Providers**: Only providers registered with the factory are supported; unregistered providers will result in errors.
+- **Interface Limitations**: The common interface may not expose all advanced features of every provider; use only the standardized methods.
+- **Performance**: Some providers may have different latency or rate limits; design your application to handle these gracefully.
+- **Configuration Consistency**: Inconsistent or missing configuration may lead to runtime errors; always validate before use.
+- **Version Compatibility**: Ensure that provider SDK versions are compatible with the factory’s expectations.
+
+---
+
+By following these rules and guidelines, developers can ensure robust, maintainable, and provider-agnostic usage of LLMs within the codebase.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `llm_example.py` | Sure! Please provide the columns or the content of `llm_example.py` so I can summarize accordingly. | Core functionality |
+
+# Functional Requirements & Features: Provider-Agnostic LLM Factory Usage
+
+This section defines the functional requirements and product features for the provider-agnostic LLM factory usage as demonstrated in `llm_example.py`. These requirements are intended for AI coding agents and tools to ensure correct implementation, maintainability, and extensibility of the provider-agnostic LLM abstraction layer.
+
+---
+
+## 1. Core Functionality
+
+### 1.1 Provider-Agnostic LLM Instantiation
+- **Unified Factory Interface:**  
+  - The system must provide a single factory function (e.g., `get_llm(provider=None)`) to instantiate LLM objects for any supported provider (e.g., Anthropic, OpenAI, Google Gemini).
+  - The factory must abstract away all provider-specific instantiation logic.
+  - No direct instantiation of provider-specific LLM classes is permitted outside the factory.
+
+### 1.2 Structured Prompt Construction
+- **Message-Based Prompting:**  
+  - All prompts to LLMs must be constructed using structured message classes (e.g., `SystemMessage`, `HumanMessage`).
+  - Raw string prompts are not allowed; message objects must be used for all LLM invocations.
+
+### 1.3 Task Execution via Unified Interface
+- **Task Functions:**  
+  - The system must support at least two demonstration tasks:
+    - Text translation (`translate_text`)
+    - Code analysis (`analyze_code`)
+  - Each task must:
+    - Instantiate the LLM via the factory.
+    - Build structured prompts.
+    - Invoke the LLM using a unified method (e.g., `llm.invoke(messages)`).
+    - Return the LLM’s response content.
+
+### 1.4 Metadata Retrieval and Logging
+- **Consistent Metadata Access:**  
+  - After each LLM invocation, the system must retrieve and display model metadata (e.g., model name, temperature) using provider-agnostic utility functions (e.g., `get_model_name`, `get_llm_attribute`).
+
+### 1.5 Command-Line Interface (CLI)
+- **Flexible Configuration:**  
+  - The system must expose a CLI to allow users to select:
+    - The LLM provider (`--provider`)
+    - The task to perform (`--task`)
+  - CLI arguments must be validated for allowed values.
+
+---
+
+## 2. User Problems Solved
+
+- **Vendor Lock-In & Provider Switching:**  
+  Enables seamless switching between LLM providers without code changes, reducing vendor lock-in and maintenance overhead.
+
+- **Developer Onboarding & Usability:**  
+  Provides a clear, runnable example for developers to learn and adopt the unified LLM interface, reducing onboarding time and integration errors.
+
+- **Resource Optimization:**  
+  Supports selection of model variants (e.g., small vs. large) for cost-effective and performant task execution.
+
+- **Consistent Prompting & Metadata Handling:**  
+  Enforces structured prompts and unified metadata access, improving reliability, transparency, and debugging.
+
+- **Multi-Task Support:**  
+  Demonstrates how diverse tasks (e.g., translation, code analysis) can be performed with the same interface, increasing extensibility.
+
+---
+
+## 3. Acceptance Criteria
+
+1. **Factory Usage**
+   - All LLM instantiations must occur via the factory function (`get_llm`).
+   - No direct use of provider-specific LLM classes outside the factory.
+
+2. **Provider Selection**
+   - The provider can be selected dynamically via CLI (`--provider`).
+   - Supported providers must include at least Anthropic and OpenAI.
+
+3. **Prompt Construction**
+   - All LLM prompts must use `SystemMessage` and `HumanMessage` (or equivalent) message objects.
+   - No raw string prompts are permitted.
+
+4. **Task Execution**
+   - Both `translate_text` and `analyze_code` functions must:
+     - Use the factory for LLM instantiation.
+     - Build and send structured prompts.
+     - Return the LLM’s response content.
+
+5. **Metadata Logging**
+   - After each LLM invocation, the model name and temperature must be printed using provider-agnostic utility functions.
+
+6. **CLI Functionality**
+   - The script must accept `--provider` and `--task` arguments.
+   - Invalid provider or task values must result in a clear error.
+
+7. **Extensibility**
+   - Adding a new provider or task must not require changes to existing task logic or prompt construction.
+
+---
+
+## 4. Feature Dependencies
+
+- **LLM Factory Implementation:**  
+  - Depends on the existence of a provider-agnostic factory function (`get_llm`) and provider-specific instantiation logic encapsulated within the factory.
+
+- **Message Classes:**  
+  - Requires structured message classes (e.g., `SystemMessage`, `HumanMessage`) for prompt construction.
+
+- **Utility Functions:**  
+  - Relies on provider-agnostic utility functions for metadata retrieval (`get_model_name`, `get_llm_attribute`).
+
+- **CLI Parsing:**  
+  - Depends on a command-line argument parsing library (e.g., `argparse`).
+
+---
+
+## 5. Edge Cases
+
+1. **Unsupported Provider**
+   - If an unsupported provider is specified, the system must raise a clear, actionable error.
+
+2. **Missing Provider Argument**
+   - If no provider is specified, the system must use a sensible default or raise an informative error.
+
+3. **Invalid Task Argument**
+   - If an unsupported task is specified, the system must raise a clear error.
+
+4. **Provider-Specific Model Attributes**
+   - If a requested metadata attribute (e.g., temperature) is not available for a provider, the system must handle gracefully (e.g., print "N/A" or a default value).
+
+5. **Prompt Format Incompatibility**
+   - If a provider does not support the structured message format, the factory or invocation logic must adapt or raise a clear error.
+
+6. **LLM Invocation Failure**
+   - If the LLM invocation fails (e.g., network error, API limit), the system must catch the exception and print a user-friendly error message.
+
+7. **Extending to New Providers**
+   - Adding a new provider must not require changes to the task functions or prompt construction logic; only the factory and provider registry should be updated.
+
+---
+
+**Note:**  
+All requirements above must be preserved and validated by AI coding tools when modifying or extending the provider-agnostic LLM factory usage. Any deviation from these requirements may result in loss of abstraction, maintainability, or user experience.
