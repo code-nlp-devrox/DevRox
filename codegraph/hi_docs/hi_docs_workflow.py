@@ -792,6 +792,7 @@ def save_overall_documentation(state: DocumentationState):
     repo_owner = os.getenv("REPO_OWNER", "")
     repo_name = os.getenv("REPO_NAME", "")
     repo_description = os.getenv("REPO_DESCRIPTION", "")
+    cognito_user_id = os.getenv("COGNITO_USER_ID", "")
     
     if not repo_owner or not repo_name:
         logger.warning("REPO_OWNER or REPO_NAME not set, cannot save overall documentation")
@@ -881,8 +882,8 @@ alwaysApply: true
 """
         
         # Paths for MDC and MD files
-        mdc_path = f"{repo_owner}/{repo_name}/.cursor/rules/overall/overall_documentation.mdc"
-        md_path = f"{repo_owner}/{repo_name}/.human/rules/overall/overall_documentation.md"
+        mdc_path = f"{cognito_user_id}/{repo_owner}/{repo_name}/.cursor/rules/overall/overall_documentation.mdc"
+        md_path = f"{cognito_user_id}/{repo_owner}/{repo_name}/.human/rules/overall/overall_documentation.md"
         
         # Initialize S3 client
         s3_client = boto3.client('s3')
@@ -916,7 +917,7 @@ alwaysApply: true
             from codegraph.hi_docs.helpers import parse_final_summary
             
             # Path to the nested_topics_summary.json
-            json_path = f"{repo_owner}/{repo_name}/overall/nested_topics_summary.json"
+            json_path = f"{cognito_user_id}/{repo_owner}/{repo_name}/overall/nested_topics_summary.json"
             
             # Generate the structured summary based on the enhanced report
             if enhanced_report:

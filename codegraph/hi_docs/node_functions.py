@@ -1964,6 +1964,7 @@ def upload_summary_to_s3(state: DocumentationState) -> DocumentationState:
     s3_bucket_name = os.environ.get("S3_BUCKET_NAME", "")
     repo_name = os.getenv("REPO_NAME", "")
     repo_owner = os.getenv("REPO_OWNER", "")
+    cognito_user_id = os.getenv("COGNITO_USER_ID", "")
     
     if not s3_bucket_name:
         logger.error("S3_BUCKET_NAME not set. Skipping S3 upload.")
@@ -2002,8 +2003,8 @@ def upload_summary_to_s3(state: DocumentationState) -> DocumentationState:
         state.get("unanswered_questions", [])
     )
     
-    # Change path from repo_name/repo_owner to repo_owner/repo_name
-    md_key = f"{repo_owner}/{repo_name}/overall/codebase_documentation.md"
+    # Change path to include cognito_user_id
+    md_key = f"{cognito_user_id}/{repo_owner}/{repo_name}/overall/codebase_documentation.md"
     try:
         s3_client.put_object(
             Bucket=s3_bucket_name,
@@ -2017,8 +2018,8 @@ def upload_summary_to_s3(state: DocumentationState) -> DocumentationState:
         
     # Upload component relationships text as a separate file
     if component_relationships_text:
-        # Change path from repo_name/repo_owner to repo_owner/repo_name
-        rel_key = f"{repo_owner}/{repo_name}/overall/component_relationships.txt"
+        # Change path to include cognito_user_id
+        rel_key = f"{cognito_user_id}/{repo_owner}/{repo_name}/overall/component_relationships.txt"
         try:
             s3_client.put_object(
                 Bucket=s3_bucket_name,
