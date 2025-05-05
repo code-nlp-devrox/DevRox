@@ -55,8 +55,8 @@ def is_relevant_file(file_path):
     """
     _, ext = os.path.splitext(file_path.lower())
     
-    # Skip common non-code files
-    if ext in {'.md', '.txt', '.json', '.yaml', '.yml', '.csv', '.html', '.css', '.lock'}:
+    # Skip markdown files (any extension that starts with .md)
+    if ext.startswith('.md') or ext in {'.markdown', '.txt', '.json', '.yaml', '.yml', '.csv', '.html', '.css', '.lock'}:
         return False
         
     # Skip files from common directories to avoid including dependencies
@@ -324,7 +324,8 @@ def main():
     s3_bucket = os.getenv("S3_BUCKET_NAME")
     repo_name = os.getenv("REPO_NAME")
     repo_owner = os.getenv("REPO_OWNER")
-    s3_prefix = f"{repo_owner}/{repo_name}/module"
+    cognito_user_id = os.getenv("COGNITO_USER_ID", "")
+    s3_prefix = f"{cognito_user_id}/{repo_owner}/{repo_name}/module"
     
     # Get LLM provider from environment variables
     provider = os.getenv("PROVIDER", "openai")
@@ -550,6 +551,9 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
     repo_owner = os.getenv("REPO_OWNER")
     repo_name = os.getenv("REPO_NAME")
     
+    # Get cognito user ID for S3 paths
+    cognito_user_id = os.getenv("COGNITO_USER_ID", "")
+    
     # Determine the language category of the file
     language_category = determine_language_category(file_path)
     logger.info(f"Detected language category for {file_path}: {language_category}")
@@ -591,7 +595,7 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
         # Save human-oriented documentation (NO header) -> .human/rules/module/
         # ------------------------------------------------------------
         if human_doc:
-            human_doc_key = f"{repo_owner}/{repo_name}/.human/rules/module/{file_path}.md"
+            human_doc_key = f"{cognito_user_id}/{repo_owner}/{repo_name}/.human/rules/module/{file_path}.md"
             
             try:
                 # Extract content from any kind of object and convert to bytes
@@ -628,7 +632,7 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
         # Save Cursor (.mdc) documentation (WITH header) -> .cursor/rules/module/
         # ------------------------------------------------------------
         if coding_tool_doc:
-            coding_tool_doc_key = f"{repo_owner}/{repo_name}/.cursor/rules/module/{file_path}.mdc"
+            coding_tool_doc_key = f"{cognito_user_id}/{repo_owner}/{repo_name}/.cursor/rules/module/{file_path}.mdc"
             
             try:
                 coding_tool_doc_bytes = get_content_bytes(coding_tool_doc)

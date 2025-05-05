@@ -38,7 +38,8 @@ logger = logging.getLogger(__name__)
 s3_bucket = os.getenv("S3_BUCKET_NAME")
 REPO_NAME = os.getenv("REPO_NAME")
 REPO_OWNER = os.getenv("REPO_OWNER")
-s3_prefix = f"{REPO_OWNER}/{REPO_NAME}/topicwise/"
+COGNITO_USER_ID = os.getenv("COGNITO_USER_ID", "")
+s3_prefix = f"{COGNITO_USER_ID}/{REPO_OWNER}/{REPO_NAME}/topicwise/"
 
 
 class Analyst(BaseModel):
@@ -617,6 +618,7 @@ class TopicDocumentationWorkflow:
         # Get repo information
         repo_owner = REPO_OWNER
         repo_name = REPO_NAME
+        cognito_user_id = COGNITO_USER_ID
         
         if not repo_owner or not repo_name:
             logger.warning("REPO_OWNER or REPO_NAME not set, cannot save component documentation")
@@ -662,8 +664,8 @@ alwaysApply: false
 """
         
         # Define paths
-        mdc_path = f"{repo_owner}/{repo_name}/.cursor/rules/component/{parent_path}{slug}.mdc"
-        md_path = f"{repo_owner}/{repo_name}/.human/rules/component/{parent_path}{slug}.md"
+        mdc_path = f"{cognito_user_id}/{repo_owner}/{repo_name}/.cursor/rules/component/{parent_path}{slug}.mdc"
+        md_path = f"{cognito_user_id}/{repo_owner}/{repo_name}/.human/rules/component/{parent_path}{slug}.md"
         
         # Upload MDC file
         try:
@@ -898,10 +900,10 @@ alwaysApply: false
         
         try:
             # Define the source prefix (all rules content)
-            source_prefix = f"{self.repo_owner}/{self.repo_name}/.cursor/rules/"
+            source_prefix = f"{COGNITO_USER_ID}/{self.repo_owner}/{self.repo_name}/.cursor/rules/"
             
             # Define the destination key for the zip file
-            destination_key = f"{self.repo_owner}/{self.repo_name}/.cursor/rules.zip"
+            destination_key = f"{COGNITO_USER_ID}/{self.repo_owner}/{self.repo_name}/.cursor/rules.zip"
             
             logger.info(f"Creating zip of all content in s3://{s3_bucket}/{source_prefix}")
             
