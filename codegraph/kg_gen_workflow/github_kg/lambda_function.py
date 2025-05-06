@@ -149,8 +149,25 @@ def lambda_handler(event, context):
     clear_existing = True
     logger.info("Setting clear_existing=True to always clear existing knowledge graph")
     
-    # Get language parameter - default to 'python' if not specified
-    language = user_data.get('language', 'python').lower()
+    # Get language parameter from user data or currentRepo
+    language = user_data.get('language', None)
+    
+    # If language is not directly specified, check if it's in currentRepo.repoLanguage
+    if not language and 'currentRepo' in user_data and 'repoLanguage' in user_data['currentRepo']:
+        language = user_data['currentRepo']['repoLanguage']
+    
+    # Error if no language is provided
+    if not language:
+        logger.error("Missing required parameter: language. Must be provided directly or via currentRepo.repoLanguage")
+        return {
+            'statusCode': 400,
+            'body': json.dumps({
+                'success': False,
+                'error': 'Missing required parameter: language. Must be provided directly or via currentRepo.repoLanguage'
+            })
+        }
+    
+    language = language.lower()
     
     # Get LLM provider parameter from llmPreferences instead of provider
     llm_preferences = user_data.get('llmPreferences', {})
