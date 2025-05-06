@@ -917,6 +917,8 @@ alwaysApply: true
             from codegraph.hi_docs.helpers import parse_final_summary
             
             # Path to the nested_topics_summary.json
+            # IMPORTANT: This path format must match what's used in topicwise_documentation_workflow.py
+            # The format is: {cognito_user_id}/{repo_owner}/{repo_name}/overall/nested_topics_summary.json
             json_path = f"{cognito_user_id}/{repo_owner}/{repo_name}/overall/nested_topics_summary.json"
             
             # Generate the structured summary based on the enhanced report

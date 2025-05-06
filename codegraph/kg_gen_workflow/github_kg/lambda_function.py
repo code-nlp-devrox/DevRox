@@ -138,7 +138,10 @@ def lambda_handler(event, context):
     
     cognito_user_id = user_data.get('cognitoUserId')
     branch = user_data.get('branch', 'main')
-    clear_existing = user_data.get('clear_existing', False)
+    
+    # Always set clear_existing to True to clear any existing knowledge graph
+    clear_existing = True
+    logger.info("Setting clear_existing=True to always clear existing knowledge graph")
     
     # Get language parameter - default to 'python' if not specified
     language = user_data.get('language', 'python').lower()
@@ -332,7 +335,8 @@ def lambda_handler(event, context):
                                 {'name': 'PINECONE_API_KEY', 'value': os.getenv("PINECONE_API_KEY", "")},
                                 {'name': 'PINECONE_ENV', 'value': os.getenv("PINECONE_ENV", "")},
                                 {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
-                                {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET_NAME", "")}
+                                {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET_NAME", "")},
+                                {'name': 'DRY_RUN', 'value': os.getenv("DRY_RUN", "false")}
                             ]
                         }
                     ]

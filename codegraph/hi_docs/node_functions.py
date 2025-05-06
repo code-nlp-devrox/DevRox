@@ -1822,7 +1822,8 @@ def enhance_markdown_with_relationships(state: DocumentationState) -> Documentat
         upload_bucket = os.environ.get("S3_BUCKET_NAME", "")
         upload_repo_name = os.environ.get("REPO_NAME", "")
         upload_repo_owner = os.environ.get("REPO_OWNER", "")
-        
+        cognito_user_id = os.getenv("COGNITO_USER_ID", "")
+
         # Ensure we have all required values and they are strings
         if not upload_bucket or not upload_repo_name or not upload_repo_owner:
             logger.warning("Missing required S3 upload information, skipping upload")
@@ -1835,7 +1836,7 @@ def enhance_markdown_with_relationships(state: DocumentationState) -> Documentat
             # Try the upload with converted strings
             s3_client = boto3.client("s3")
             # Change path from repo_name/repo_owner to repo_owner/repo_name
-            md_key = f"{upload_repo_owner}/{upload_repo_name}/overall/enhanced_documentation.md"
+            md_key = f"{cognito_user_id}/{upload_repo_owner}/{upload_repo_name}/overall/enhanced_documentation.md"
             s3_client.put_object(
                 Bucket=upload_bucket,
                 Key=md_key,
@@ -1847,7 +1848,7 @@ def enhance_markdown_with_relationships(state: DocumentationState) -> Documentat
             # All parameters are valid
             s3_client = boto3.client("s3")
             # Change path from repo_name/repo_owner to repo_owner/repo_name
-            md_key = f"{upload_repo_owner}/{upload_repo_name}/overall/enhanced_documentation.md"
+            md_key = f"{cognito_user_id}/{upload_repo_owner}/{upload_repo_name}/overall/enhanced_documentation.md"
             s3_client.put_object(
                 Bucket=upload_bucket,
                 Key=md_key,

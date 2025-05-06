@@ -368,9 +368,16 @@ class TopicDocumentationWorkflow:
     def load_nested_summary(self) -> Dict[str, Any]:
         """
         Loads the nested documentation JSON from S3.
-        The JSON file is expected at '{repo_owner}/{repo_name}/overall/nested_topics_summary.json'.
+        The JSON file is expected at '{cognito_user_id}/{repo_owner}/{repo_name}/overall/nested_topics_summary.json'.
         """
-        s3_key = f"{self.repo_owner}/{self.repo_name}/overall/nested_topics_summary.json"
+        # Get user/repo info
+        cognito_user_id = COGNITO_USER_ID
+        repo_owner = self.repo_owner
+        repo_name = self.repo_name
+        
+        # IMPORTANT: This path format must match what's used in hi_docs_workflow.py's save_overall_documentation function
+        # The cognito_user_id is critical for correctly locating the file saved by the high-level workflow
+        s3_key = f"{cognito_user_id}/{repo_owner}/{repo_name}/overall/nested_topics_summary.json"
         
         if not s3_bucket:
             logger.error("S3_BUCKET environment variable not set.")
