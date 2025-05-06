@@ -112,6 +112,12 @@ def lambda_handler(event, context):
     # Set environment variables from apiKeys at the beginning of the function
     api_keys = user_data.get('apiKeys', {})
     
+    # GitHub App Credentials
+    if 'github_app_id' in api_keys:
+        os.environ['GITHUB_APP_ID'] = api_keys.get('github_app_id')
+    if 'github_app_private_key' in api_keys:
+        os.environ['GITHUB_APP_PRIVATE_KEY'] = api_keys.get('github_app_private_key')
+    
     # Neo4j Database Credentials
     if 'neo4j_uri' in api_keys:
         os.environ['NEO4J_URI'] = api_keys.get('neo4j_uri')
@@ -138,7 +144,10 @@ def lambda_handler(event, context):
     
     cognito_user_id = user_data.get('cognitoUserId')
     branch = user_data.get('branch', 'main')
-    clear_existing = user_data.get('clear_existing', False)
+    
+    # Always set clear_existing to True to clear any existing knowledge graph
+    clear_existing = True
+    logger.info("Setting clear_existing=True to always clear existing knowledge graph")
     
     # Get language parameter - default to 'python' if not specified
     language = user_data.get('language', 'python').lower()
@@ -234,34 +243,50 @@ def lambda_handler(event, context):
             })
         }
     
-    try:
-        # Refresh GitHub App token
-        new_token_data = refresh_github_app_token(installation_id)
-
-        # Update the token in DynamoDB (but continue even if this fails)
-        try:
-            update_user_tokens(cognito_user_id, new_token_data)
-        except Exception as update_error:
-            logger.warning(f"Could not update token in DynamoDB: {str(update_error)}")
-
-        # Use the new token for GitHub API access
-        github_app_token = new_token_data['token']
-    except Exception as e:
-        logger.error(f"Failed to refresh GitHub App token: {str(e)}")
-
-        # Fall back to the existing token if available
-        existing_token = user_data.get('gitHubAppToken', {}).get('token')
+    # Check if GitHub App credentials are available
+    has_github_app_credentials = GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY
+    
+    # Use existing token if GitHub App credentials are not available
+    existing_token = user_data.get('gitHubAppToken', {}).get('token')
+    if not has_github_app_credentials:
+        logger.info("GitHub App credentials not found in environment variables or apiKeys. Using existing token.")
         if not existing_token:
             return {
                 'statusCode': 500,
                 'body': json.dumps({
                     'success': False,
-                    'error': f'Failed to refresh GitHub App token and no existing token available: {str(e)}'
+                    'error': 'GitHub App credentials not available and no existing token found.'
                 })
             }
-
-        logger.warning("Using existing GitHub App token as fallback")
         github_app_token = existing_token
+    else:
+        try:
+            # Refresh GitHub App token
+            new_token_data = refresh_github_app_token(installation_id)
+
+            # Update the token in DynamoDB (but continue even if this fails)
+            try:
+                update_user_tokens(cognito_user_id, new_token_data)
+            except Exception as update_error:
+                logger.warning(f"Could not update token in DynamoDB: {str(update_error)}")
+
+            # Use the new token for GitHub API access
+            github_app_token = new_token_data['token']
+        except Exception as e:
+            logger.error(f"Failed to refresh GitHub App token: {str(e)}")
+
+            # Fall back to the existing token if available
+            if not existing_token:
+                return {
+                    'statusCode': 500,
+                    'body': json.dumps({
+                        'success': False,
+                        'error': f'Failed to refresh GitHub App token and no existing token available: {str(e)}'
+                    })
+                }
+
+            logger.warning("Using existing GitHub App token as fallback")
+            github_app_token = existing_token
 
     # Process the repository using the GitHub API with the appropriate processor
     logger.info(f"Processing {language.upper()} GitHub repository: {repository}, branch: {branch} using GitHub App token")
@@ -332,7 +357,8 @@ def lambda_handler(event, context):
                                 {'name': 'PINECONE_API_KEY', 'value': os.getenv("PINECONE_API_KEY", "")},
                                 {'name': 'PINECONE_ENV', 'value': os.getenv("PINECONE_ENV", "")},
                                 {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
-                                {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET_NAME", "")}
+                                {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET_NAME", "")},
+                                {'name': 'DRY_RUN', 'value': os.getenv("DRY_RUN", "false")}
                             ]
                         }
                     ]
