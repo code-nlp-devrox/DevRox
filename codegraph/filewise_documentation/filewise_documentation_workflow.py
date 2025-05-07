@@ -496,7 +496,8 @@ def main():
                                 {'name': 'PINECONE_API_KEY', 'value': os.getenv("PINECONE_API_KEY", "")},
                                 {'name': 'PINECONE_ENV', 'value': os.getenv("PINECONE_ENV", "")},
                                 {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
-                                {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET_NAME", "")}
+                                {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET_NAME", "")},
+                                {'name': 'COGNITO_USER_ID', 'value': os.getenv("COGNITO_USER_ID", "")}
                             ]
                         }
                     ]

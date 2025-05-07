@@ -7,6 +7,7 @@ import sys
 import urllib.request
 import urllib.parse
 from datetime import datetime
+from neo4j import GraphDatabase
 
 # Configure logging
 logger = logging.getLogger()
@@ -104,7 +105,6 @@ def update_user_tokens(cognito_user_id, new_token_data):
 
 def lambda_handler(event, context):
     start_time = time.time()
-    logger.info(f"Lambda handler invoked with event: {json.dumps(event, default=str)}")
 
     # Extract user data directly from the event
     user_data = event  # The entire event is the user data
@@ -149,6 +149,26 @@ def lambda_handler(event, context):
     clear_existing = True
     logger.info("Setting clear_existing=True to always clear existing knowledge graph")
     
+    # If clear_existing is True, delete all nodes and relationships in Neo4j
+    if clear_existing:
+        try:
+            neo4j_uri = os.environ.get('NEO4J_URI')
+            neo4j_user = os.environ.get('NEO4J_USER')
+            neo4j_password = os.environ.get('NEO4J_PASSWORD')
+            
+            if not all([neo4j_uri, neo4j_user, neo4j_password]):
+                logger.error("Neo4j credentials not found, skipping graph clearing.")
+            else:
+                with GraphDatabase.driver(neo4j_uri, auth=(neo4j_user, neo4j_password)) as driver:
+                    with driver.session() as session:
+                        logger.info("Clearing existing knowledge graph in Neo4j...")
+                        session.run("MATCH (n) DETACH DELETE n")
+                        logger.info("Knowledge graph cleared successfully.")
+        except Exception as e:
+            logger.error(f"Error clearing Neo4j graph: {str(e)}")
+            # Optionally, decide if you want to proceed or return an error
+            # For now, let's log and continue
+
     # Get language parameter from user data or currentRepo
     language = user_data.get('language', None)
     
