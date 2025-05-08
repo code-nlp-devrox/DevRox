@@ -1679,11 +1679,12 @@ def enhance_markdown_with_relationships(state: DocumentationState) -> Documentat
     markdown.append("4. [File Structure Guide](#file-structure-guide)\n")
     markdown.append("5. [Where to Look](#where-to-look)\n")
     markdown.append("6. [Component Relationships](#component-relationships)\n")
-    markdown.append("7. [Key Projects in the Codebase](#key-projects-in-the-codebase)\n")
-    markdown.append("8. [Documentation Locations](#documentation-locations)\n")
-    markdown.append("9. [AI Agent Usage Guide](#ai-agent-usage-guide)\n")
+    markdown.append("7. [Topics and Subtopics](#topics-and-subtopics)\n")  # Added specific section for topics/subtopics
+    markdown.append("8. [Key Projects in the Codebase](#key-projects-in-the-codebase)\n")
+    markdown.append("9. [Documentation Locations](#documentation-locations)\n")
+    markdown.append("10. [AI Agent Usage Guide](#ai-agent-usage-guide)\n")
     if "unanswered_questions" in state and state["unanswered_questions"]:
-        markdown.append("10. [Open Questions](#open-questions)\n")
+        markdown.append("11. [Open Questions](#open-questions)\n")
     markdown.append("\n")
 
     # Add metadata
@@ -1716,6 +1717,51 @@ def enhance_markdown_with_relationships(state: DocumentationState) -> Documentat
         if section_text:
             # Add the section header back
             markdown.append(f"## {section_text}\n\n")
+    
+    # Add Topics and Subtopics section if not already present
+    if not any("Topics and Subtopics" in section for section in sections):
+        identified_topics = state.get("identified_topics", [])
+        if identified_topics:
+            markdown.append("## Topics and Subtopics\n\n")
+            markdown.append("The codebase is organized around the following main topics and their subtopics:\n\n")
+            
+            for i, topic in enumerate(identified_topics, 1):
+                topic_name = topic.get("topic", "Unknown Topic")
+                topic_summary = topic.get("summary", "")
+                topic_files = topic.get("files", [])
+                
+                markdown.append(f"### {i}. {topic_name}\n\n")
+                markdown.append(f"{topic_summary}\n\n")
+                
+                if topic_files:
+                    markdown.append("**Files:**\n\n")
+                    for file in topic_files[:10]:
+                        markdown.append(f"- `{file}`\n")
+                    if len(topic_files) > 10:
+                        markdown.append(f"- ... and {len(topic_files) - 10} more files\n")
+                    markdown.append("\n")
+                
+                # Add subtopics for this topic
+                subtopics = topic.get("sub_topics", [])
+                if subtopics:
+                    markdown.append("**Subtopics:**\n\n")
+                    for j, subtopic in enumerate(subtopics, 1):
+                        subtopic_name = subtopic.get("sub_topic", "Unknown Subtopic")
+                        subtopic_summary = subtopic.get("summary", "")
+                        subtopic_files = subtopic.get("files", [])
+                        
+                        markdown.append(f"#### {i}.{j} {subtopic_name}\n\n")
+                        markdown.append(f"{subtopic_summary}\n\n")
+                        
+                        if subtopic_files:
+                            markdown.append("**Files:**\n\n")
+                            for file in subtopic_files[:5]:
+                                markdown.append(f"- `{file}`\n")
+                            if len(subtopic_files) > 5:
+                                markdown.append(f"- ... and {len(subtopic_files) - 5} more files\n")
+                            markdown.append("\n")
+            
+            markdown.append("\n")
     
     # Add the component relationships if it's not already included
     if not any("Component Relationships" in section for section in sections):
@@ -1832,7 +1878,8 @@ def enhance_markdown_with_relationships(state: DocumentationState) -> Documentat
         markdown.append("4. **Follow the established patterns and conventions** described in this documentation\n")
         markdown.append("5. **Check the 'Where to Look' section** when tasked with specific types of changes\n")
         markdown.append("6. **Refer to the Key Projects section** to understand the purpose and responsibilities of each component\n")
-        markdown.append("7. **Consider component relationships** to understand potential impacts of changes\n\n")
+        markdown.append("7. **Review the Topics and Subtopics section** to understand the hierarchical organization of the codebase\n")
+        markdown.append("8. **Consider component relationships** to understand potential impacts of changes\n\n")
 
     # Add open questions section if available
     if "unanswered_questions" in state and state["unanswered_questions"]:

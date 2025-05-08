@@ -53,6 +53,9 @@ def update_doc_status(status_table, cognito_user_id, timestamp, update_dict):
         update_dict: Dictionary of attributes to update
     """
     try:
+        # Ensure timestamp is an integer
+        timestamp_value = int(timestamp) if isinstance(timestamp, str) else timestamp
+        
         # Build the update expression
         update_expression = "SET updatedAt = :updatedAt"
         expression_values = {
@@ -68,7 +71,7 @@ def update_doc_status(status_table, cognito_user_id, timestamp, update_dict):
         status_table.update_item(
             Key={
                 'COGNITO_USER_ID': cognito_user_id,
-                'CREATION_TIME': timestamp
+                'CREATION_TIME': timestamp_value
             },
             UpdateExpression=update_expression,
             ExpressionAttributeValues=expression_values
@@ -776,6 +779,27 @@ alwaysApply: false
         Format the documentation in a way that's optimized for AI coding tools.
         """
         formatted_text = f"# {title} Documentation\n\n"
+        
+        # Add summary
+        formatted_text += f"{summary}\n\n"
+        
+        # Add topic-subtopic relationship information
+        topic_data = next((t for t in self.topics_with_files if t["topic"] == title), None)
+        if topic_data:
+            if topic_data.get("is_subtopic") and topic_data.get("parent_topic"):
+                formatted_text += f"## Topic Hierarchy\n\n"
+                formatted_text += f"This is a subtopic of **{topic_data['parent_topic']}**.\n\n"
+            elif not topic_data.get("is_subtopic"):
+                # Find all subtopics for this topic
+                subtopics = [t["topic"] for t in self.topics_with_files 
+                             if t.get("is_subtopic") and t.get("parent_topic") == title]
+                
+                if subtopics:
+                    formatted_text += f"## Subtopics\n\n"
+                    for subtopic in subtopics:
+                        formatted_text += f"- {subtopic}\n"
+                    formatted_text += "\n"
+        
         formatted_text += self._generate_product_requirements_section(title)
         formatted_text += self._generate_usage_rules_section(title)
         formatted_text += self._generate_file_listing(files)
@@ -936,6 +960,27 @@ alwaysApply: false
         """Generate and upload the overview documentation"""
         overall_markdown = "# Codebase Documentation\n\n"
         overall_markdown += f"{overall_summary}\n\n"
+        
+        # Add topics and subtopics structure
+        if self.topics:
+            overall_markdown += "## Topics and Subtopics\n\n"
+            
+            for topic in self.topics:
+                topic_title = topic.get("topic", "Unknown Topic")
+                topic_summary = topic.get("summary", "")
+                
+                # Add the main topic
+                overall_markdown += f"### {topic_title}\n\n"
+                overall_markdown += f"{topic_summary}\n\n"
+                
+                # Add subtopics if any
+                if "sub_topics" in topic and topic["sub_topics"]:
+                    overall_markdown += "**Subtopics:**\n\n"
+                    for subtopic in topic["sub_topics"]:
+                        subtopic_title = subtopic.get("sub_topic", "Unknown Sub-Topic")
+                        subtopic_summary = subtopic.get("summary", "")
+                        overall_markdown += f"- **{subtopic_title}**: {subtopic_summary}\n"
+                    overall_markdown += "\n"
 
         if topic_connections:
             overall_markdown += "## Topic Connections\n\n"
@@ -944,6 +989,48 @@ alwaysApply: false
 
         # Upload overview documentation
         self._upload_to_s3(overall_markdown, f"{s3_prefix}overview.md")
+        
+        # Save overview to rules directory too
+        try:
+            repo_owner = REPO_OWNER
+            repo_name = REPO_NAME
+            cognito_user_id = COGNITO_USER_ID
+            
+            if repo_owner and repo_name and cognito_user_id:
+                # Create .mdc content with header
+                mdc_content = f"""---
+description: Overall codebase documentation
+globs: 
+alwaysApply: true
+---
+
+{overall_markdown}
+"""
+                
+                # Define paths
+                mdc_path = f"{cognito_user_id}/{repo_owner}/{repo_name}/.cursor/rules/overall_documentation.mdc"
+                md_path = f"{cognito_user_id}/{repo_owner}/{repo_name}/.human/rules/overall_documentation.md"
+                
+                # Upload MDC file
+                self.s3_client.put_object(
+                    Bucket=s3_bucket,
+                    Key=mdc_path,
+                    Body=mdc_content.encode('utf-8'),
+                    ContentType="text/markdown"
+                )
+                logger.info(f"Uploaded overview in MDC format to S3: {mdc_path}")
+                
+                # Upload MD file
+                self.s3_client.put_object(
+                    Bucket=s3_bucket,
+                    Key=md_path,
+                    Body=overall_markdown.encode('utf-8'),
+                    ContentType="text/markdown"
+                )
+                logger.info(f"Uploaded overview in MD format to S3: {md_path}")
+                
+        except Exception as e:
+            logger.error(f"Error uploading overview documentation to rules directory: {e}", exc_info=True)
 
     def _create_rules_zip(self) -> None:
         """

@@ -577,9 +577,10 @@ Format your response as a Markdown section titled "## Questions for Human Clarif
                 topic_files_info = "TOPICS AND ASSOCIATED FILES:\n\n"
                 for topic in identified_topics:
                     topic_name = topic.get("topic", "Unknown")
+                    topic_summary = topic.get("summary", "")
                     files = topic.get("files", [])
                     if files:
-                        topic_files_info += f"- {topic_name}:\n"
+                        topic_files_info += f"- {topic_name} (Summary: {topic_summary}):\n"
                         for file in files[:10]:  # Limit to 10 files to avoid too much text
                             topic_files_info += f"  - {file}\n"
                         if len(files) > 10:
@@ -587,15 +588,18 @@ Format your response as a Markdown section titled "## Questions for Human Clarif
                     
                     # Include subtopics if available
                     sub_topics = topic.get("sub_topics", [])
-                    for sub in sub_topics:
-                        sub_name = sub.get("sub_topic", "")
-                        sub_files = sub.get("files", [])
-                        if sub_name and sub_files:
-                            topic_files_info += f"  - Subtopic: {sub_name}:\n"
-                            for file in sub_files[:5]:  # Limit to 5 files per subtopic
-                                topic_files_info += f"    - {file}\n"
-                            if len(sub_files) > 5:
-                                topic_files_info += f"    - ...and {len(sub_files) - 5} more files\n"
+                    if sub_topics:
+                        topic_files_info += f"  SUBTOPICS OF {topic_name}:\n"
+                        for sub in sub_topics:
+                            sub_name = sub.get("sub_topic", "")
+                            sub_summary = sub.get("summary", "")
+                            sub_files = sub.get("files", [])
+                            if sub_name and sub_files:
+                                topic_files_info += f"  - Subtopic: {sub_name} (Summary: {sub_summary}):\n"
+                                for file in sub_files[:5]:  # Limit to 5 files per subtopic
+                                    topic_files_info += f"    - {file}\n"
+                                if len(sub_files) > 5:
+                                    topic_files_info += f"    - ...and {len(sub_files) - 5} more files\n"
                 
                 topic_files_info += "\n"
             
@@ -616,12 +620,13 @@ Your task is to merge these two sources into a cohesive, comprehensive documenta
 1. Be organized around product capabilities and features rather than code structure
 2. Group topics by what the software DOES, not how it's organized
 3. Present main topics as product features (e.g., "Personalized Recommendations", "Content Discovery", "User Profiling")
-4. Use subtopics for technical implementation aspects (e.g., "Feature Engineering", "Model Training", "API Integration")
-5. Ensure each feature-focused topic clearly explains:
+4. **CRITICAL: Organize information hierarchically with MAIN TOPICS and their SUBTOPICS clearly indicated**
+5. For each main topic, include its subtopics indented or numbered underneath it (e.g., Topic 1 followed by Subtopics 1.1, 1.2, etc.)
+6. Ensure each feature-focused topic clearly explains:
    - What problem it solves for users/customers
    - How it integrates with other capabilities
    - What technical components implement this capability
-6. Include a "Files" subsection for each feature and technical aspect
+7. Include a "Files" subsection for each feature and technical aspect
 
 IMPORTANT CONSTRAINTS:
 - Limit to a MAXIMUM of 10-12 main topics. Ideally fewer than this MAXIMUM range.
@@ -656,7 +661,7 @@ COMPONENT RELATIONSHIPS:
 INTERVIEW REPORT:
 {interview_report}
 
-Create a complete, enhanced documentation that merges these sources, organizing around product capabilities and ensuring each includes its associated files. This will help developers and AI tools quickly understand what the system does and where those capabilities are implemented.
+Create a complete, enhanced documentation that merges these sources, organizing around product capabilities and ensuring each includes its associated files. Maintain a clear, hierarchical structure that shows BOTH main topics AND their subtopics to help developers and AI tools quickly understand the system.
 """
             
             # Generate the enhanced report using the provider-specific LLM
