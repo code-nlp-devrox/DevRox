@@ -109,6 +109,18 @@ def lambda_handler(event, context):
     # Extract user data directly from the event
     user_data = event  # The entire event is the user data
     
+    # Get and validate cognito_user_id early
+    cognito_user_id = user_data.get('cognitoUserId')
+    if not cognito_user_id or not isinstance(cognito_user_id, str) or cognito_user_id.strip() == '':
+        logger.error("Missing or invalid cognitoUserId in the event")
+        return {
+            'statusCode': 400,
+            'body': json.dumps({
+                'success': False,
+                'error': 'Missing or invalid cognitoUserId in the event'
+            })
+        }
+    
     # Set environment variables from apiKeys at the beginning of the function
     api_keys = user_data.get('apiKeys', {})
     
@@ -142,7 +154,6 @@ def lambda_handler(event, context):
     if 'pinecone_index' in api_keys:
         os.environ['PINECONE_INDEX'] = api_keys.get('pinecone_index')
     
-    cognito_user_id = user_data.get('cognitoUserId')
     branch = user_data.get('branch', 'main')
     
     # Always set clear_existing to True to clear any existing knowledge graph
@@ -417,9 +428,15 @@ def lambda_handler(event, context):
                 timestamp = int(time.time() * 1000)  # Current time in milliseconds
                 
                 # Verify cognito_user_id exists and is not empty
-                if not cognito_user_id or cognito_user_id.strip() == '':
-                    logger.error("Missing or empty cognito_user_id - cannot create status record")
-                    raise ValueError("Missing cognito_user_id")
+                if not cognito_user_id or not isinstance(cognito_user_id, str) or cognito_user_id.strip() == '':
+                    logger.error("Missing or invalid cognito_user_id - cannot create status record")
+                    raise ValueError("Missing or invalid cognito_user_id")
+                
+                # Ensure cognito_user_id is a valid string
+                cognito_user_id = cognito_user_id.strip()
+                if not cognito_user_id:
+                    logger.error("Empty cognito_user_id after stripping - cannot create status record")
+                    raise ValueError("Empty cognito_user_id")
                 
                 # Count total repo files for tracking progress
                 total_files = 0
@@ -439,7 +456,7 @@ def lambda_handler(event, context):
                 # Create initial status record in DynamoDB
                 status_table.put_item(
                     Item={
-                        'COGNITION_USER_ID': cognito_user_id,
+                        'COGNITO_USER_ID': cognito_user_id,
                         'CREATION_TIME': timestamp,
                         'docGenJobStatus': 'PROCESSING',
                         'repoName': repo_name,
@@ -458,16 +475,25 @@ def lambda_handler(event, context):
                         'updatedAt': datetime.utcnow().isoformat() + 'Z'
                     }
                 )
-                logger.info(f"Created initial documentation status record for {cognito_user_id} with timestamp {timestamp}")
+                logger.info(f"Created initial documentation status record with cognito_user_id: {cognito_user_id}")
+                
+                # Validate cognito_user_id again before passing to Fargate
+                if not cognito_user_id or cognito_user_id.strip() == '':
+                    logger.warning("Cannot pass empty cognito_user_id to Fargate task")
+                    cognito_user_id_value = ""  # Use empty string as fallback
+                else:
+                    cognito_user_id_value = cognito_user_id
                 
                 # Pass timestamp to Fargate task for status updates
                 env_vars = [
-                    {'name': 'COGNITO_USER_ID', 'value': cognito_user_id if cognito_user_id else ""},
-                    {'name': 'REPO_NAME', 'value': repo_name if repo_name else ""},
-                    {'name': 'REPO_OWNER', 'value': repo_owner if repo_owner else ""},
-                    {'name': 'REPO_DESCRIPTION', 'value': repo_description if repo_description else ""},
-                    {'name': 'LANGUAGE', 'value': language if language else ""},
-                    {'name': 'PROVIDER', 'value': provider if provider else ""},
+                    {'name': 'COGNITO_USER_ID', 'value': cognito_user_id_value},
+                    {'name': 'REPO_NAME', 'value': repo_name or ""},
+                    {'name': 'REPO_OWNER', 'value': repo_owner or ""},
+                    {'name': 'REPO_DESCRIPTION', 'value': repo_description or ""},
+                    {'name': 'LANGUAGE', 'value': language or ""},
+                    {'name': 'BRANCH', 'value': branch or ""},
+                    {'name': 'CREATION_TIME', 'value': timestamp or ""},
+                    {'name': 'PROVIDER', 'value': provider or ""},
                     {'name': 'NEO4J_URI', 'value': os.getenv("NEO4J_URI", "")},
                     {'name': 'NEO4J_USER', 'value': os.getenv("NEO4J_USER", "")},
                     {'name': 'NEO4J_PASSWORD', 'value': os.getenv("NEO4J_PASSWORD", "")},
@@ -479,17 +505,32 @@ def lambda_handler(event, context):
                     {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
                     {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET_NAME", "")},
                     {'name': 'DRY_RUN', 'value': os.getenv("DRY_RUN", "false")},
-                    {'name': 'DOC_STATUS_TIMESTAMP', 'value': str(timestamp)}  # Add timestamp for status updates
+                    {'name': 'DOC_STATUS_TIMESTAMP', 'value': str(timestamp)}  # Pass timestamp for status updates
                 ]
+                
+                # Log the status information for debugging
+                logger.info(f"Created DynamoDB record with COGNITO_USER_ID={cognito_user_id}, CREATION_TIME={timestamp}")
+                logger.info(f"Passing DOC_STATUS_TIMESTAMP={timestamp} to Fargate task")
             except Exception as status_error:
                 logger.error(f"Error creating documentation status record: {status_error}", exc_info=True)
+                
+                # Validate cognito_user_id for error case as well
+                if not cognito_user_id or not isinstance(cognito_user_id, str) or cognito_user_id.strip() == '':
+                    cognito_user_id_value = ""  # Use empty string as fallback
+                else:
+                    cognito_user_id_value = cognito_user_id
+                
+                # Create a timestamp anyway for the Fargate task
+                timestamp = int(time.time() * 1000)  # Current time in milliseconds
+                logger.info(f"Using fallback timestamp for Fargate task: {timestamp}")
+                    
                 env_vars = [
-                    {'name': 'COGNITO_USER_ID', 'value': cognito_user_id if cognito_user_id else ""},
-                    {'name': 'REPO_NAME', 'value': repo_name if repo_name else ""},
-                    {'name': 'REPO_OWNER', 'value': repo_owner if repo_owner else ""},
-                    {'name': 'REPO_DESCRIPTION', 'value': repo_description if repo_description else ""},
-                    {'name': 'LANGUAGE', 'value': language if language else ""},
-                    {'name': 'PROVIDER', 'value': provider if provider else ""},
+                    {'name': 'COGNITO_USER_ID', 'value': cognito_user_id_value}, 
+                    {'name': 'REPO_NAME', 'value': repo_name or ""},
+                    {'name': 'REPO_OWNER', 'value': repo_owner or ""},
+                    {'name': 'REPO_DESCRIPTION', 'value': repo_description or ""},
+                    {'name': 'LANGUAGE', 'value': language or ""},
+                    {'name': 'PROVIDER', 'value': provider or ""},
                     {'name': 'NEO4J_URI', 'value': os.getenv("NEO4J_URI", "")},
                     {'name': 'NEO4J_USER', 'value': os.getenv("NEO4J_USER", "")},
                     {'name': 'NEO4J_PASSWORD', 'value': os.getenv("NEO4J_PASSWORD", "")},
@@ -499,7 +540,8 @@ def lambda_handler(event, context):
                     {'name': 'PINECONE_API_KEY', 'value': os.getenv("PINECONE_API_KEY", "")},
                     {'name': 'PINECONE_ENV', 'value': os.getenv("PINECONE_ENV", "")},
                     {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
-                    {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET_NAME", "")}
+                    {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET_NAME", "")},
+                    {'name': 'DOC_STATUS_TIMESTAMP', 'value': str(timestamp)}  # Pass timestamp for status updates
                 ]
             
             # Continue with existing Fargate task trigger

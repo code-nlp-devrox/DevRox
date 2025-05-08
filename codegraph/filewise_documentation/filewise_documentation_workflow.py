@@ -29,11 +29,16 @@ def update_doc_status(status_table, cognito_user_id, timestamp, update_dict):
     
     Args:
         status_table: DynamoDB table object 
-        cognito_user_id: User ID (COGNITION_USER_ID)
+        cognito_user_id: User ID (COGNITO_USER_ID)
         timestamp: Timestamp for the job (CREATION_TIME)
         update_dict: Dictionary of attributes to update
     """
     try:
+        # Ensure timestamp is an integer
+        timestamp_value = int(timestamp) if isinstance(timestamp, str) else timestamp
+        
+        logger.info(f"Updating DynamoDB with key: COGNITO_USER_ID={cognito_user_id}, CREATION_TIME={timestamp_value}")
+        
         # Build the update expression
         update_expression = "SET updatedAt = :updatedAt"
         expression_values = {
@@ -48,8 +53,8 @@ def update_doc_status(status_table, cognito_user_id, timestamp, update_dict):
         # Update the record
         status_table.update_item(
             Key={
-                'COGNITION_USER_ID': cognito_user_id,
-                'CREATION_TIME': timestamp
+                'COGNITO_USER_ID': cognito_user_id,
+                'CREATION_TIME': timestamp_value
             },
             UpdateExpression=update_expression,
             ExpressionAttributeValues=expression_values
@@ -175,7 +180,7 @@ def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50,
             logger.warning("No embeddings available for clustering. Falling back to relevance-based approach.")
             return fallback_relevance_based_modules(driver, max_total_files)
             
-        # Get key files per cluster
+        # Get key files per cluster - this gives us initial candidates with their scores
         key_files_dict = clusterer.get_key_files_per_cluster(
             n_base=n_base,
             scaling_factor=scaling_factor
@@ -227,9 +232,89 @@ def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50,
             
             logger.info(f"Selected {len(top_noise_files)} noise files out of {len(noise_files)} total")
         
-        # Get file scores for all files to use in the selection process
-        file_scorer = FileRelevanceScorer(driver)
-        relevance_scores = file_scorer.compute_file_scores()
+        # Now get file scores for all files to use in the selection process
+        # Re-use the FileRelevanceScorer if we already created it for noise files
+        if not 'relevance_scores' in locals() or not relevance_scores:
+            file_scorer = FileRelevanceScorer(driver)
+            relevance_scores = file_scorer.compute_file_scores()
+        
+        # Calculate total relevance score for each cluster
+        cluster_total_relevance = {}
+        for cluster_id, files in clusters.items():
+            if cluster_id == -1:  # Skip noise cluster
+                continue
+            
+            # Sum up all relevance scores for files in this cluster
+            cluster_scores = [relevance_scores.get(file_path, 0) for file_path in files if file_path in relevance_scores]
+            
+            # Calculate total relevance score
+            if cluster_scores:
+                cluster_total_relevance[cluster_id] = sum(cluster_scores)
+            else:
+                cluster_total_relevance[cluster_id] = 0
+        
+        # Calculate overall total relevance across all clusters for proportion calculation
+        total_relevance_sum = sum(cluster_total_relevance.values())
+        
+        if total_relevance_sum > 0 and cluster_total_relevance:
+            logger.info(f"Cluster total relevance scores: {cluster_total_relevance}")
+            
+            # Calculate how many total files we want to select from all regular clusters
+            # Reserve some slots for noise files if they exist
+            reserved_for_noise = len(key_files_dict.get(-1, [])) if -1 in key_files_dict else 0
+            available_slots = max(0, max_total_files - reserved_for_noise)
+            
+            # Calculate proportional file allocation for each cluster
+            cluster_file_allocation = {}
+            available_clusters = [cid for cid in key_files_dict if cid != -1]
+            
+            # First pass: ensure at least 1 file per cluster
+            min_files_per_cluster = 1
+            total_min_allocation = min_files_per_cluster * len(available_clusters)
+            
+            # If we can't even give 1 file per cluster, we need to select the most relevant clusters
+            if total_min_allocation > available_slots:
+                # Sort clusters by relevance and take only as many as we can afford
+                sorted_clusters = sorted(available_clusters, 
+                                        key=lambda cid: cluster_total_relevance.get(cid, 0), 
+                                        reverse=True)
+                available_clusters = sorted_clusters[:available_slots]
+                # Update total minimum allocation
+                total_min_allocation = len(available_clusters)
+            
+            # Allocate minimum files to each cluster
+            for cluster_id in available_clusters:
+                cluster_file_allocation[cluster_id] = min_files_per_cluster
+            
+            # Remaining slots to distribute proportionally based on relevance
+            remaining_slots = available_slots - total_min_allocation
+            
+            if remaining_slots > 0:
+                # For each cluster, calculate proportional allocation
+                total_relevance_included = sum(cluster_total_relevance.get(cid, 0) for cid in available_clusters)
+                
+                if total_relevance_included > 0:
+                    for cluster_id in available_clusters:
+                        # Calculate proportion of remaining slots based on relevance
+                        relevance_proportion = cluster_total_relevance.get(cluster_id, 0) / total_relevance_included
+                        additional_files = int(remaining_slots * relevance_proportion)
+                        cluster_file_allocation[cluster_id] += additional_files
+            
+            # Apply the file allocation to each cluster
+            for cluster_id, allocation in cluster_file_allocation.items():
+                files_with_scores = key_files_dict.get(cluster_id, [])
+                
+                # Cap at the actual number of files available
+                actual_allocation = min(allocation, len(files_with_scores))
+                
+                # Select the top N files by relevance score
+                key_files_dict[cluster_id] = files_with_scores[:actual_allocation]
+                
+                rel_score = cluster_total_relevance.get(cluster_id, 0)
+                rel_proportion = rel_score / total_relevance_sum if total_relevance_sum > 0 else 0
+                
+                logger.info(f"Cluster {cluster_id} (relevance: {rel_score:.1f}, proportion: {rel_proportion:.3f}): "
+                          f"allocated {actual_allocation} files out of {len(files_with_scores)} available")
         
         # Create a list of all potential files with their scores and cluster IDs
         all_potential_files = []
@@ -406,9 +491,13 @@ def main():
     if doc_status_timestamp:
         try:
             doc_status_timestamp = int(doc_status_timestamp)
+            logger.info(f"Using DOC_STATUS_TIMESTAMP: {doc_status_timestamp} (type: {type(doc_status_timestamp).__name__})")
         except ValueError:
             logger.warning(f"Invalid DOC_STATUS_TIMESTAMP: {doc_status_timestamp}, will not track documentation status")
             doc_status_timestamp = None
+    else:
+        logger.warning("DOC_STATUS_TIMESTAMP environment variable not set - status tracking will be disabled")
+        doc_status_timestamp = None
     
     # Setup DynamoDB for status tracking if timestamp is available
     status_table = None
