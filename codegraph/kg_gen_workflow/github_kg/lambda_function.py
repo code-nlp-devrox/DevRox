@@ -425,7 +425,6 @@ def lambda_handler(event, context):
             try:
                 # Get necessary info for status record
                 status_table = dynamodb.Table("docsWorkflowStatus")
-                timestamp = int(time.time() * 1000)  # Current time in milliseconds
                 
                 # Verify cognito_user_id exists and is not empty
                 if not cognito_user_id or not isinstance(cognito_user_id, str) or cognito_user_id.strip() == '':
@@ -442,7 +441,7 @@ def lambda_handler(event, context):
                 total_files = 0
                 try:
                     with GraphDatabase.driver(os.environ.get('NEO4J_URI'), 
-                                              auth=(os.environ.get('NEO4J_USER'), 
+                                            auth=(os.environ.get('NEO4J_USER'), 
                                                     os.environ.get('NEO4J_PASSWORD'))) as driver:
                         with driver.session() as session:
                             neo4j_result = session.run("MATCH (m:MODULE) WHERE m.file_path IS NOT NULL RETURN count(m) AS count")
@@ -457,15 +456,14 @@ def lambda_handler(event, context):
                 status_table.put_item(
                     Item={
                         'COGNITO_USER_ID': cognito_user_id,
-                        'CREATION_TIME': timestamp,
                         'docGenJobStatus': 'PROCESSING',
                         'repoName': repo_name,
                         'repoOwner': repo_owner,
                         'teamId': '',
                         'ownerType': '',
                         'filewiseStatus': 'PENDING',
-                        'overallStatus': 'PENDING',
-                        'topic&subtopicStatus': 'PENDING',
+                        'overallDocsStatus': 'PENDING',
+                        'topicAndSubtopicStatus': 'PENDING',
                         'zipSaved': 'PENDING',
                         'totalRepoFileCount': total_files,
                         'targetFilewiseDocGenFileCount': 0,
@@ -492,7 +490,6 @@ def lambda_handler(event, context):
                     {'name': 'REPO_DESCRIPTION', 'value': repo_description or ""},
                     {'name': 'LANGUAGE', 'value': language or ""},
                     {'name': 'BRANCH', 'value': branch or ""},
-                    {'name': 'CREATION_TIME', 'value': timestamp or ""},
                     {'name': 'PROVIDER', 'value': provider or ""},
                     {'name': 'NEO4J_URI', 'value': os.getenv("NEO4J_URI", "")},
                     {'name': 'NEO4J_USER', 'value': os.getenv("NEO4J_USER", "")},
@@ -504,13 +501,11 @@ def lambda_handler(event, context):
                     {'name': 'PINECONE_ENV', 'value': os.getenv("PINECONE_ENV", "")},
                     {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
                     {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET_NAME", "")},
-                    {'name': 'DRY_RUN', 'value': os.getenv("DRY_RUN", "false")},
-                    {'name': 'DOC_STATUS_TIMESTAMP', 'value': str(timestamp)}  # Pass timestamp for status updates
+                    {'name': 'DRY_RUN', 'value': os.getenv("DRY_RUN", "false")}
                 ]
                 
                 # Log the status information for debugging
-                logger.info(f"Created DynamoDB record with COGNITO_USER_ID={cognito_user_id}, CREATION_TIME={timestamp}")
-                logger.info(f"Passing DOC_STATUS_TIMESTAMP={timestamp} to Fargate task")
+                logger.info(f"Created DynamoDB record with COGNITO_USER_ID={cognito_user_id}")
             except Exception as status_error:
                 logger.error(f"Error creating documentation status record: {status_error}", exc_info=True)
                 
@@ -519,10 +514,6 @@ def lambda_handler(event, context):
                     cognito_user_id_value = ""  # Use empty string as fallback
                 else:
                     cognito_user_id_value = cognito_user_id
-                
-                # Create a timestamp anyway for the Fargate task
-                timestamp = int(time.time() * 1000)  # Current time in milliseconds
-                logger.info(f"Using fallback timestamp for Fargate task: {timestamp}")
                     
                 env_vars = [
                     {'name': 'COGNITO_USER_ID', 'value': cognito_user_id_value}, 
@@ -541,7 +532,6 @@ def lambda_handler(event, context):
                     {'name': 'PINECONE_ENV', 'value': os.getenv("PINECONE_ENV", "")},
                     {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
                     {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET_NAME", "")},
-                    {'name': 'DOC_STATUS_TIMESTAMP', 'value': str(timestamp)}  # Pass timestamp for status updates
                 ]
             
             # Continue with existing Fargate task trigger

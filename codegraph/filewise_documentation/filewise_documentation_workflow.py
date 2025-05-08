@@ -23,21 +23,17 @@ PYTHON_EXTENSIONS = {'.py', '.pyx', '.pyi', '.ipynb'}
 JAVASCRIPT_EXTENSIONS = {'.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs'}
 
 
-def update_doc_status(status_table, cognito_user_id, timestamp, update_dict):
+def update_doc_status(status_table, cognito_user_id, update_dict):
     """
     Updates the documentation status in DynamoDB.
     
     Args:
         status_table: DynamoDB table object 
         cognito_user_id: User ID (COGNITO_USER_ID)
-        timestamp: Timestamp for the job (CREATION_TIME)
         update_dict: Dictionary of attributes to update
     """
     try:
-        # Ensure timestamp is an integer
-        timestamp_value = int(timestamp) if isinstance(timestamp, str) else timestamp
-        
-        logger.info(f"Updating DynamoDB with key: COGNITO_USER_ID={cognito_user_id}, CREATION_TIME={timestamp_value}")
+        logger.info(f"Updating DynamoDB with key: COGNITO_USER_ID={cognito_user_id}")
         
         # Build the update expression
         update_expression = "SET updatedAt = :updatedAt"
@@ -45,20 +41,36 @@ def update_doc_status(status_table, cognito_user_id, timestamp, update_dict):
             ":updatedAt": datetime.utcnow().isoformat() + 'Z'
         }
         
+        # Define expression attribute names for special characters
+        expression_names = {}
+        
         # Add each update item to the expression
         for key, value in update_dict.items():
-            update_expression += f", {key} = :{key.replace('.', '_')}"
-            expression_values[f":{key.replace('.', '_')}"] = value
+            # Check if the key contains special characters
+            if any(c in key for c in ['.', '&', '-', '#']):
+                # Create a safe attribute name
+                safe_key = f"#{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"
+                update_expression += f", {safe_key} = :{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"
+                expression_names[safe_key] = key
+                expression_values[f":{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"] = value
+            else:
+                update_expression += f", {key} = :{key}"
+                expression_values[f":{key}"] = value
         
         # Update the record
-        status_table.update_item(
-            Key={
-                'COGNITO_USER_ID': cognito_user_id,
-                'CREATION_TIME': timestamp_value
+        update_params = {
+            "Key": {
+                'COGNITO_USER_ID': cognito_user_id
             },
-            UpdateExpression=update_expression,
-            ExpressionAttributeValues=expression_values
-        )
+            "UpdateExpression": update_expression,
+            "ExpressionAttributeValues": expression_values
+        }
+        
+        # Add expression attribute names if any
+        if expression_names:
+            update_params["ExpressionAttributeNames"] = expression_names
+            
+        status_table.update_item(**update_params)
         logger.info(f"Updated documentation status for {cognito_user_id}: {update_dict}")
     except Exception as e:
         logger.error(f"Error updating documentation status: {e}", exc_info=True)
@@ -456,6 +468,82 @@ def fallback_relevance_based_modules(driver, max_total_files=40):
         return []
 
 
+def calculate_max_files_limit(driver, language_type=None):
+    """
+    Calculate the maximum number of files to document based on codebase size and language.
+    
+    Args:
+        driver: Neo4j driver instance
+        language_type: 'python', 'javascript', or None (will be detected if None)
+    
+    Returns:
+        int: Maximum number of files to document
+    """
+    # If language_type is not provided, detect it
+    if not language_type:
+        language_type = get_language_type()
+    
+    # Query the total number of modules in the codebase
+    total_modules = 0
+    try:
+        with driver.session() as session:
+            query = """
+            MATCH (m:MODULE)
+            WHERE m.file_path IS NOT NULL
+            RETURN count(m) as total
+            """
+            result = session.run(query)
+            record = result.single()
+            if record:
+                total_modules = record["total"]
+                
+        logger.info(f"Found {total_modules} total modules in the codebase")
+    except Exception as e:
+        logger.error(f"Error counting modules: {e}")
+        # If we can't get the count, assume a medium-sized codebase
+        total_modules = 200
+        logger.warning(f"Using default module count of {total_modules}")
+    
+    # Set language-specific limits
+    if language_type == 'javascript':
+        # JavaScript/TypeScript limits
+        min_limit = 15
+        max_limit = 40
+        logger.info(f"Using JavaScript/TypeScript limits: min={min_limit}, max={max_limit}")
+    else:
+        # Python limits
+        min_limit = 10
+        max_limit = 35
+        logger.info(f"Using Python limits: min={min_limit}, max={max_limit}")
+    
+    # Calculate scaled limit based on codebase size
+    # Small codebases (< 100 files): use closer to min_limit
+    # Large codebases (> 500 files): use closer to max_limit
+    if total_modules < 100:
+        # Small codebase - scale linearly from min_limit to min_limit + (max_limit-min_limit)/3
+        scale_factor = total_modules / 100
+        file_limit = min_limit + scale_factor * (max_limit - min_limit) / 3
+        logger.info(f"Small codebase ({total_modules} files): scaling towards minimum")
+    elif total_modules < 500:
+        # Medium codebase - scale linearly from min_limit + (max_limit-min_limit)/3 to max_limit - (max_limit-min_limit)/4
+        scale_factor = (total_modules - 100) / 400
+        file_limit = min_limit + (max_limit - min_limit) / 3 + scale_factor * (max_limit - min_limit) * 0.5
+        logger.info(f"Medium codebase ({total_modules} files): scaling proportionally")
+    else:
+        # Large codebase - scale slightly based on size, but stay close to max_limit
+        # For very large codebases, use the max_limit
+        scale_factor = min(1.0, (total_modules - 500) / 1500)
+        file_limit = max_limit - (max_limit - min_limit) / 4 + scale_factor * (max_limit - min_limit) / 4
+        logger.info(f"Large codebase ({total_modules} files): scaling towards maximum")
+    
+    # Round to nearest integer and enforce limits
+    file_limit = int(round(file_limit))
+    file_limit = max(min_limit, min(max_limit, file_limit))
+    
+    logger.info(f"Calculated file limit: {file_limit} files (based on {total_modules} total files and {language_type} language)")
+    return file_limit
+
+
 def main():
     # Initialize env variables
     load_dotenv()
@@ -489,25 +577,17 @@ def main():
     # Documentation status tracking parameters
     doc_status_timestamp = os.getenv("DOC_STATUS_TIMESTAMP")
     if doc_status_timestamp:
-        try:
-            doc_status_timestamp = int(doc_status_timestamp)
-            logger.info(f"Using DOC_STATUS_TIMESTAMP: {doc_status_timestamp} (type: {type(doc_status_timestamp).__name__})")
-        except ValueError:
-            logger.warning(f"Invalid DOC_STATUS_TIMESTAMP: {doc_status_timestamp}, will not track documentation status")
-            doc_status_timestamp = None
-    else:
-        logger.warning("DOC_STATUS_TIMESTAMP environment variable not set - status tracking will be disabled")
-        doc_status_timestamp = None
+        logger.warning(f"DOC_STATUS_TIMESTAMP is set ({doc_status_timestamp}) but is no longer used")
     
-    # Setup DynamoDB for status tracking if timestamp is available
+    # Setup DynamoDB for status tracking
     status_table = None
-    if doc_status_timestamp and cognito_user_id:
+    if cognito_user_id:
         try:
             dynamodb = boto3.resource('dynamodb')
             status_table = dynamodb.Table("docsWorkflowStatus")
             
             # Update status to PROCESSING for filewise stage
-            update_doc_status(status_table, cognito_user_id, doc_status_timestamp, {
+            update_doc_status(status_table, cognito_user_id, {
                 'filewiseStatus': 'PROCESSING'
             })
         except Exception as e:
@@ -569,9 +649,10 @@ def main():
 
     logger.info("Beginning parallel documentation generation with file clustering...")
 
-    # Maximum number of files to document
-    max_total_files = 40
-    logger.info(f"Setting maximum number of files to document to {max_total_files}")
+    # Calculate maximum number of files to document based on codebase size and language
+    language_type = get_language_type()
+    max_total_files = calculate_max_files_limit(driver, language_type)
+    logger.info(f"Setting maximum number of files to document to {max_total_files} based on codebase size and language")
 
     # Get modules organized by clusters - each cluster becomes a layer
     all_layers = get_clustered_modules(driver, max_total_files=max_total_files)
@@ -579,8 +660,8 @@ def main():
 
     # Count the total number of files to be processed and update status if available
     total_files_to_process = sum(len(layer) for layer in all_layers)
-    if status_table and doc_status_timestamp:
-        update_doc_status(status_table, cognito_user_id, doc_status_timestamp, {
+    if status_table and cognito_user_id:
+        update_doc_status(status_table, cognito_user_id, {
             'targetFilewiseDocGenFileCount': total_files_to_process
         })
         logger.info(f"Updated target file count in DynamoDB: {total_files_to_process}")
@@ -645,8 +726,8 @@ def main():
                     processed_count += 1
                     
                     # Update status in DynamoDB every 5 files
-                    if status_table and doc_status_timestamp and processed_count % 5 == 0:
-                        update_doc_status(status_table, cognito_user_id, doc_status_timestamp, {
+                    if status_table and cognito_user_id and processed_count % 5 == 0:
+                        update_doc_status(status_table, cognito_user_id, {
                             'generatedFilewiseFileCount': processed_count
                         })
                         logger.info(f"Updated processed file count in DynamoDB: {processed_count}")
@@ -657,15 +738,15 @@ def main():
         logger.info(f"Total files processed so far: {len(processed_files)}")
         
         # Update status in DynamoDB after each layer
-        if status_table and doc_status_timestamp:
-            update_doc_status(status_table, cognito_user_id, doc_status_timestamp, {
+        if status_table and cognito_user_id:
+            update_doc_status(status_table, cognito_user_id, {
                 'generatedFilewiseFileCount': processed_count
             })
             logger.info(f"Updated processed file count in DynamoDB after layer {layer_idx+1}: {processed_count}")
 
     # Final update for processed file count
-    if status_table and doc_status_timestamp:
-        update_doc_status(status_table, cognito_user_id, doc_status_timestamp, {
+    if status_table and cognito_user_id:
+        update_doc_status(status_table, cognito_user_id, {
             'generatedFilewiseFileCount': processed_count
         })
         logger.info(f"Final update of processed file count in DynamoDB: {processed_count}")
@@ -680,13 +761,13 @@ def main():
     logger.info("Indexing Filewise Documentation")
     
     # Update status to COMPLETED for filewise stage
-    if status_table and doc_status_timestamp:
+    if status_table and cognito_user_id:
         filewise_status = 'COMPLETED'
         if len(processed_files) < total_files_to_process * 0.7:  # Less than 70% completed
             filewise_status = 'PARTIAL'
             logger.warning(f"Only {len(processed_files)}/{total_files_to_process} files were processed. Marking as PARTIAL.")
             
-        update_doc_status(status_table, cognito_user_id, doc_status_timestamp, {
+        update_doc_status(status_table, cognito_user_id, {
             'filewiseStatus': filewise_status
         })
         logger.info(f"Updated filewise status to {filewise_status} in DynamoDB")
@@ -724,12 +805,16 @@ def main():
                 {'name': 'PINECONE_ENV', 'value': os.getenv("PINECONE_ENV", "")},
                 {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
                 {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET_NAME", "")},
-                {'name': 'COGNITO_USER_ID', 'value': os.getenv("COGNITO_USER_ID", "")}
+                {'name': 'COGNITO_USER_ID', 'value': cognito_user_id}
             ]
             
             # Add timestamp for status tracking if available
-            if doc_status_timestamp:
-                env_vars.append({'name': 'DOC_STATUS_TIMESTAMP', 'value': str(doc_status_timestamp)})
+            if cognito_user_id:
+                env_vars.append({'name': 'COGNITO_USER_ID', 'value': cognito_user_id})
+                
+            # Add provider if it's specified
+            if provider:
+                env_vars.append({'name': 'PROVIDER', 'value': provider})
                 
             ecs_client.run_task(
                 cluster=cluster_name,
@@ -762,8 +847,8 @@ def main():
         logger.warning("Continuing without high-level documentation generation")
         
         # Update status to FAILED if the Fargate task didn't trigger
-        if status_table and doc_status_timestamp:
-            update_doc_status(status_table, cognito_user_id, doc_status_timestamp, {
+        if status_table and cognito_user_id:
+            update_doc_status(status_table, cognito_user_id, {
                 'error': f"Error triggering high-level documentation: {str(task_error)}"
             })
     # ----- End Triggering Fargate Task -----

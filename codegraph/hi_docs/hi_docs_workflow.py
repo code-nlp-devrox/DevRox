@@ -35,14 +35,13 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-def update_doc_status(status_table, cognito_user_id, timestamp, update_dict):
+def update_doc_status(status_table, cognito_user_id, update_dict):
     """
     Updates the documentation status in DynamoDB.
     
     Args:
         status_table: DynamoDB table object 
         cognito_user_id: User ID (COGNITO_USER_ID)
-        timestamp: Timestamp for the job (CREATION_TIME)
         update_dict: Dictionary of attributes to update
     """
     try:
@@ -52,20 +51,36 @@ def update_doc_status(status_table, cognito_user_id, timestamp, update_dict):
             ":updatedAt": datetime.utcnow().isoformat() + 'Z'
         }
         
+        # Define expression attribute names for special characters
+        expression_names = {}
+        
         # Add each update item to the expression
         for key, value in update_dict.items():
-            update_expression += f", {key} = :{key.replace('.', '_')}"
-            expression_values[f":{key.replace('.', '_')}"] = value
+            # Check if the key contains special characters
+            if any(c in key for c in ['.', '&', '-', '#']):
+                # Create a safe attribute name
+                safe_key = f"#{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"
+                update_expression += f", {safe_key} = :{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"
+                expression_names[safe_key] = key
+                expression_values[f":{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"] = value
+            else:
+                update_expression += f", {key} = :{key}"
+                expression_values[f":{key}"] = value
         
         # Update the record
-        status_table.update_item(
-            Key={
-                'COGNITO_USER_ID': cognito_user_id,
-                'CREATION_TIME': timestamp
+        update_params = {
+            "Key": {
+                'COGNITO_USER_ID': cognito_user_id
             },
-            UpdateExpression=update_expression,
-            ExpressionAttributeValues=expression_values
-        )
+            "UpdateExpression": update_expression,
+            "ExpressionAttributeValues": expression_values
+        }
+        
+        # Add expression attribute names if any
+        if expression_names:
+            update_params["ExpressionAttributeNames"] = expression_names
+            
+        status_table.update_item(**update_params)
         logger.info(f"Updated documentation status for {cognito_user_id}: {update_dict}")
     except Exception as e:
         logger.error(f"Error updating documentation status: {e}", exc_info=True)
@@ -134,23 +149,20 @@ class DocumentationWorkflow:
         self.doc_status_timestamp = os.getenv("DOC_STATUS_TIMESTAMP")
         self.status_table = None
         
-        # Convert timestamp to integer if provided
-        if self.doc_status_timestamp:
+        # Setup DynamoDB for status tracking
+        if self.cognito_user_id:
             try:
-                self.doc_status_timestamp = int(self.doc_status_timestamp)
-                
                 # Initialize DynamoDB status table
                 dynamodb = boto3.resource('dynamodb')
                 self.status_table = dynamodb.Table("docsWorkflowStatus")
                 
                 # Update status to PROCESSING for overall stage
-                update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
-                    'overallStatus': 'PROCESSING'
+                update_doc_status(self.status_table, self.cognito_user_id, {
+                    'overallDocsStatus': 'PROCESSING'
                 })
                 logger.info(f"Updated overall documentation status to PROCESSING")
-            except (ValueError, Exception) as e:
+            except Exception as e:
                 logger.error(f"Error setting up documentation status tracking: {e}")
-                self.doc_status_timestamp = None
                 self.status_table = None
         
         # Set language information
@@ -766,9 +778,9 @@ Create a complete, enhanced documentation that merges these sources, organizing 
                 logger.error("Main documentation workflow failed to return a state")
                 
                 # Update status to FAILED
-                if self.status_table and self.doc_status_timestamp:
-                    update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
-                        'overallStatus': 'FAILED',
+                if self.status_table and self.cognito_user_id:
+                    update_doc_status(self.status_table, self.cognito_user_id, {
+                        'overallDocsStatus': 'FAILED',
                         'error': 'Main documentation workflow failed to return a state'
                     })
                 
@@ -801,9 +813,9 @@ Create a complete, enhanced documentation that merges these sources, organizing 
                 logger.error(f"Error saving enhanced report: {e}")
             
             # Update status to COMPLETED for overall stage
-            if self.status_table and self.doc_status_timestamp:
-                update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
-                    'overallStatus': 'COMPLETED'
+            if self.status_table and self.cognito_user_id:
+                update_doc_status(self.status_table, self.cognito_user_id, {
+                    'overallDocsStatus': 'COMPLETED'
                 })
                 logger.info("Updated overall documentation status to COMPLETED")
             
@@ -819,8 +831,8 @@ Create a complete, enhanced documentation that merges these sources, organizing 
                 logger.error(f"Error triggering topicwise documentation: {e}")
                 
                 # Update error status but don't change overall status (it was still completed)
-                if self.status_table and self.doc_status_timestamp:
-                    update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
+                if self.status_table and self.cognito_user_id:
+                    update_doc_status(self.status_table, self.cognito_user_id, {
                         'error': f"Error triggering topicwise documentation: {str(e)}"
                     })
             
@@ -832,9 +844,9 @@ Create a complete, enhanced documentation that merges these sources, organizing 
             logger.error(f"Traceback: {traceback.format_exc()}")
             
             # Update status to FAILED
-            if self.status_table and self.doc_status_timestamp:
-                update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
-                    'overallStatus': 'FAILED',
+            if self.status_table and self.cognito_user_id:
+                update_doc_status(self.status_table, self.cognito_user_id, {
+                    'overallDocsStatus': 'FAILED',
                     'error': f"Error during documentation workflow: {str(e)}"
                 })
                 logger.info("Updated overall documentation status to FAILED")
@@ -860,8 +872,8 @@ def trigger_topicwise_documentation(repo_name, repo_owner, provider=None):
     """
     logger.info("Triggering topicwise documentation Fargate task")
     
-    # Get status tracking timestamp if available
-    doc_status_timestamp = os.getenv("DOC_STATUS_TIMESTAMP")
+    # Get cognito user ID for status tracking
+    cognito_user_id = os.getenv("COGNITO_USER_ID", "")
     
     ecs_client = boto3.client('ecs')
     try:
@@ -880,12 +892,8 @@ def trigger_topicwise_documentation(repo_name, repo_owner, provider=None):
             {'name': 'PINECONE_ENV', 'value': os.getenv("PINECONE_ENV", "")},
             {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
             {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET_NAME", "")},
-            {'name': 'COGNITO_USER_ID', 'value': os.getenv("COGNITO_USER_ID", "")}
+            {'name': 'COGNITO_USER_ID', 'value': cognito_user_id}
         ]
-        
-        # Add timestamp for status tracking if available
-        if doc_status_timestamp:
-            env_vars.append({'name': 'DOC_STATUS_TIMESTAMP', 'value': str(doc_status_timestamp)})
             
         # Add provider if it's specified
         if provider:
@@ -915,17 +923,16 @@ def trigger_topicwise_documentation(repo_name, repo_owner, provider=None):
         )
         logger.info("Topicwise documentation Fargate task triggered successfully.")
         
-        # Update topic&subtopicStatus to PROCESSING if status tracking is enabled
-        cognito_user_id = os.getenv("COGNITO_USER_ID", "")
-        if doc_status_timestamp and cognito_user_id:
+        # Update topicAndSubtopicStatus to PROCESSING if status tracking is enabled
+        if cognito_user_id:
             try:
                 # Initialize DynamoDB status table
                 dynamodb = boto3.resource('dynamodb')
                 status_table = dynamodb.Table("docsWorkflowStatus")
                 
                 # Update status to PROCESSING for topic&subtopic stage
-                update_doc_status(status_table, cognito_user_id, int(doc_status_timestamp), {
-                    'topic&subtopicStatus': 'PROCESSING'
+                update_doc_status(status_table, cognito_user_id, {
+                    'topicAndSubtopicStatus': 'PROCESSING'
                 })
                 logger.info("Updated topic & subtopic documentation status to PROCESSING")
             except Exception as e:

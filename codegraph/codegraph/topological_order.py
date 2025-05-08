@@ -1190,7 +1190,7 @@ class CodeEmbeddingClusterer:
         
         return best_n
     
-    def get_key_files_per_cluster(self, n_base=3, scaling_factor=0.2, min_total_files=20, 
+    def get_key_files_per_cluster(self, n_base=3, scaling_factor=0.2, min_total_files=None, 
                                 relevance_threshold=0.8, low_score_threshold=0.05) -> Dict[int, List[Tuple[str, float]]]:
         """
         Identify key files in each cluster based on relevance scores.
@@ -1204,7 +1204,7 @@ class CodeEmbeddingClusterer:
         Args:
             n_base: Minimum number of files to select from each cluster
             scaling_factor: Scaling factor for relevance-based selection
-            min_total_files: Minimum total files to select across all clusters
+            min_total_files: Minimum total files to select across all clusters (if None, will be determined automatically)
             relevance_threshold: Threshold to determine high-relevance clusters (top percentile)
             low_score_threshold: Threshold below which clusters are considered low relevance
             
@@ -1224,6 +1224,14 @@ class CodeEmbeddingClusterer:
             
         # Check total number of files in the codebase
         total_files_in_clusters = sum(len(files) for files in clusters.values())
+        
+        # Calculate appropriate file limits based on language and codebase size
+        language_type = self._detect_graph_type()
+        
+        # Calculate min_total_files dynamically if not provided
+        if min_total_files is None:
+            min_total_files = self._calculate_dynamic_file_limit(total_files_in_clusters, language_type)
+            logger.info(f"Calculated dynamic file limit: {min_total_files} files based on codebase size and language")
         
         # If the codebase has fewer files than min_total_files, select all files
         if total_files_in_clusters <= min_total_files:
@@ -1245,7 +1253,6 @@ class CodeEmbeddingClusterer:
             # Higher base values for JavaScript codebases
             n_base = max(5, n_base)  # At least 5 files per cluster (vs 3 for Python)
             scaling_factor = scaling_factor * 1.5  # 50% higher scaling factor
-            min_total_files = int(min_total_files * 1.5)  # 50% more minimum files
             # Lower threshold means more clusters considered high-relevance
             relevance_threshold = relevance_threshold * 0.9  # 10% lower threshold
             logger.info(f"Using JavaScript-specific parameters: n_base={n_base}, scaling_factor={scaling_factor}, "
@@ -1598,6 +1605,60 @@ class CodeEmbeddingClusterer:
             
         return key_files
     
+    def _calculate_dynamic_file_limit(self, total_files, language_type=None):
+        """
+        Calculate a dynamic file limit based on codebase size and language type.
+        
+        Args:
+            total_files: Total number of files in the codebase
+            language_type: 'python', 'javascript', or None (will be detected if None)
+            
+        Returns:
+            int: Calculated file limit
+        """
+        # If language_type is not provided, detect it
+        if not language_type:
+            language_type = self._detect_graph_type()
+        
+        # Set language-specific limits
+        if language_type == 'javascript':
+            # JavaScript/TypeScript limits
+            min_limit = 15
+            max_limit = 40
+            logger.info(f"Using JavaScript/TypeScript limits: min={min_limit}, max={max_limit}")
+        else:
+            # Python limits
+            min_limit = 10
+            max_limit = 35
+            logger.info(f"Using Python limits: min={min_limit}, max={max_limit}")
+        
+        # Calculate scaled limit based on codebase size
+        # Small codebases (< 100 files): use closer to min_limit
+        # Large codebases (> 500 files): use closer to max_limit
+        if total_files < 100:
+            # Small codebase - scale linearly from min_limit to min_limit + (max_limit-min_limit)/3
+            scale_factor = total_files / 100
+            file_limit = min_limit + scale_factor * (max_limit - min_limit) / 3
+            logger.info(f"Small codebase ({total_files} files): scaling towards minimum")
+        elif total_files < 500:
+            # Medium codebase - scale linearly from min_limit + (max_limit-min_limit)/3 to max_limit - (max_limit-min_limit)/4
+            scale_factor = (total_files - 100) / 400
+            file_limit = min_limit + (max_limit - min_limit) / 3 + scale_factor * (max_limit - min_limit) * 0.5
+            logger.info(f"Medium codebase ({total_files} files): scaling proportionally")
+        else:
+            # Large codebase - scale slightly based on size, but stay close to max_limit
+            # For very large codebases, use the max_limit
+            scale_factor = min(1.0, (total_files - 500) / 1500)
+            file_limit = max_limit - (max_limit - min_limit) / 4 + scale_factor * (max_limit - min_limit) / 4
+            logger.info(f"Large codebase ({total_files} files): scaling towards maximum")
+        
+        # Round to nearest integer and enforce limits
+        file_limit = int(round(file_limit))
+        file_limit = max(min_limit, min(max_limit, file_limit))
+        
+        logger.info(f"Calculated file limit: {file_limit} files (based on {total_files} total files and {language_type} language)")
+        return file_limit
+
     def cluster_files(self) -> Dict[int, List[str]]:
         """
         Clusters files into groups based on their embeddings.

@@ -24,9 +24,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_LLM_PROVIDER = os.getenv("DEFAULT_LLM_PROVIDER", "anthropic").lower()
 
 # Default LLM configuration for Anthropic Claude
-DEFAULT_CLAUDE_MODEL = "claude-3-5-sonnet-20240620"
-CLAUDE_SMALL_MODEL = "claude-3-7-sonnet-20250219"
-CLAUDE_LARGE_MODEL = "claude-3-7-sonnet-20250219"
+DEFAULT_CLAUDE_MODEL = "claude-3-5-haiku-latest"
+CLAUDE_SMALL_MODEL = "claude-3-5-haiku-latest"
+CLAUDE_LARGE_MODEL = "claude-3-7-sonnet-latest"
 DEFAULT_CLAUDE_TEMPERATURE = 0
 DEFAULT_CLAUDE_MAX_TOKENS = 8000
 
@@ -40,9 +40,9 @@ DEFAULT_OPENAI_TIMEOUT = None
 DEFAULT_OPENAI_MAX_RETRIES = 2
 
 # Default LLM configuration for Google Gemini
-DEFAULT_GEMINI_MODEL = "gemini-2.0-flash-001"
-GEMINI_SMALL_MODEL = "gemini-2.5-pro-preview-03-25"
-GEMINI_LARGE_MODEL = "gemini-2.5-flash-preview-04-17"
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash-preview-04-17"
+GEMINI_SMALL_MODEL = "gemini-2.5-flash-preview-04-17"
+GEMINI_LARGE_MODEL = "gemini-2.5-pro-preview-05-06"
 DEFAULT_GEMINI_TEMPERATURE = 0
 DEFAULT_GEMINI_MAX_TOKENS = None
 DEFAULT_GEMINI_TIMEOUT = None

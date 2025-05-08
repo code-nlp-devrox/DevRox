@@ -42,40 +42,52 @@ COGNITO_USER_ID = os.getenv("COGNITO_USER_ID", "")
 s3_prefix = f"{COGNITO_USER_ID}/{REPO_OWNER}/{REPO_NAME}/topicwise/"
 
 
-def update_doc_status(status_table, cognito_user_id, timestamp, update_dict):
+def update_doc_status(status_table, cognito_user_id, update_dict):
     """
     Updates the documentation status in DynamoDB.
     
     Args:
         status_table: DynamoDB table object 
         cognito_user_id: User ID (COGNITO_USER_ID)
-        timestamp: Timestamp for the job (CREATION_TIME)
         update_dict: Dictionary of attributes to update
     """
     try:
-        # Ensure timestamp is an integer
-        timestamp_value = int(timestamp) if isinstance(timestamp, str) else timestamp
-        
         # Build the update expression
         update_expression = "SET updatedAt = :updatedAt"
         expression_values = {
             ":updatedAt": datetime.utcnow().isoformat() + 'Z'
         }
         
+        # Define expression attribute names for special characters
+        expression_names = {}
+        
         # Add each update item to the expression
         for key, value in update_dict.items():
-            update_expression += f", {key} = :{key.replace('.', '_')}"
-            expression_values[f":{key.replace('.', '_')}"] = value
+            # Check if the key contains special characters
+            if any(c in key for c in ['.', '&', '-', '#']):
+                # Create a safe attribute name
+                safe_key = f"#{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"
+                update_expression += f", {safe_key} = :{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"
+                expression_names[safe_key] = key
+                expression_values[f":{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"] = value
+            else:
+                update_expression += f", {key} = :{key}"
+                expression_values[f":{key}"] = value
         
         # Update the record
-        status_table.update_item(
-            Key={
-                'COGNITO_USER_ID': cognito_user_id,
-                'CREATION_TIME': timestamp_value
+        update_params = {
+            "Key": {
+                'COGNITO_USER_ID': cognito_user_id
             },
-            UpdateExpression=update_expression,
-            ExpressionAttributeValues=expression_values
-        )
+            "UpdateExpression": update_expression,
+            "ExpressionAttributeValues": expression_values
+        }
+        
+        # Add expression attribute names if any
+        if expression_names:
+            update_params["ExpressionAttributeNames"] = expression_names
+            
+        status_table.update_item(**update_params)
         logger.info(f"Updated documentation status for {cognito_user_id}: {update_dict}")
     except Exception as e:
         logger.error(f"Error updating documentation status: {e}", exc_info=True)
@@ -395,7 +407,8 @@ class TopicDocumentationWorkflow:
         # Initialize state variables
         self.topics = []
         self.topics_with_files = []  # Store topics for use in interview methods
-        self.max_parallel_interviews = 2
+        self.max_parallel_interviews = 2  # Maximum parallel interviews
+        self.max_parallel_topics = 2  # Maximum parallel topic processing
         self.overall_summary = ""
         
         # Load templates for analysts
@@ -406,23 +419,20 @@ class TopicDocumentationWorkflow:
         self.doc_status_timestamp = os.getenv("DOC_STATUS_TIMESTAMP")
         self.status_table = None
         
-        # Convert timestamp to integer if provided
-        if self.doc_status_timestamp:
+        # Check if we should use DynamoDB status tracking
+        if self.cognito_user_id:
             try:
-                self.doc_status_timestamp = int(self.doc_status_timestamp)
-                
                 # Initialize DynamoDB status table
                 dynamodb = boto3.resource('dynamodb')
                 self.status_table = dynamodb.Table("docsWorkflowStatus")
                 
                 # Update status to PROCESSING for topic & subtopic stage
-                update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
-                    'topic&subtopicStatus': 'PROCESSING'
+                update_doc_status(self.status_table, self.cognito_user_id, {
+                    'topicAndSubtopicStatus': 'PROCESSING'
                 })
                 logger.info(f"Updated topic & subtopic documentation status to PROCESSING")
-            except (ValueError, Exception) as e:
+            except Exception as e:
                 logger.error(f"Error setting up documentation status tracking: {e}")
-                self.doc_status_timestamp = None
                 self.status_table = None
         
         # Log initialization time
@@ -1054,9 +1064,9 @@ alwaysApply: true
             return
         
         # Set zipSaved status to PROCESSING
-        if self.status_table and self.doc_status_timestamp and self.cognito_user_id:
+        if self.status_table and self.cognito_user_id:
             try:
-                update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
+                update_doc_status(self.status_table, self.cognito_user_id, {
                     'zipSaved': 'PROCESSING'
                 })
                 logger.info("Updated zipSaved status to PROCESSING")
@@ -1085,9 +1095,9 @@ alwaysApply: true
             if not objects:
                 logger.warning(f"No objects found at s3://{s3_bucket}/{source_prefix}")
                 # Set zipSaved status to FAILED
-                if self.status_table and self.doc_status_timestamp and self.cognito_user_id:
+                if self.status_table and self.cognito_user_id:
                     try:
-                        update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
+                        update_doc_status(self.status_table, self.cognito_user_id, {
                             'zipSaved': 'FAILED',
                             'error': 'No documentation files found to zip'
                         })
@@ -1130,21 +1140,23 @@ alwaysApply: true
                 logger.info(f"Successfully created rules.zip with {len(objects)} files")
                 
                 # Set zipSaved status to COMPLETED
-                if self.status_table and self.doc_status_timestamp and self.cognito_user_id:
+                if self.status_table and self.cognito_user_id:
                     try:
-                        update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
-                            'zipSaved': 'COMPLETED'
+                        update_doc_status(self.status_table, self.cognito_user_id, {
+                            'zipSaved': 'COMPLETED',
+                            'docGenJobStatus': 'COMPLETED'  # Also update the overall job status to COMPLETED
                         })
                         logger.info("Updated zipSaved status to COMPLETED")
+                        logger.info("Updated docGenJobStatus to COMPLETED")
                     except Exception as e:
                         logger.error(f"Error updating zipSaved status to COMPLETED: {e}")
         
         except Exception as e:
             logger.error(f"Error creating rules.zip: {str(e)}", exc_info=True)
             # Set zipSaved status to FAILED
-            if self.status_table and self.doc_status_timestamp and self.cognito_user_id:
+            if self.status_table and self.cognito_user_id:
                 try:
-                    update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
+                    update_doc_status(self.status_table, self.cognito_user_id, {
                         'zipSaved': 'FAILED',
                         'error': f"Error creating zip file: {str(e)}"
                     })
@@ -1161,9 +1173,9 @@ alwaysApply: true
                 logger.error("Failed to load nested summary. Exiting.")
                 
                 # Update status to FAILED
-                if self.status_table and self.doc_status_timestamp:
-                    update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
-                        'topic&subtopicStatus': 'FAILED',
+                if self.status_table and self.cognito_user_id:
+                    update_doc_status(self.status_table, self.cognito_user_id, {
+                        'topicAndSubtopicStatus': 'FAILED',
                         'error': 'Failed to load nested summary.'
                     })
                 return
@@ -1261,16 +1273,31 @@ alwaysApply: true
             
             logger.info(f"Prepared {len(self.topics_with_files)} topics and subtopics for documentation")
 
-            # Process each topic and its subtopics
-            for topic in self.topics:
-                self.process_topic(topic, self.overall_summary)
+            # Process topics in parallel (2 at a time)
+            logger.info(f"Processing topics in parallel with {self.max_parallel_topics} workers")
+            with ThreadPoolExecutor(max_workers=self.max_parallel_topics) as executor:
+                # Create a list to store futures
+                futures = []
+                
+                # Submit each topic for processing
+                for topic in self.topics:
+                    future = executor.submit(self.process_topic, topic, self.overall_summary)
+                    futures.append((future, topic.get("topic", "Unknown Topic")))
+                
+                # Process results as they complete
+                for future, topic_name in futures:
+                    try:
+                        future.result()  # Wait for the topic to be processed
+                        logger.info(f"Completed processing for topic: {topic_name}")
+                    except Exception as e:
+                        logger.error(f"Error processing topic {topic_name}: {str(e)}", exc_info=True)
                 
             logger.info("Documentation generation workflow completed")
             
             # Update status to COMPLETED
-            if self.status_table and self.doc_status_timestamp:
-                update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
-                    'topic&subtopicStatus': 'COMPLETED',
+            if self.status_table and self.cognito_user_id:
+                update_doc_status(self.status_table, self.cognito_user_id, {
+                    'topicAndSubtopicStatus': 'COMPLETED',
                     'docGenJobStatus': 'COMPLETED'  # Mark the entire job as complete
                 })
                 logger.info("Updated topic & subtopic documentation status to COMPLETED")
@@ -1280,9 +1307,9 @@ alwaysApply: true
             logger.error(f"Error in documentation workflow: {str(e)}", exc_info=True)
             
             # Update status to FAILED
-            if self.status_table and self.doc_status_timestamp:
-                update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
-                    'topic&subtopicStatus': 'FAILED',
+            if self.status_table and self.cognito_user_id:
+                update_doc_status(self.status_table, self.cognito_user_id, {
+                    'topicAndSubtopicStatus': 'FAILED',
                     'error': f"Error in topic & subtopic documentation workflow: {str(e)}"
                 })
                 logger.info("Updated topic & subtopic documentation status to FAILED")
