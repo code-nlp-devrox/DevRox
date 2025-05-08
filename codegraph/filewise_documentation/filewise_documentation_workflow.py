@@ -29,8 +29,8 @@ def update_doc_status(status_table, cognito_user_id, timestamp, update_dict):
     
     Args:
         status_table: DynamoDB table object 
-        cognito_user_id: User ID (PK)
-        timestamp: Timestamp for the job (SK)
+        cognito_user_id: User ID (COGNITION_USER_ID)
+        timestamp: Timestamp for the job (CREATION_TIME)
         update_dict: Dictionary of attributes to update
     """
     try:
@@ -48,8 +48,8 @@ def update_doc_status(status_table, cognito_user_id, timestamp, update_dict):
         # Update the record
         status_table.update_item(
             Key={
-                'PK': cognito_user_id,
-                'SK': timestamp
+                'COGNITION_USER_ID': cognito_user_id,
+                'CREATION_TIME': timestamp
             },
             UpdateExpression=update_expression,
             ExpressionAttributeValues=expression_values

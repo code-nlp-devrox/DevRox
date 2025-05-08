@@ -354,8 +354,49 @@ def lambda_handler(event, context):
                 parser=parser
             )
 
-        result = processor.process()
-
+        try:
+            result_obj = processor.process()
+        except Exception as github_error:
+            # Check if it's a 404 error (repository not found)
+            error_msg = str(github_error)
+            if "404" in error_msg:
+                logger.error(f"GitHub repository not found: {repository}")
+                return {
+                    'statusCode': 404,
+                    'body': json.dumps({
+                        'success': False,
+                        'error': f"GitHub repository not found: {repository}. Please check that the repository exists and you have access to it."
+                    })
+                }
+            else:
+                # Re-raise for the outer exception handler
+                raise
+        
+        # Convert result object to dictionary - ensure we have a proper dictionary
+        result = {
+            'success': False,
+            'symbols_indexed': 0,
+            'execution_time_seconds': 0,
+            'error': '',
+            'validation': {}
+        }
+        
+        # Copy attributes from result_obj to dictionary safely
+        if hasattr(result_obj, 'success'):
+            result['success'] = result_obj.success
+            
+        if hasattr(result_obj, 'symbols_indexed'):
+            result['symbols_indexed'] = result_obj.symbols_indexed
+            
+        if hasattr(result_obj, 'execution_time_seconds'):
+            result['execution_time_seconds'] = result_obj.execution_time_seconds
+            
+        if hasattr(result_obj, 'error'):
+            result['error'] = result_obj.error
+            
+        if hasattr(result_obj, 'validation') and result_obj.validation is not None:
+            result['validation'] = result_obj.validation
+        
         # Add Lambda execution info
         end_time = time.time()
         execution_time = end_time - start_time
@@ -375,22 +416,31 @@ def lambda_handler(event, context):
                 status_table = dynamodb.Table("docsWorkflowStatus")
                 timestamp = int(time.time() * 1000)  # Current time in milliseconds
                 
+                # Verify cognito_user_id exists and is not empty
+                if not cognito_user_id or cognito_user_id.strip() == '':
+                    logger.error("Missing or empty cognito_user_id - cannot create status record")
+                    raise ValueError("Missing cognito_user_id")
+                
                 # Count total repo files for tracking progress
                 total_files = 0
-                with GraphDatabase.driver(os.environ.get('NEO4J_URI'), 
-                                          auth=(os.environ.get('NEO4J_USER'), 
-                                                os.environ.get('NEO4J_PASSWORD'))) as driver:
-                    with driver.session() as session:
-                        result = session.run("MATCH (m:MODULE) WHERE m.file_path IS NOT NULL RETURN count(m) AS count")
-                        record = result.single()
-                        if record:
-                            total_files = record["count"]
+                try:
+                    with GraphDatabase.driver(os.environ.get('NEO4J_URI'), 
+                                              auth=(os.environ.get('NEO4J_USER'), 
+                                                    os.environ.get('NEO4J_PASSWORD'))) as driver:
+                        with driver.session() as session:
+                            neo4j_result = session.run("MATCH (m:MODULE) WHERE m.file_path IS NOT NULL RETURN count(m) AS count")
+                            record = neo4j_result.single()
+                            if record:
+                                total_files = record["count"]
+                except Exception as neo4j_error:
+                    logger.error(f"Error counting files in Neo4j: {str(neo4j_error)}")
+                    # Continue with total_files = 0
                 
                 # Create initial status record in DynamoDB
                 status_table.put_item(
                     Item={
-                        'PK': cognito_user_id,
-                        'SK': timestamp,
+                        'COGNITION_USER_ID': cognito_user_id,
+                        'CREATION_TIME': timestamp,
                         'docGenJobStatus': 'PROCESSING',
                         'repoName': repo_name,
                         'repoOwner': repo_owner,
@@ -403,7 +453,7 @@ def lambda_handler(event, context):
                         'totalRepoFileCount': total_files,
                         'targetFilewiseDocGenFileCount': 0,
                         'generatedFilewiseFileCount': 0,
-                        'error': '',
+                        'error': result.get('error', ''),  # Get error from result
                         'createdAt': datetime.utcnow().isoformat() + 'Z',
                         'updatedAt': datetime.utcnow().isoformat() + 'Z'
                     }
@@ -412,12 +462,12 @@ def lambda_handler(event, context):
                 
                 # Pass timestamp to Fargate task for status updates
                 env_vars = [
-                    {'name': 'COGNITO_USER_ID', 'value': cognito_user_id},
-                    {'name': 'REPO_NAME', 'value': repo_name},
-                    {'name': 'REPO_OWNER', 'value': repo_owner},
-                    {'name': 'REPO_DESCRIPTION', 'value': repo_description},
-                    {'name': 'LANGUAGE', 'value': language},
-                    {'name': 'PROVIDER', 'value': provider},
+                    {'name': 'COGNITO_USER_ID', 'value': cognito_user_id if cognito_user_id else ""},
+                    {'name': 'REPO_NAME', 'value': repo_name if repo_name else ""},
+                    {'name': 'REPO_OWNER', 'value': repo_owner if repo_owner else ""},
+                    {'name': 'REPO_DESCRIPTION', 'value': repo_description if repo_description else ""},
+                    {'name': 'LANGUAGE', 'value': language if language else ""},
+                    {'name': 'PROVIDER', 'value': provider if provider else ""},
                     {'name': 'NEO4J_URI', 'value': os.getenv("NEO4J_URI", "")},
                     {'name': 'NEO4J_USER', 'value': os.getenv("NEO4J_USER", "")},
                     {'name': 'NEO4J_PASSWORD', 'value': os.getenv("NEO4J_PASSWORD", "")},
@@ -434,12 +484,12 @@ def lambda_handler(event, context):
             except Exception as status_error:
                 logger.error(f"Error creating documentation status record: {status_error}", exc_info=True)
                 env_vars = [
-                    {'name': 'COGNITO_USER_ID', 'value': cognito_user_id},
-                    {'name': 'REPO_NAME', 'value': repo_name},
-                    {'name': 'REPO_OWNER', 'value': repo_owner},
-                    {'name': 'REPO_DESCRIPTION', 'value': repo_description},
-                    {'name': 'LANGUAGE', 'value': language},
-                    {'name': 'PROVIDER', 'value': provider},
+                    {'name': 'COGNITO_USER_ID', 'value': cognito_user_id if cognito_user_id else ""},
+                    {'name': 'REPO_NAME', 'value': repo_name if repo_name else ""},
+                    {'name': 'REPO_OWNER', 'value': repo_owner if repo_owner else ""},
+                    {'name': 'REPO_DESCRIPTION', 'value': repo_description if repo_description else ""},
+                    {'name': 'LANGUAGE', 'value': language if language else ""},
+                    {'name': 'PROVIDER', 'value': provider if provider else ""},
                     {'name': 'NEO4J_URI', 'value': os.getenv("NEO4J_URI", "")},
                     {'name': 'NEO4J_USER', 'value': os.getenv("NEO4J_USER", "")},
                     {'name': 'NEO4J_PASSWORD', 'value': os.getenv("NEO4J_PASSWORD", "")},
