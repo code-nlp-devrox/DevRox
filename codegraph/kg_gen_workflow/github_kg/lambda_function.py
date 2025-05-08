@@ -369,6 +369,90 @@ def lambda_handler(event, context):
         # ----- Trigger Fargate Task (asynchronous) -----
         ecs_client = boto3.client('ecs')
         try:
+            # Create initial documentation status record in DynamoDB
+            try:
+                # Get necessary info for status record
+                status_table = dynamodb.Table("docsWorkflowStatus")
+                timestamp = int(time.time() * 1000)  # Current time in milliseconds
+                
+                # Count total repo files for tracking progress
+                total_files = 0
+                with GraphDatabase.driver(os.environ.get('NEO4J_URI'), 
+                                          auth=(os.environ.get('NEO4J_USER'), 
+                                                os.environ.get('NEO4J_PASSWORD'))) as driver:
+                    with driver.session() as session:
+                        result = session.run("MATCH (m:MODULE) WHERE m.file_path IS NOT NULL RETURN count(m) AS count")
+                        record = result.single()
+                        if record:
+                            total_files = record["count"]
+                
+                # Create initial status record in DynamoDB
+                status_table.put_item(
+                    Item={
+                        'PK': cognito_user_id,
+                        'SK': timestamp,
+                        'docGenJobStatus': 'PROCESSING',
+                        'repoName': repo_name,
+                        'repoOwner': repo_owner,
+                        'teamId': '',
+                        'ownerType': '',
+                        'filewiseStatus': 'PENDING',
+                        'overallStatus': 'PENDING',
+                        'topic&subtopicStatus': 'PENDING',
+                        'zipSaved': 'PENDING',
+                        'totalRepoFileCount': total_files,
+                        'targetFilewiseDocGenFileCount': 0,
+                        'generatedFilewiseFileCount': 0,
+                        'error': '',
+                        'createdAt': datetime.utcnow().isoformat() + 'Z',
+                        'updatedAt': datetime.utcnow().isoformat() + 'Z'
+                    }
+                )
+                logger.info(f"Created initial documentation status record for {cognito_user_id} with timestamp {timestamp}")
+                
+                # Pass timestamp to Fargate task for status updates
+                env_vars = [
+                    {'name': 'COGNITO_USER_ID', 'value': cognito_user_id},
+                    {'name': 'REPO_NAME', 'value': repo_name},
+                    {'name': 'REPO_OWNER', 'value': repo_owner},
+                    {'name': 'REPO_DESCRIPTION', 'value': repo_description},
+                    {'name': 'LANGUAGE', 'value': language},
+                    {'name': 'PROVIDER', 'value': provider},
+                    {'name': 'NEO4J_URI', 'value': os.getenv("NEO4J_URI", "")},
+                    {'name': 'NEO4J_USER', 'value': os.getenv("NEO4J_USER", "")},
+                    {'name': 'NEO4J_PASSWORD', 'value': os.getenv("NEO4J_PASSWORD", "")},
+                    {'name': 'OPENAI_API_KEY', 'value': os.getenv("OPENAI_API_KEY", "")},
+                    {'name': 'ANTHROPIC_API_KEY', 'value': os.getenv("ANTHROPIC_API_KEY", "")},
+                    {'name': 'GOOGLE_API_KEY', 'value': os.getenv("GOOGLE_API_KEY", "")},
+                    {'name': 'PINECONE_API_KEY', 'value': os.getenv("PINECONE_API_KEY", "")},
+                    {'name': 'PINECONE_ENV', 'value': os.getenv("PINECONE_ENV", "")},
+                    {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
+                    {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET_NAME", "")},
+                    {'name': 'DRY_RUN', 'value': os.getenv("DRY_RUN", "false")},
+                    {'name': 'DOC_STATUS_TIMESTAMP', 'value': str(timestamp)}  # Add timestamp for status updates
+                ]
+            except Exception as status_error:
+                logger.error(f"Error creating documentation status record: {status_error}", exc_info=True)
+                env_vars = [
+                    {'name': 'COGNITO_USER_ID', 'value': cognito_user_id},
+                    {'name': 'REPO_NAME', 'value': repo_name},
+                    {'name': 'REPO_OWNER', 'value': repo_owner},
+                    {'name': 'REPO_DESCRIPTION', 'value': repo_description},
+                    {'name': 'LANGUAGE', 'value': language},
+                    {'name': 'PROVIDER', 'value': provider},
+                    {'name': 'NEO4J_URI', 'value': os.getenv("NEO4J_URI", "")},
+                    {'name': 'NEO4J_USER', 'value': os.getenv("NEO4J_USER", "")},
+                    {'name': 'NEO4J_PASSWORD', 'value': os.getenv("NEO4J_PASSWORD", "")},
+                    {'name': 'OPENAI_API_KEY', 'value': os.getenv("OPENAI_API_KEY", "")},
+                    {'name': 'ANTHROPIC_API_KEY', 'value': os.getenv("ANTHROPIC_API_KEY", "")},
+                    {'name': 'GOOGLE_API_KEY', 'value': os.getenv("GOOGLE_API_KEY", "")},
+                    {'name': 'PINECONE_API_KEY', 'value': os.getenv("PINECONE_API_KEY", "")},
+                    {'name': 'PINECONE_ENV', 'value': os.getenv("PINECONE_ENV", "")},
+                    {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
+                    {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET_NAME", "")}
+                ]
+            
+            # Continue with existing Fargate task trigger
             ecs_client.run_task(
                 cluster='devrox-codegraph-cluster',
                 launchType='FARGATE',
@@ -378,25 +462,7 @@ def lambda_handler(event, context):
                     'containerOverrides': [
                         {
                             'name': 'devrox-container',
-                            'environment': [
-                                {'name': 'COGNITO_USER_ID', 'value': cognito_user_id},
-                                {'name': 'REPO_NAME', 'value': repo_name},
-                                {'name': 'REPO_OWNER', 'value': repo_owner},
-                                {'name': 'REPO_DESCRIPTION', 'value': repo_description},
-                                {'name': 'LANGUAGE', 'value': language},
-                                {'name': 'PROVIDER', 'value': provider},
-                                {'name': 'NEO4J_URI', 'value': os.getenv("NEO4J_URI", "")},
-                                {'name': 'NEO4J_USER', 'value': os.getenv("NEO4J_USER", "")},
-                                {'name': 'NEO4J_PASSWORD', 'value': os.getenv("NEO4J_PASSWORD", "")},
-                                {'name': 'OPENAI_API_KEY', 'value': os.getenv("OPENAI_API_KEY", "")},
-                                {'name': 'ANTHROPIC_API_KEY', 'value': os.getenv("ANTHROPIC_API_KEY", "")},
-                                {'name': 'GOOGLE_API_KEY', 'value': os.getenv("GOOGLE_API_KEY", "")},
-                                {'name': 'PINECONE_API_KEY', 'value': os.getenv("PINECONE_API_KEY", "")},
-                                {'name': 'PINECONE_ENV', 'value': os.getenv("PINECONE_ENV", "")},
-                                {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
-                                {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET_NAME", "")},
-                                {'name': 'DRY_RUN', 'value': os.getenv("DRY_RUN", "false")}
-                            ]
+                            'environment': env_vars
                         }
                     ]
                 },

@@ -42,6 +42,42 @@ COGNITO_USER_ID = os.getenv("COGNITO_USER_ID", "")
 s3_prefix = f"{COGNITO_USER_ID}/{REPO_OWNER}/{REPO_NAME}/topicwise/"
 
 
+def update_doc_status(status_table, cognito_user_id, timestamp, update_dict):
+    """
+    Updates the documentation status in DynamoDB.
+    
+    Args:
+        status_table: DynamoDB table object 
+        cognito_user_id: User ID (PK)
+        timestamp: Timestamp for the job (SK)
+        update_dict: Dictionary of attributes to update
+    """
+    try:
+        # Build the update expression
+        update_expression = "SET updatedAt = :updatedAt"
+        expression_values = {
+            ":updatedAt": datetime.utcnow().isoformat() + 'Z'
+        }
+        
+        # Add each update item to the expression
+        for key, value in update_dict.items():
+            update_expression += f", {key} = :{key.replace('.', '_')}"
+            expression_values[f":{key.replace('.', '_')}"] = value
+        
+        # Update the record
+        status_table.update_item(
+            Key={
+                'PK': cognito_user_id,
+                'SK': timestamp
+            },
+            UpdateExpression=update_expression,
+            ExpressionAttributeValues=expression_values
+        )
+        logger.info(f"Updated documentation status for {cognito_user_id}: {update_dict}")
+    except Exception as e:
+        logger.error(f"Error updating documentation status: {e}", exc_info=True)
+
+
 class Analyst(BaseModel):
     """Defines an analyst role and their focus for documentation generation"""
     role: str = Field(description="Role of the analyst in the context of the topic.")
@@ -361,6 +397,30 @@ class TopicDocumentationWorkflow:
         
         # Load templates for analysts
         self._load_analyst_templates()
+        
+        # Setup DynamoDB for status tracking
+        self.cognito_user_id = os.getenv("COGNITO_USER_ID", "")
+        self.doc_status_timestamp = os.getenv("DOC_STATUS_TIMESTAMP")
+        self.status_table = None
+        
+        # Convert timestamp to integer if provided
+        if self.doc_status_timestamp:
+            try:
+                self.doc_status_timestamp = int(self.doc_status_timestamp)
+                
+                # Initialize DynamoDB status table
+                dynamodb = boto3.resource('dynamodb')
+                self.status_table = dynamodb.Table("docsWorkflowStatus")
+                
+                # Update status to PROCESSING for topic & subtopic stage
+                update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
+                    'topic&subtopicStatus': 'PROCESSING'
+                })
+                logger.info(f"Updated topic & subtopic documentation status to PROCESSING")
+            except (ValueError, Exception) as e:
+                logger.error(f"Error setting up documentation status tracking: {e}")
+                self.doc_status_timestamp = None
+                self.status_table = None
         
         # Log initialization time
         logger.info(f"Initialized TopicDocumentationWorkflow in {time.time() - start_time:.2f}s")
@@ -891,6 +951,7 @@ alwaysApply: false
         and stores it at {repo_owner}/{repo_name}/.cursor/rules.zip
         
         This function runs at the end of the workflow, even if other parts fail.
+        Updates the status of zip creation in DynamoDB.
         """
         import tempfile
         import zipfile
@@ -904,6 +965,16 @@ alwaysApply: false
         if not self.repo_owner or not self.repo_name:
             logger.error("Repository information missing. Skipping zip creation.")
             return
+        
+        # Set zipSaved status to PROCESSING
+        if self.status_table and self.doc_status_timestamp and self.cognito_user_id:
+            try:
+                update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
+                    'zipSaved': 'PROCESSING'
+                })
+                logger.info("Updated zipSaved status to PROCESSING")
+            except Exception as e:
+                logger.error(f"Error updating zipSaved status to PROCESSING: {e}")
         
         try:
             # Define the source prefix (all rules content)
@@ -926,6 +997,16 @@ alwaysApply: false
             
             if not objects:
                 logger.warning(f"No objects found at s3://{s3_bucket}/{source_prefix}")
+                # Set zipSaved status to FAILED
+                if self.status_table and self.doc_status_timestamp and self.cognito_user_id:
+                    try:
+                        update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
+                            'zipSaved': 'FAILED',
+                            'error': 'No documentation files found to zip'
+                        })
+                        logger.info("Updated zipSaved status to FAILED (no files found)")
+                    except Exception as e:
+                        logger.error(f"Error updating zipSaved status to FAILED: {e}")
                 return
             
             logger.info(f"Found {len(objects)} objects to zip")
@@ -960,9 +1041,29 @@ alwaysApply: false
                 logger.info(f"Uploading rules.zip to s3://{s3_bucket}/{destination_key}")
                 self.s3_client.upload_file(zip_path, s3_bucket, destination_key)
                 logger.info(f"Successfully created rules.zip with {len(objects)} files")
+                
+                # Set zipSaved status to COMPLETED
+                if self.status_table and self.doc_status_timestamp and self.cognito_user_id:
+                    try:
+                        update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
+                            'zipSaved': 'COMPLETED'
+                        })
+                        logger.info("Updated zipSaved status to COMPLETED")
+                    except Exception as e:
+                        logger.error(f"Error updating zipSaved status to COMPLETED: {e}")
         
         except Exception as e:
             logger.error(f"Error creating rules.zip: {str(e)}", exc_info=True)
+            # Set zipSaved status to FAILED
+            if self.status_table and self.doc_status_timestamp and self.cognito_user_id:
+                try:
+                    update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
+                        'zipSaved': 'FAILED',
+                        'error': f"Error creating zip file: {str(e)}"
+                    })
+                    logger.info("Updated zipSaved status to FAILED")
+                except Exception as status_e:
+                    logger.error(f"Error updating zipSaved status to FAILED: {status_e}")
 
     def run(self) -> None:
         """Run the entire documentation workflow"""
@@ -971,6 +1072,13 @@ alwaysApply: false
             nested_summary = self.load_nested_summary()
             if not nested_summary:
                 logger.error("Failed to load nested summary. Exiting.")
+                
+                # Update status to FAILED
+                if self.status_table and self.doc_status_timestamp:
+                    update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
+                        'topic&subtopicStatus': 'FAILED',
+                        'error': 'Failed to load nested summary.'
+                    })
                 return
 
             # Extract key components
@@ -1072,8 +1180,25 @@ alwaysApply: false
                 
             logger.info("Documentation generation workflow completed")
             
+            # Update status to COMPLETED
+            if self.status_table and self.doc_status_timestamp:
+                update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
+                    'topic&subtopicStatus': 'COMPLETED',
+                    'docGenJobStatus': 'COMPLETED'  # Mark the entire job as complete
+                })
+                logger.info("Updated topic & subtopic documentation status to COMPLETED")
+                logger.info("Updated overall job status to COMPLETED - entire documentation process finished")
+            
         except Exception as e:
             logger.error(f"Error in documentation workflow: {str(e)}", exc_info=True)
+            
+            # Update status to FAILED
+            if self.status_table and self.doc_status_timestamp:
+                update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
+                    'topic&subtopicStatus': 'FAILED',
+                    'error': f"Error in topic & subtopic documentation workflow: {str(e)}"
+                })
+                logger.info("Updated topic & subtopic documentation status to FAILED")
         
         finally:
             # Always create the rules.zip at the end
@@ -1517,6 +1642,145 @@ product requirements, and product usage rules (after about 4-6 questions), end w
 Return only your single question."""
         
         logger.info("Loaded analyst templates")
+
+    def _generate_topic_open_questions(self, topic_data, documentation_content):
+        """
+        Generate a set of open questions about the topic that would benefit from human developer input.
+        These questions address aspects that are difficult for AI tools to infer from code alone.
+        
+        Args:
+            topic_data: Information about the topic and its subtopics
+            documentation_content: Existing documentation content to avoid duplicate questions
+            
+        Returns:
+            str: Markdown section containing open questions for human clarification
+        """
+        # Extract topic name and relevant files
+        topic_name = topic_data.get("topic", "Unknown Topic")
+        topic_files = topic_data.get("files", [])
+        subtopics = topic_data.get("sub_topics", [])
+        
+        # Collect subtopic information
+        subtopic_info = ""
+        if subtopics:
+            subtopic_info = "Subtopics:\n"
+            for subtopic in subtopics:
+                sub_name = subtopic.get("sub_topic", "Unknown Subtopic")
+                sub_files = subtopic.get("files", [])
+                subtopic_info += f"- {sub_name} (Files: {len(sub_files)})\n"
+        
+        # Create prompt for generating topic-specific questions
+        system_prompt = f"""You are analyzing a specific topic/component ({topic_name}) in a codebase to identify aspects that would benefit from human developer insight.
+
+Your task: Generate 3-5 specific questions about this topic that:
+1. Address information AI coding tools can't easily infer from reading the code alone
+2. Focus on design decisions, business logic rationale, or historical context specific to this topic
+3. Are not already answered in the existing documentation
+4. Would genuinely help an AI coding tool understand this topic better
+
+THE QUESTIONS SHOULD:
+- Be specific to this particular topic ({topic_name}), not generic questions
+- Not ask for information that could be inferred from reading the code
+- Focus on "why" decisions more than "what" functionality
+- Address constraints, requirements, or goals that influenced the implementation
+- Include questions about non-obvious edge cases or domain-specific knowledge
+
+IMPORTANT:
+- Generate questions that developers with contextual knowledge could answer to help AI tools
+- Do not generate questions about code quality or patterns that are visible in the source
+- Focus on business context, historical decisions, and intent that's not captured in comments
+"""
+
+        user_prompt = f"""Generate 3-5 high-value questions about the topic "{topic_name}" that human developers should answer to provide context that AI tools can't discover from the code alone.
+
+Topic: {topic_name}
+Files in this topic: {len(topic_files)} files
+{subtopic_info}
+
+Sample files in this topic:
+{", ".join(topic_files[:5])}
+
+Here is the existing documentation content (to avoid duplicate questions):
+{documentation_content[:3000] if documentation_content else "No existing documentation"}
+
+Format your response as a Markdown section titled "## Questions for Human Clarification".
+"""
+        
+        try:
+            # Use a large LLM for better question quality
+            large_llm = get_provider_llm(use_large_model=True)
+            
+            messages = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt}
+            ]
+            
+            response = large_llm.invoke(messages)
+            questions_content = response.content.strip()
+            
+            # Make sure the response has the right section title
+            if not questions_content.startswith("## Questions for Human Clarification"):
+                questions_content = "## Questions for Human Clarification\n\n" + questions_content
+            
+            # Add a note about the purpose of these questions
+            note = ("\n\n> Note: These questions are designed to capture contextual information that "
+                   "AI tools cannot infer from the code alone. Human developers should provide answers "
+                   "to improve the documentation and help AI coding tools better understand this topic's "
+                   "implementation details, design decisions, and business context.")
+            
+            questions_content += note
+            
+            return questions_content
+        except Exception as e:
+            logger.error(f"Error generating open questions for topic {topic_name}: {e}")
+            # Return a fallback set of questions
+            return f"""## Questions for Human Clarification
+
+1. What was the original business need or technical requirement that led to the creation of this {topic_name} component?
+
+2. Are there any non-obvious constraints or requirements that influenced how this component was implemented?
+
+3. What are the most important edge cases or unusual situations this component needs to handle that might not be immediately apparent from the code?
+
+4. How has this component evolved over time, and are there any historical decisions that explain its current design?
+
+5. Are there any planned changes or improvements for this component in future development cycles?
+
+> Note: These questions are designed to capture contextual information that AI tools cannot infer from the code alone. Human developers should provide answers to improve the documentation and help AI coding tools better understand this topic's implementation details, design decisions, and business context.
+"""
+
+    def generate_topicwise_documentation(self, topic_data):
+        """
+        Generates comprehensive documentation for a topic using expert interviews and synthesis
+        
+        Args:
+            topic_data: Dictionary containing topic information, subtopics, and files
+            
+        Returns:
+            The comprehensive documentation for the topic
+        """
+        logger.info(f"Generating documentation for topic: {topic_data.get('topic', 'Unknown')}")
+        
+        # Run interviews
+        interview_results = self._run_topic_interviews(topic_data)
+        
+        if not interview_results:
+            logger.warning("No interview results obtained, cannot generate documentation")
+            return None
+        
+        # Combine the interview transcripts
+        interview_transcripts = self._combine_interview_transcripts(interview_results)
+        
+        # Generate formatted documentation for the topic
+        documentation = self._generate_topic_documentation(topic_data, interview_transcripts)
+        
+        # Generate open questions for human clarification
+        open_questions = self._generate_topic_open_questions(topic_data, documentation)
+        
+        # Append open questions to the documentation
+        final_documentation = documentation + "\n\n" + open_questions
+        
+        return final_documentation
 
 
 if __name__ == "__main__":

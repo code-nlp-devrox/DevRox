@@ -7,6 +7,7 @@ import sys
 import numpy as np
 from collections import defaultdict
 from typing import List, Dict, Tuple, Any
+from datetime import datetime
 sys.path.append("/Users/arjungathwala/DevRox/DevRox")
 
 from codegraph.codegraph.topological_order import FileRelevanceScorer, CodeEmbeddingClusterer
@@ -20,6 +21,42 @@ from codegraph.chatbot.vector_index import index_module_documentation, index_mod
 # Define file extension sets for different language categories
 PYTHON_EXTENSIONS = {'.py', '.pyx', '.pyi', '.ipynb'}
 JAVASCRIPT_EXTENSIONS = {'.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs'}
+
+
+def update_doc_status(status_table, cognito_user_id, timestamp, update_dict):
+    """
+    Updates the documentation status in DynamoDB.
+    
+    Args:
+        status_table: DynamoDB table object 
+        cognito_user_id: User ID (PK)
+        timestamp: Timestamp for the job (SK)
+        update_dict: Dictionary of attributes to update
+    """
+    try:
+        # Build the update expression
+        update_expression = "SET updatedAt = :updatedAt"
+        expression_values = {
+            ":updatedAt": datetime.utcnow().isoformat() + 'Z'
+        }
+        
+        # Add each update item to the expression
+        for key, value in update_dict.items():
+            update_expression += f", {key} = :{key.replace('.', '_')}"
+            expression_values[f":{key.replace('.', '_')}"] = value
+        
+        # Update the record
+        status_table.update_item(
+            Key={
+                'PK': cognito_user_id,
+                'SK': timestamp
+            },
+            UpdateExpression=update_expression,
+            ExpressionAttributeValues=expression_values
+        )
+        logger.info(f"Updated documentation status for {cognito_user_id}: {update_dict}")
+    except Exception as e:
+        logger.error(f"Error updating documentation status: {e}", exc_info=True)
 
 
 def determine_language_category(file_path):
@@ -68,7 +105,7 @@ def is_relevant_file(file_path):
     return True
 
 
-def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50, n_base=3, scaling_factor=0.15):
+def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50, n_base=3, scaling_factor=0.15, max_total_files=40):
     """
     Get modules organized by clusters based on their code embeddings.
     Uses CodeEmbeddingClusterer to identify clusters and FileRelevanceScorer to 
@@ -87,13 +124,14 @@ def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50,
         reduced_dimensions: Dimensions to reduce embeddings to
         n_base: Base number of files to select from each cluster
         scaling_factor: Additional files to select based on cluster size
+        max_total_files: Maximum total number of files to select across all clusters (default: 40)
         
     Returns:
         List of layers, where each layer represents a cluster of semantically similar files
         and contains a list of (file_path, node_id) tuples
     """
     try:
-        logger.info("Clustering code files based on semantic similarity...")
+        logger.info(f"Clustering code files based on semantic similarity (max total files: {max_total_files})...")
         
         # Get language type to adjust parameters
         language_type = get_language_type()
@@ -135,7 +173,7 @@ def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50,
         embeddings = clusterer.get_embeddings_from_pinecone()
         if not embeddings:
             logger.warning("No embeddings available for clustering. Falling back to relevance-based approach.")
-            return fallback_relevance_based_modules(driver)
+            return fallback_relevance_based_modules(driver, max_total_files)
             
         # Get key files per cluster
         key_files_dict = clusterer.get_key_files_per_cluster(
@@ -146,7 +184,7 @@ def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50,
         # If key_files_dict is empty, it means clustering either failed or had no results
         if not key_files_dict:
             logger.warning("No clusters or key files found. Falling back to relevance-based approach.")
-            return fallback_relevance_based_modules(driver)
+            return fallback_relevance_based_modules(driver, max_total_files)
         
         # Also get files that weren't assigned to clusters (noise points)
         clusters = clusterer.cluster_files()
@@ -154,7 +192,7 @@ def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50,
         # If clusters is empty, it means clustering failed
         if not clusters:
             logger.warning("Clustering returned no results. Falling back to relevance-based approach.")
-            return fallback_relevance_based_modules(driver)
+            return fallback_relevance_based_modules(driver, max_total_files)
             
         noise_files = clusters.get(-1, [])
         
@@ -189,43 +227,78 @@ def get_clustered_modules(driver, eps=0.5, min_samples=3, reduced_dimensions=50,
             
             logger.info(f"Selected {len(top_noise_files)} noise files out of {len(noise_files)} total")
         
-        # Convert to layers format - each cluster becomes a layer
-        layers = []
+        # Get file scores for all files to use in the selection process
+        file_scorer = FileRelevanceScorer(driver)
+        relevance_scores = file_scorer.compute_file_scores()
         
+        # Create a list of all potential files with their scores and cluster IDs
+        all_potential_files = []
         for cluster_id, files_with_scores in key_files_dict.items():
             layer_description = "unclustered files" if cluster_id == -1 else f"cluster {cluster_id}"
             logger.info(f"Processing {len(files_with_scores)} key files from {layer_description}")
             
-            # Convert to (file_path, node_id) format, filtering out files without node IDs
-            # Also filter by relevance
-            layer = []
+            # Convert to (file_path, node_id, score, cluster_id) format, filtering out files without node IDs
             for file_path, score in files_with_scores:
                 if file_path in file_to_node_id and is_relevant_file(file_path):
-                    layer.append((file_path, file_to_node_id[file_path]))
-                    logger.debug(f"Adding {file_path} (score: {score:.4f}) to layer")
+                    # Use score from key_files_dict if available, otherwise use from relevance_scores
+                    all_potential_files.append((file_path, file_to_node_id[file_path], score, cluster_id))
                 else:
                     logger.warning(f"File {file_path} from cluster {cluster_id} not found in Neo4j or not relevant for documentation")
-            
-            if layer:
-                layers.append(layer)
-                logger.info(f"Added layer from {layer_description} with {len(layer)} files")
+        
+        # Enforce max_total_files limit while preserving cluster representation
+        selected_files = []
+        cluster_ids = set(item[3] for item in all_potential_files)
+        
+        # First, ensure we have at least one file from each cluster
+        for cluster_id in cluster_ids:
+            # Get all files from this cluster
+            cluster_files = [f for f in all_potential_files if f[3] == cluster_id]
+            # Sort by score descending
+            cluster_files.sort(key=lambda x: x[2], reverse=True)
+            # Take the highest scored file
+            if cluster_files:
+                selected_files.append(cluster_files[0])
+        
+        # If we have space remaining, distribute proportionally across clusters
+        remaining_slots = max_total_files - len(selected_files)
+        if remaining_slots > 0:
+            # Create a list of files not already selected
+            remaining_files = [f for f in all_potential_files if f not in selected_files]
+            # Sort by score descending
+            remaining_files.sort(key=lambda x: x[2], reverse=True)
+            # Take up to remaining_slots
+            selected_files.extend(remaining_files[:remaining_slots])
+        
+        logger.info(f"Selected a total of {len(selected_files)} files out of {len(all_potential_files)} potential files")
+        
+        # Convert to layers format - each cluster becomes a layer
+        files_by_cluster = defaultdict(list)
+        for file_path, node_id, _, cluster_id in selected_files:
+            files_by_cluster[cluster_id].append((file_path, node_id))
+        
+        layers = []
+        for cluster_id, files in files_by_cluster.items():
+            layer_description = "unclustered files" if cluster_id == -1 else f"cluster {cluster_id}"
+            if files:
+                layers.append(files)
+                logger.info(f"Added layer from {layer_description} with {len(files)} files")
         
         # If there are no clusters with key files, fall back to a simple relevance-based approach
         if not layers:
             logger.warning("No clusters with key files found. Falling back to relevance-based approach.")
-            return fallback_relevance_based_modules(driver)
+            return fallback_relevance_based_modules(driver, max_total_files)
             
-        logger.info(f"Created {len(layers)} layers with a total of {sum(len(layer) for layer in layers)} files")
+        logger.info(f"Created {len(layers)} layers with a total of {sum(len(layer) for layer in layers)} files (max limit: {max_total_files})")
         return layers
         
     except Exception as e:
         logger.error(f"Error in clustering: {e}", exc_info=True)
         
         logger.warning("Falling back to relevance-based approach...")
-        return fallback_relevance_based_modules(driver)
+        return fallback_relevance_based_modules(driver, max_total_files)
 
 
-def fallback_relevance_based_modules(driver):
+def fallback_relevance_based_modules(driver, max_total_files=40):
     """
     Fallback method that selects important modules based solely on FileRelevanceScorer.
     Used when clustering fails or returns no results.
@@ -235,11 +308,14 @@ def fallback_relevance_based_modules(driver):
     
     Args:
         driver: Neo4j driver connection
+        max_total_files: Maximum total number of files to select (default: 40)
         
     Returns:
         List containing a single layer with the most relevant files
     """
     try:
+        logger.info(f"Using fallback relevance-based selection with max {max_total_files} files...")
+        
         # Get node IDs and files
         with driver.session() as session:
             node_id_query = """
@@ -264,29 +340,27 @@ def fallback_relevance_based_modules(driver):
         # Get the language type to adjust selection parameters
         language_type = get_language_type()
         
-        # Take the top 20% most relevant files for Python, or top 30% for JavaScript
-        # with a minimum number of files regardless of codebase size
+        # Calculate how many files to select based on language type and max limit
         if language_type == 'javascript':
-            # JavaScript codebases get more files
             percentage = 0.3  # 30% of files
             min_files = 15    # At least 15 files
             logger.info(f"Using JavaScript-specific parameters: selecting top {percentage*100}% of files "
-                       f"(minimum {min_files} files)")
+                       f"(minimum {min_files} files, maximum {max_total_files} files)")
         else:
-            # Python uses more conservative selection
             percentage = 0.2  # 20% of files
             min_files = 10    # At least 10 files
             logger.info(f"Using Python-specific parameters: selecting top {percentage*100}% of files "
-                       f"(minimum {min_files} files)")
+                       f"(minimum {min_files} files, maximum {max_total_files} files)")
             
-        top_n = max(min_files, int(len(scored_files) * percentage))
+        # Calculate number of files to select, capped by max_total_files
+        top_n = min(max_total_files, max(min_files, int(len(scored_files) * percentage)))
         top_files = [file_path for file_path, _ in scored_files[:top_n]]
         
         # Convert to (file_path, node_id) format
         layer = [(file_path, file_to_node_id[file_path]) for file_path in top_files 
                 if file_path in file_to_node_id]
         
-        logger.info(f"Fallback relevance approach selected {len(layer)} files")
+        logger.info(f"Fallback relevance approach selected {len(layer)} files (max limit: {max_total_files})")
         return [layer]  # Return as a single layer
         
     except Exception as e:
@@ -326,6 +400,30 @@ def main():
     repo_owner = os.getenv("REPO_OWNER")
     cognito_user_id = os.getenv("COGNITO_USER_ID", "")
     s3_prefix = f"{cognito_user_id}/{repo_owner}/{repo_name}/module"
+    
+    # Documentation status tracking parameters
+    doc_status_timestamp = os.getenv("DOC_STATUS_TIMESTAMP")
+    if doc_status_timestamp:
+        try:
+            doc_status_timestamp = int(doc_status_timestamp)
+        except ValueError:
+            logger.warning(f"Invalid DOC_STATUS_TIMESTAMP: {doc_status_timestamp}, will not track documentation status")
+            doc_status_timestamp = None
+    
+    # Setup DynamoDB for status tracking if timestamp is available
+    status_table = None
+    if doc_status_timestamp and cognito_user_id:
+        try:
+            dynamodb = boto3.resource('dynamodb')
+            status_table = dynamodb.Table("docsWorkflowStatus")
+            
+            # Update status to PROCESSING for filewise stage
+            update_doc_status(status_table, cognito_user_id, doc_status_timestamp, {
+                'filewiseStatus': 'PROCESSING'
+            })
+        except Exception as e:
+            logger.error(f"Error setting up DynamoDB for status tracking: {e}", exc_info=True)
+            status_table = None
     
     # Get LLM provider from environment variables
     provider = os.getenv("PROVIDER", "openai")
@@ -382,9 +480,21 @@ def main():
 
     logger.info("Beginning parallel documentation generation with file clustering...")
 
+    # Maximum number of files to document
+    max_total_files = 40
+    logger.info(f"Setting maximum number of files to document to {max_total_files}")
+
     # Get modules organized by clusters - each cluster becomes a layer
-    all_layers = get_clustered_modules(driver)
+    all_layers = get_clustered_modules(driver, max_total_files=max_total_files)
     logger.info(f"Total number of clusters/layers to process: {len(all_layers)}")
+
+    # Count the total number of files to be processed and update status if available
+    total_files_to_process = sum(len(layer) for layer in all_layers)
+    if status_table and doc_status_timestamp:
+        update_doc_status(status_table, cognito_user_id, doc_status_timestamp, {
+            'targetFilewiseDocGenFileCount': total_files_to_process
+        })
+        logger.info(f"Updated target file count in DynamoDB: {total_files_to_process}")
 
     # If in dry run mode, flatten the layers and take just the first 4 files
     if dry_run:
@@ -403,6 +513,7 @@ def main():
 
     # Track processed files
     processed_files = set()
+    processed_count = 0
 
     # For each layer of modules
     for layer_idx, layer in enumerate(all_layers):
@@ -442,11 +553,33 @@ def main():
                     result = future.result()
                     logger.info(f"Completed file: {result['file_path']}")
                     processed_files.add(result['file_path'])
+                    processed_count += 1
+                    
+                    # Update status in DynamoDB every 5 files
+                    if status_table and doc_status_timestamp and processed_count % 5 == 0:
+                        update_doc_status(status_table, cognito_user_id, doc_status_timestamp, {
+                            'generatedFilewiseFileCount': processed_count
+                        })
+                        logger.info(f"Updated processed file count in DynamoDB: {processed_count}")
                 except Exception as e:
                     logger.error(f"Error in parallel processing: {e}", exc_info=True)
 
         logger.info(f"Completed processing layer {layer_idx + 1}")
         logger.info(f"Total files processed so far: {len(processed_files)}")
+        
+        # Update status in DynamoDB after each layer
+        if status_table and doc_status_timestamp:
+            update_doc_status(status_table, cognito_user_id, doc_status_timestamp, {
+                'generatedFilewiseFileCount': processed_count
+            })
+            logger.info(f"Updated processed file count in DynamoDB after layer {layer_idx+1}: {processed_count}")
+
+    # Final update for processed file count
+    if status_table and doc_status_timestamp:
+        update_doc_status(status_table, cognito_user_id, doc_status_timestamp, {
+            'generatedFilewiseFileCount': processed_count
+        })
+        logger.info(f"Final update of processed file count in DynamoDB: {processed_count}")
 
     # Log completion with dry run status if applicable
     if dry_run:
@@ -456,6 +589,18 @@ def main():
     
     index_module_documentation()
     logger.info("Indexing Filewise Documentation")
+    
+    # Update status to COMPLETED for filewise stage
+    if status_table and doc_status_timestamp:
+        filewise_status = 'COMPLETED'
+        if len(processed_files) < total_files_to_process * 0.7:  # Less than 70% completed
+            filewise_status = 'PARTIAL'
+            logger.warning(f"Only {len(processed_files)}/{total_files_to_process} files were processed. Marking as PARTIAL.")
+            
+        update_doc_status(status_table, cognito_user_id, doc_status_timestamp, {
+            'filewiseStatus': filewise_status
+        })
+        logger.info(f"Updated filewise status to {filewise_status} in DynamoDB")
 
     # ----- Trigger Fargate Task (asynchronous) -----
     # Always trigger the Fargate task, even in dry run mode
@@ -473,6 +618,30 @@ def main():
             
             # Just directly try to run the task without checking if the cluster exists
             cluster_name = 'overall_workflow_cluster'
+            
+            # Include the documentation status timestamp in environment variables
+            env_vars = [
+                {'name': 'REPO_NAME', 'value': repo_name},
+                {'name': 'REPO_OWNER', 'value': repo_owner},
+                {'name': 'REPO_DESCRIPTION', 'value': os.getenv("REPO_DESCRIPTION")},
+                {'name': 'PROVIDER', 'value': provider},
+                {'name': 'NEO4J_URI', 'value': os.getenv("NEO4J_URI", "")},
+                {'name': 'NEO4J_USER', 'value': os.getenv("NEO4J_USER", "")},
+                {'name': 'NEO4J_PASSWORD', 'value': os.getenv("NEO4J_PASSWORD", "")},
+                {'name': 'OPENAI_API_KEY', 'value': os.getenv("OPENAI_API_KEY", "")},
+                {'name': 'ANTHROPIC_API_KEY', 'value': os.getenv("ANTHROPIC_API_KEY", "")},
+                {'name': 'GOOGLE_API_KEY', 'value': os.getenv("GOOGLE_API_KEY", "")},
+                {'name': 'PINECONE_API_KEY', 'value': os.getenv("PINECONE_API_KEY", "")},
+                {'name': 'PINECONE_ENV', 'value': os.getenv("PINECONE_ENV", "")},
+                {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
+                {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET_NAME", "")},
+                {'name': 'COGNITO_USER_ID', 'value': os.getenv("COGNITO_USER_ID", "")}
+            ]
+            
+            # Add timestamp for status tracking if available
+            if doc_status_timestamp:
+                env_vars.append({'name': 'DOC_STATUS_TIMESTAMP', 'value': str(doc_status_timestamp)})
+                
             ecs_client.run_task(
                 cluster=cluster_name,
                 launchType='FARGATE',
@@ -482,23 +651,7 @@ def main():
                     'containerOverrides': [
                         {
                             'name': 'overall_workflow',
-                            'environment': [
-                                {'name': 'REPO_NAME', 'value': repo_name},
-                                {'name': 'REPO_OWNER', 'value': repo_owner},
-                                {'name': 'REPO_DESCRIPTION', 'value': os.getenv("REPO_DESCRIPTION")},
-                                {'name': 'PROVIDER', 'value': provider},
-                                {'name': 'NEO4J_URI', 'value': os.getenv("NEO4J_URI", "")},
-                                {'name': 'NEO4J_USER', 'value': os.getenv("NEO4J_USER", "")},
-                                {'name': 'NEO4J_PASSWORD', 'value': os.getenv("NEO4J_PASSWORD", "")},
-                                {'name': 'OPENAI_API_KEY', 'value': os.getenv("OPENAI_API_KEY", "")},
-                                {'name': 'ANTHROPIC_API_KEY', 'value': os.getenv("ANTHROPIC_API_KEY", "")},
-                                {'name': 'GOOGLE_API_KEY', 'value': os.getenv("GOOGLE_API_KEY", "")},
-                                {'name': 'PINECONE_API_KEY', 'value': os.getenv("PINECONE_API_KEY", "")},
-                                {'name': 'PINECONE_ENV', 'value': os.getenv("PINECONE_ENV", "")},
-                                {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
-                                {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET_NAME", "")},
-                                {'name': 'COGNITO_USER_ID', 'value': os.getenv("COGNITO_USER_ID", "")}
-                            ]
+                            'environment': env_vars
                         }
                     ]
                 },
@@ -518,6 +671,12 @@ def main():
     except Exception as task_error:
         logger.error("Error triggering Fargate task for high-level documentation: %s", task_error, exc_info=True)
         logger.warning("Continuing without high-level documentation generation")
+        
+        # Update status to FAILED if the Fargate task didn't trigger
+        if status_table and doc_status_timestamp:
+            update_doc_status(status_table, cognito_user_id, doc_status_timestamp, {
+                'error': f"Error triggering high-level documentation: {str(task_error)}"
+            })
     # ----- End Triggering Fargate Task -----
 
     driver.close()
@@ -556,7 +715,7 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
     cognito_user_id = os.getenv("COGNITO_USER_ID", "")
     
     # Determine the language category of the file
-    language_category = determine_language_category(file_path)
+    language_category = detect_file_language(file_path, driver)
     logger.info(f"Detected language category for {file_path}: {language_category}")
 
     try:
@@ -673,6 +832,54 @@ def process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codeb
     except Exception as e:
         logger.error(f"Error processing file {file_path}: {e}", exc_info=True)
         raise  # Re-raise to be caught by the main thread
+
+def detect_file_language(file_path, driver):
+    """
+    Determine the language category of a file based on its extension and Neo4j metadata.
+    
+    Args:
+        file_path: Path to the file to analyze
+        driver: Neo4j driver connection
+        
+    Returns:
+        str: Language category ('python', 'javascript', or 'unknown')
+    """
+    # First use file extension to determine language
+    _, ext = os.path.splitext(file_path.lower())
+    
+    # Python extensions
+    if ext in PYTHON_EXTENSIONS:
+        return 'python'
+    # JavaScript/TypeScript extensions
+    elif ext in JAVASCRIPT_EXTENSIONS:
+        return 'javascript'
+        
+    # If extension doesn't give a clear answer, check Neo4j for module type
+    try:
+        with driver.session() as session:
+            # Query to determine if this is a JavaScript or Python module based on Neo4j node labels
+            query = """
+            MATCH (m:MODULE {file_path: $file_path})
+            RETURN
+                CASE WHEN exists((m)-[:EXPORTS]->()) THEN 'javascript'
+                     WHEN exists((m)-[:DEPENDS_ON]->()) THEN 'python'
+                     ELSE 'unknown'
+                END as language
+            """
+            
+            result = session.run(query, {"file_path": file_path})
+            record = result.single()
+            
+            if record and record["language"] != 'unknown':
+                logger.info(f"Detected language from Neo4j for {file_path}: {record['language']}")
+                return record["language"]
+    except Exception as e:
+        logger.warning(f"Error detecting language from Neo4j for {file_path}: {e}")
+    
+    # Fall back to global language type as determined by codebase analysis
+    language_type = get_language_type()
+    logger.info(f"Using global language type for {file_path}: {language_type}")
+    return language_type
 
 if __name__ == "__main__":
     main()

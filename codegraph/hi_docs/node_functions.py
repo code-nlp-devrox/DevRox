@@ -767,7 +767,15 @@ def extract_topics_from_summaries(state: DocumentationState) -> DocumentationSta
 Analyze these batch summaries. Each is separated by "===BATCH SEPARATOR===".
 Identify high-level product capabilities or features as main topics, with technical implementation aspects as sub-topics.
 
-For example, in a recommendation system, main topics would be product capabilities like "Personalized Recommendations", "Content Discovery", and "User Preference Learning", while sub-topics would be technical aspects like "Feature Engineering", "Model Training", and "API Integration".
+IMPORTANT CONSTRAINTS:
+- Limit to a MAXIMUM of 10-12 main topics. Ideally fewer than this MAXIMUM range.
+- Each main topic should have MAXIMUM 1-3 sub-topics 
+- The TOTAL number of topics and sub-topics combined should NOT exceed 25
+- Group and consolidate similar capabilities into broader topics
+- Ensure the topics still cover ALL major functionality in the codebase
+- Prioritize by importance - focus on core product capabilities
+
+For example, in a recommendation system, instead of having separate topics for "User Preferences", "Preference Storage", and "Preference Analysis", consolidate them into a single topic "User Preference Management" with appropriate sub-topics.
 
 DO NOT use code structure as the primary organizing principle. Instead, focus on what product capabilities/features the code implements.
 
@@ -827,8 +835,18 @@ Return JSON in the form:
                             topics.append(topic)
 
                     if topics:
+                        # Count total topics and subtopics
+                        total_topics = len(topics)
+                        total_subtopics = sum(len(topic.get("sub_topics", [])) for topic in topics)
+                        total = total_topics + total_subtopics
+                        logger.info(f"Extracted {total_topics} main topics and {total_subtopics} sub-topics (total: {total}).")
+                        
+                        # If we have too many topics, try to consolidate
+                        if total > 30:  # Give some buffer above the target of 25
+                            logger.warning(f"Too many topics and subtopics ({total}), attempting consolidation.")
+                            return extract_topics_from_summaries_fallback(state)
+                        
                         state["identified_topics"] = topics
-                        logger.info(f"Extracted {len(topics)} main topics.")
                     else:
                         logger.warning("No valid topics found, attempting fallback extraction.")
                         state = extract_topics_from_summaries_fallback(state)
@@ -867,9 +885,15 @@ def extract_topics_from_summaries_fallback(state: DocumentationState) -> Documen
     prompt = """
 We couldn't parse the topic structure well. Please identify high-level product capabilities or features from this codebase, with their files and a short description, in JSON format.
 
+IMPORTANT CONSTRAINTS:
+- Limit to a MAXIMUM of 10-15 topics total
+- Group and consolidate similar capabilities into broader topics
+- Ensure the topics still cover ALL major functionality in the codebase
+- Prioritize by importance - focus on core product capabilities
+
 IMPORTANT: Think about what the codebase DOES from a product perspective, not how it's structured. Focus on user-facing capabilities, business functions, or product features.
 
-For example, in a recommendation system, topics would be like "Personalized Content Engine", "User Profile Management", or "Recommendation API".
+For example, instead of listing "Authentication Module", "Login System", and "User Permissions" as separate topics, consolidate them into a single topic "User Authentication & Authorization".
 
 Return a JSON array like:
 [
@@ -897,6 +921,12 @@ Return a JSON array like:
                     logger.warning("Fallback: no valid topics. Nothing to do.")
                     state["identified_topics"] = []
                 else:
+                    # Check the length of extracted topics
+                    if len(valid_topics) > 15:
+                        logger.warning(f"Fallback extracted too many topics ({len(valid_topics)}). Limiting to 15 most important.")
+                        # Sort by number of files (as a proxy for importance) and take the top 15
+                        valid_topics = sorted(valid_topics, key=lambda t: len(t.get("files", [])), reverse=True)[:15]
+                    
                     # Organize them
                     organized_topics = simple_topic_organizer(valid_topics)
                     state["identified_topics"] = organized_topics

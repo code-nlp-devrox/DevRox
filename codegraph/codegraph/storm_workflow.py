@@ -431,6 +431,94 @@ Return only this single question."""
             "concise_report": human_report
         }
 
+    def _generate_open_questions(self, file_path, documentation_content):
+        """
+        Generate a set of open questions about the file that would benefit from human developer input.
+        These questions address aspects that are difficult for AI tools to infer from code alone.
+        
+        Args:
+            file_path: Path to the file being documented
+            documentation_content: Existing documentation content to avoid duplicate questions
+            
+        Returns:
+            str: Markdown section containing open questions for human clarification
+        """
+        # Get filename for reference in the prompt
+        filename = os.path.basename(file_path)
+        
+        # Create prompt for generating file-specific questions
+        system_prompt = f"""You are analyzing the file '{filename}' to identify aspects that would benefit from human developer insight.
+
+Your task: Generate 3-5 specific questions about this file that:
+1. Address information AI coding tools can't easily infer from reading the code alone
+2. Focus on design decisions, business logic rationale, or historical context specific to this file
+3. Are not already answered in the existing documentation
+4. Would genuinely help an AI coding tool understand this file better
+
+THE QUESTIONS SHOULD:
+- Be specific to this particular file, not generic questions
+- Not ask for information that could be inferred from reading the code
+- Focus on "why" decisions more than "what" functionality
+- Address constraints, requirements, or goals that influenced the implementation
+- Include questions about non-obvious edge cases or domain-specific knowledge
+
+IMPORTANT:
+- Generate questions that developers with contextual knowledge could answer to help AI tools
+- Do not generate questions about code quality or patterns that are visible in the source
+- Focus on business context, historical decisions, and intent that's not captured in comments
+"""
+
+        user_prompt = f"""Generate 3-5 high-value questions about the file "{filename}" that human developers should answer to provide context that AI tools can't discover from the code alone.
+
+File path: {file_path}
+
+Here is the existing documentation content (to avoid duplicate questions):
+{documentation_content[:3000] if documentation_content else "No existing documentation"}
+
+Format your response as a Markdown section titled "## Questions for Human Clarification".
+"""
+        
+        try:
+            # Use the large LLM for better question quality
+            messages = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt}
+            ]
+            
+            response = self.large_llm.invoke(messages)
+            questions_content = response.content.strip()
+            
+            # Make sure the response has the right section title
+            if not questions_content.startswith("## Questions for Human Clarification"):
+                questions_content = "## Questions for Human Clarification\n\n" + questions_content
+            
+            # Add a note about the purpose of these questions
+            note = ("\n\n> Note: These questions are designed to capture contextual information that "
+                   "AI coding tools cannot infer from the code alone. Human developers should provide answers "
+                   "to improve the documentation and help AI coding tools better understand this file's "
+                   "implementation details, design decisions, and business context.")
+            
+            questions_content += note
+            
+            return questions_content
+        except Exception as e:
+            logger.error(f"Error generating open questions for file {filename}: {e}")
+            # Return a fallback set of questions
+            return f"""## Questions for Human Clarification
+
+1. What was the original business need or technical requirement that led to the creation of the file `{filename}`?
+
+2. Are there any non-obvious constraints or requirements that influenced how this file was implemented?
+
+3. What are the most important edge cases or unusual situations this code needs to handle that might not be immediately apparent from reading the source?
+
+4. Are there any performance considerations or optimizations in this file that would be important to maintain when making changes?
+
+5. What historical decisions or legacy requirements explain certain aspects of this file's implementation that might otherwise seem unusual?
+
+> Note: These questions are designed to capture contextual information that AI coding tools cannot infer from the code alone. Human developers should provide answers to improve the documentation and help AI coding tools better understand this file's implementation details, design decisions, and business context.
+"""
+
     def _generate_final_file_report(self, sections):
         """Generate the final report directly using the LLM"""
         # Format sections for the report
@@ -517,6 +605,12 @@ Return only this single question."""
         final_report = self.large_llm.invoke(message_list)
         comprehensive_content = final_report.content
         
+        # Generate open questions for human clarification
+        open_questions = self._generate_open_questions(self.file_path, comprehensive_content)
+        
+        # Append open questions to the documentation
+        comprehensive_content_with_questions = comprehensive_content + "\n\n" + open_questions
+        
         # Create a brief description for the MDC header
         description_system_prompt = f"""Create a concise one-line description of the file '{self.file_path}'. 
         Focus on its primary purpose and role in the codebase. 
@@ -556,7 +650,7 @@ alwaysApply: false
 """
         
         # Prepend the header to the report
-        final_report_with_header = mdc_header + comprehensive_content
+        final_report_with_header = mdc_header + comprehensive_content_with_questions
 
         return final_report_with_header
 
@@ -870,8 +964,15 @@ Dependency Information:
 
         # Invoke the LLM to create the report
         integration_report = self.large_llm.invoke(message_list)
+        report_content = integration_report.content
         
-        return integration_report.content
+        # Generate open questions for human clarification
+        open_questions = self._generate_open_questions(self.file_path, report_content)
+        
+        # Append open questions to the report
+        final_report = report_content + "\n\n" + open_questions
+        
+        return final_report
     
     def _detect_graph_type(self, session):
         """

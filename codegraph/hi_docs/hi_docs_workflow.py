@@ -35,6 +35,42 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+def update_doc_status(status_table, cognito_user_id, timestamp, update_dict):
+    """
+    Updates the documentation status in DynamoDB.
+    
+    Args:
+        status_table: DynamoDB table object 
+        cognito_user_id: User ID (PK)
+        timestamp: Timestamp for the job (SK)
+        update_dict: Dictionary of attributes to update
+    """
+    try:
+        # Build the update expression
+        update_expression = "SET updatedAt = :updatedAt"
+        expression_values = {
+            ":updatedAt": datetime.utcnow().isoformat() + 'Z'
+        }
+        
+        # Add each update item to the expression
+        for key, value in update_dict.items():
+            update_expression += f", {key} = :{key.replace('.', '_')}"
+            expression_values[f":{key.replace('.', '_')}"] = value
+        
+        # Update the record
+        status_table.update_item(
+            Key={
+                'PK': cognito_user_id,
+                'SK': timestamp
+            },
+            UpdateExpression=update_expression,
+            ExpressionAttributeValues=expression_values
+        )
+        logger.info(f"Updated documentation status for {cognito_user_id}: {update_dict}")
+    except Exception as e:
+        logger.error(f"Error updating documentation status: {e}", exc_info=True)
+
+
 def load_language_info():
     """
     Load language information from environment variables.
@@ -92,6 +128,30 @@ class DocumentationWorkflow:
         self.repo_description = repo_description
         self.timestamp = None
         self.provider = provider
+        
+        # Set up documentation status tracking
+        self.cognito_user_id = os.getenv("COGNITO_USER_ID", "")
+        self.doc_status_timestamp = os.getenv("DOC_STATUS_TIMESTAMP")
+        self.status_table = None
+        
+        # Convert timestamp to integer if provided
+        if self.doc_status_timestamp:
+            try:
+                self.doc_status_timestamp = int(self.doc_status_timestamp)
+                
+                # Initialize DynamoDB status table
+                dynamodb = boto3.resource('dynamodb')
+                self.status_table = dynamodb.Table("docsWorkflowStatus")
+                
+                # Update status to PROCESSING for overall stage
+                update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
+                    'overallStatus': 'PROCESSING'
+                })
+                logger.info(f"Updated overall documentation status to PROCESSING")
+            except (ValueError, Exception) as e:
+                logger.error(f"Error setting up documentation status tracking: {e}")
+                self.doc_status_timestamp = None
+                self.status_table = None
         
         # Set language information
         if language_info is None:
@@ -401,6 +461,102 @@ For each component or module you document, include a list of the associated file
             state["interview_report"] = "Unable to generate interview report due to an error."
             return state
     
+    def _generate_open_questions(self, topics_data, documentation_content):
+        """
+        Generate a set of open questions about the codebase that would benefit from human developer input.
+        These questions address aspects that are difficult for AI tools to infer from code alone.
+        
+        Args:
+            topics_data: Information about the identified topics in the codebase
+            documentation_content: Existing documentation content to avoid duplicate questions
+            
+        Returns:
+            str: Markdown section containing open questions for human clarification
+        """
+        # Create prompt for generating high-level questions
+        system_prompt = """You are analyzing a codebase to identify aspects that would benefit from human developer insight.
+
+Your task: Generate 5-8 specific questions about this codebase that:
+1. Address information AI coding tools can't easily infer from reading the code alone
+2. Focus on architectural decisions, business context, design principles, and future roadmaps
+3. Are not already answered in the existing documentation
+4. Would genuinely help an AI coding tool understand the system better
+
+THE QUESTIONS SHOULD:
+- Cover high-level architectural decisions and rationale
+- Address cross-cutting concerns that span multiple components
+- Focus on "why" decisions more than "what" functionality
+- Inquire about system constraints, requirements, or business goals
+- Cover non-obvious trade-offs, domain-specific knowledge, or historical context
+
+IMPORTANT:
+- Generate questions that developers with contextual knowledge could answer to help AI tools
+- Do not ask about code patterns or implementation details visible in the source
+- Focus on business context, historical decisions, and intent that's not captured in comments
+- Group questions into 2-3 categories based on aspect (architecture, business rules, roadmap, etc.)
+"""
+
+        user_prompt = f"""Generate 5-8 high-value questions that human developers should answer to provide context that AI tools can't discover from the code alone.
+
+The codebase has the following major components/topics:
+{str(topics_data)[:2000]}
+
+Here is part of the existing documentation (to avoid duplicate questions):
+{documentation_content[:3000] if documentation_content else "No existing documentation"}
+
+Format your response as a Markdown section titled "## Questions for Human Clarification" with 2-3 category headings for related questions.
+"""
+        
+        try:
+            # Use the large LLM for better question quality
+            large_llm = get_provider_llm(use_large_model=True)
+            
+            messages = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt}
+            ]
+            
+            response = large_llm.invoke(messages)
+            questions_content = response.content.strip()
+            
+            # Make sure the response has the right section title
+            if not questions_content.startswith("## Questions for Human Clarification"):
+                questions_content = "## Questions for Human Clarification\n\n" + questions_content
+            
+            # Add a note about the purpose of these questions
+            note = ("\n\n> Note: These questions are designed to capture contextual information that "
+                   "AI coding tools cannot infer from the code alone. Human developers should provide answers "
+                   "to improve the documentation and help AI coding tools better understand the system architecture, "
+                   "design decisions, and business context.")
+            
+            questions_content += note
+            
+            return questions_content
+        except Exception as e:
+            logger.error(f"Error generating open questions: {e}")
+            # Return a fallback set of questions
+            return """## Questions for Human Clarification
+
+### Architecture and Design Decisions
+
+1. What were the primary architectural constraints or requirements that shaped the overall design of this system?
+2. Are there any non-obvious dependencies or integration points with external systems that aren't clear from the code?
+3. What were the key trade-offs made in the architectural design and why were they chosen?
+
+### Business Context and Domain Knowledge
+
+4. What domain-specific terminology or concepts are critical to understanding the business logic but might not be explicitly defined in the code?
+5. Are there any business rules or regulatory requirements that influenced the implementation in non-obvious ways?
+6. How do the system's components map to real-world business processes or user journeys?
+
+### Evolution and Future Plans
+
+7. What parts of the codebase are considered legacy or technical debt that might be refactored in the future?
+8. Are there any planned major architectural changes or feature additions that developers should be aware of?
+
+> Note: These questions are designed to capture contextual information that AI coding tools cannot infer from the code alone. Human developers should provide answers to improve the documentation and help AI coding tools better understand the system architecture, design decisions, and business context.
+"""
+
     def _generate_enhanced_report(self, state: DocumentationState) -> DocumentationState:
         """
         Generate an enhanced final report combining the initial documentation and the interview report.
@@ -467,6 +623,14 @@ Your task is to merge these two sources into a cohesive, comprehensive documenta
    - What technical components implement this capability
 6. Include a "Files" subsection for each feature and technical aspect
 
+IMPORTANT CONSTRAINTS:
+- Limit to a MAXIMUM of 10-12 main topics. Ideally fewer than this MAXIMUM range.
+- Each main topic should have MAXIMUM 1-3 sub-topics 
+- The TOTAL number of topics and sub-topics combined should NOT exceed 25
+- Group and consolidate similar capabilities into broader topics
+- Ensure comprehensive coverage of ALL major functionality
+- Prioritize by importance - focus on core product capabilities
+
 Create a structure like:
 
 ## Key Projects in the Codebase
@@ -499,13 +663,22 @@ Create a complete, enhanced documentation that merges these sources, organizing 
             enhanced_llm = get_provider_llm(use_large_model=True)
             enhanced_response = enhanced_llm.invoke(enhanced_prompt)
             
+            # Generate the enhanced report
+            enhanced_content = enhanced_response.content
+            
+            # Generate open questions for human clarification
+            open_questions = self._generate_open_questions(identified_topics, enhanced_content)
+            
+            # Append open questions to the enhanced report
+            final_enhanced_content = enhanced_content + "\n\n" + open_questions
+            
             # Store the enhanced report in the state
-            state["enhanced_report"] = enhanced_response.content
+            state["enhanced_report"] = final_enhanced_content
             
             # Update the enhanced_markdown to use the new enhanced report
-            state["enhanced_markdown"] = enhanced_response.content
+            state["enhanced_markdown"] = final_enhanced_content
             
-            logger.info("Generated enhanced final report")
+            logger.info("Generated enhanced final report with human clarification questions")
             return state
             
         except Exception as e:
@@ -586,6 +759,14 @@ Create a complete, enhanced documentation that merges these sources, organizing 
             
             if not final_state:
                 logger.error("Main documentation workflow failed to return a state")
+                
+                # Update status to FAILED
+                if self.status_table and self.doc_status_timestamp:
+                    update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
+                        'overallStatus': 'FAILED',
+                        'error': 'Main documentation workflow failed to return a state'
+                    })
+                
                 return initial_state
                 
             logger.info("Main documentation workflow completed successfully!")
@@ -614,12 +795,44 @@ Create a complete, enhanced documentation that merges these sources, organizing 
             except Exception as e:
                 logger.error(f"Error saving enhanced report: {e}")
             
+            # Update status to COMPLETED for overall stage
+            if self.status_table and self.doc_status_timestamp:
+                update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
+                    'overallStatus': 'COMPLETED'
+                })
+                logger.info("Updated overall documentation status to COMPLETED")
+            
+            # Trigger topicwise documentation workflow after overall is complete
+            try:
+                trigger_topicwise_documentation(
+                    repo_name=os.getenv("REPO_NAME", ""),
+                    repo_owner=os.getenv("REPO_OWNER", ""),
+                    provider=self.provider
+                )
+                logger.info("Triggered topicwise documentation workflow")
+            except Exception as e:
+                logger.error(f"Error triggering topicwise documentation: {e}")
+                
+                # Update error status but don't change overall status (it was still completed)
+                if self.status_table and self.doc_status_timestamp:
+                    update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
+                        'error': f"Error triggering topicwise documentation: {str(e)}"
+                    })
+            
             return final_state
         except Exception as e:
             import traceback
             logger.error(f"Error during documentation workflow: {str(e)}")
             logger.error(f"Error type: {type(e).__name__}")
             logger.error(f"Traceback: {traceback.format_exc()}")
+            
+            # Update status to FAILED
+            if self.status_table and self.doc_status_timestamp:
+                update_doc_status(self.status_table, self.cognito_user_id, self.doc_status_timestamp, {
+                    'overallStatus': 'FAILED',
+                    'error': f"Error during documentation workflow: {str(e)}"
+                })
+                logger.info("Updated overall documentation status to FAILED")
             
             # Try to return partial state if available
             if final_state:
@@ -642,6 +855,9 @@ def trigger_topicwise_documentation(repo_name, repo_owner, provider=None):
     """
     logger.info("Triggering topicwise documentation Fargate task")
     
+    # Get status tracking timestamp if available
+    doc_status_timestamp = os.getenv("DOC_STATUS_TIMESTAMP")
+    
     ecs_client = boto3.client('ecs')
     try:
         # Setup environment variables for the Fargate task
@@ -660,9 +876,12 @@ def trigger_topicwise_documentation(repo_name, repo_owner, provider=None):
             {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
             {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET_NAME", "")},
             {'name': 'COGNITO_USER_ID', 'value': os.getenv("COGNITO_USER_ID", "")}
-            
         ]
         
+        # Add timestamp for status tracking if available
+        if doc_status_timestamp:
+            env_vars.append({'name': 'DOC_STATUS_TIMESTAMP', 'value': str(doc_status_timestamp)})
+            
         # Add provider if it's specified
         if provider:
             env_vars.append({'name': 'PROVIDER', 'value': provider})
@@ -690,6 +909,22 @@ def trigger_topicwise_documentation(repo_name, repo_owner, provider=None):
             }
         )
         logger.info("Topicwise documentation Fargate task triggered successfully.")
+        
+        # Update topic&subtopicStatus to PROCESSING if status tracking is enabled
+        cognito_user_id = os.getenv("COGNITO_USER_ID", "")
+        if doc_status_timestamp and cognito_user_id:
+            try:
+                # Initialize DynamoDB status table
+                dynamodb = boto3.resource('dynamodb')
+                status_table = dynamodb.Table("docsWorkflowStatus")
+                
+                # Update status to PROCESSING for topic&subtopic stage
+                update_doc_status(status_table, cognito_user_id, int(doc_status_timestamp), {
+                    'topic&subtopicStatus': 'PROCESSING'
+                })
+                logger.info("Updated topic & subtopic documentation status to PROCESSING")
+            except Exception as e:
+                logger.error(f"Error updating topic & subtopic status: {e}")
     except Exception as task_error:
         logger.error("Error triggering topicwise documentation Fargate task: %s", task_error, exc_info=True)
 
