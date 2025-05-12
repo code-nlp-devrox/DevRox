@@ -473,7 +473,7 @@ def lambda_handler(event, context):
                         'updatedAt': datetime.utcnow().isoformat() + 'Z'
                     }
                 )
-                logger.info(f"Created initial documentation status record with cognito_user_id: {cognito_user_id}")
+                logger.info(f"Created initial documentation status record with all workflow statuses for cognito_user_id: {cognito_user_id}")
                 
                 # Validate cognito_user_id again before passing to Fargate
                 if not cognito_user_id or cognito_user_id.strip() == '':

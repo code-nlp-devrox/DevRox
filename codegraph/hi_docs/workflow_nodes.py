@@ -293,22 +293,43 @@ def generate_final_summary(state: DocumentationState) -> DocumentationState:
                 
                 topics_context += f"\n### {subtopic_name}\n{subtopic_summary}\n"
         
+        # Update the prompt to include a dedicated component interactions section
         # Create the main prompt
         prompt = f"""
         As a technical documentation expert, your task is to create comprehensive documentation for the {repo_name} codebase written in {repo_language}.
         
         Based on the following component summaries, create a well-structured technical documentation that:
         1. Provides a clear overview of the entire codebase and its purpose
-        2. Explains each major component and its subcomponents
-        3. Describes relationships and interactions between components
-        4. Highlights key architectural patterns and design decisions
-        5. Would help a new developer understand how the codebase works
-        6. INCLUDES A SECTION TITLED "Questions Needing Clarification" with 5-8 specific questions about the codebase that would benefit from human developer input to create clearer documentation
+        2. Identifies 4-8 major high-level product capabilities or components (NOT more than 8)
+        3. Explains how each product capability solves specific user/customer needs
+        4. Describes relationships and interactions between these capabilities
+        5. Would help a new developer understand the value and architecture of the system
+        6. INCLUDES A SECTION TITLED "Questions Needing Clarification" with exactly 5 specific questions focused on how different components in the codebase tie together
+        
+        IMPORTANT GUIDELINES FOR IDENTIFYING TOPICS:
+        - Focus on PRODUCT CAPABILITIES rather than code organization
+        - Group related functionality into cohesive, value-oriented features
+        - Organize around what the software DOES for users, not how the code is structured
+        - Name topics based on their business purpose, not technical implementation
+        - Include 1-3 subtopics under each main topic to explain key technical components
+        - For each topic and subtopic, clearly list the relevant files
+        
+        DEDICATED COMPONENT INTERACTIONS SECTION:
+        You MUST include a prominent section titled "## Component Interactions and Integration Points" that provides:
+        - A detailed explanation of how the major components work together
+        - The data flow between different parts of the system
+        - API boundaries and interface points between components
+        - Dependencies and coupling patterns between modules
+        - Common integration patterns used throughout the codebase
+        - Sequence of operations for key processes that span multiple components
         
         For the "Questions Needing Clarification" section:
-        - Focus on architectural decisions, business logic, and design choices that aren't obvious from the code
-        - Ask about cross-component interactions that are unclear
-        - Include questions about implementation details that would benefit from expert explanation
+        - FOCUS EXCLUSIVELY ON HOW COMPONENTS INTERACT AND INTEGRATE with each other
+        - Ask about data flow between components (how information passes between modules)
+        - Ask about coupling patterns and dependency management between components
+        - Ask about integration points and interfaces between major subsystems
+        - Ask about architectural boundaries and how they're enforced
+        - Ask about potential bottlenecks in component interactions
         - These questions will be used for further interviews with codebase experts
         
         {existing_doc_context}
@@ -320,8 +341,9 @@ def generate_final_summary(state: DocumentationState) -> DocumentationState:
         - A title
         - Introduction and overview
         - Architecture and design
-        - Component descriptions (organized hierarchically)
-        - Questions Needing Clarification (with 5-8 specific questions)
+        - Component descriptions (as 4-8 main product capabilities with 1-3 subtopics each)
+        - Component Interactions and Integration Points (detailed section on how components work together)
+        - Questions Needing Clarification (with exactly 5 specific questions about component interactions and relationships)
         - Conclusion
         
         Use markdown formatting for better readability.

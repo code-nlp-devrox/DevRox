@@ -1,5 +1,6 @@
 import json
 from typing import List, Dict, Any
+import re
 
 def count_tokens(text: str) -> int:
     """Naively approximate token count by splitting on whitespace."""
@@ -108,219 +109,248 @@ def parse_final_summary(text: str) -> Dict[str, Any]:
     """
     Parses the final aggregated summary text into a nested JSON structure
     under the key "codebase_documentation".
+    
+    Enhanced version that handles more varied document structures and robustly
+    extracts topics and subtopics from technical documentation.
     """
-    sections = []
-    text_to_split = text
-
-    # Find "Key Projects in the Codebase:"
-    key_projects_idx = text_to_split.find("Key Projects in the Codebase:")
-    if key_projects_idx > 0:
-        sections.append(text_to_split[:key_projects_idx].strip())
-        text_to_split = text_to_split[key_projects_idx:]
-    else:
-        # Alternative headings for the project section
-        for alt_heading in ["Main Features", "Product Capabilities", "Key Capabilities", "Primary Features"]:
-            alt_idx = text_to_split.find(f"{alt_heading}:")
-            if alt_idx > 0:
-                sections.append(text_to_split[:alt_idx].strip())
-                text_to_split = text_to_split[alt_idx:]
-                break
-        else:  # No alternative heading found
-            sections.append(text_to_split)
-            text_to_split = ""
-
-    # Find "Topic Connections:"
-    topic_connections_idx = text_to_split.find("Topic Connections:")
-    if topic_connections_idx > 0:
-        sections.append(text_to_split[:topic_connections_idx].strip())
-        sections.append(text_to_split[topic_connections_idx:].strip())
-    else:
-        # Alternative headings for connections section
-        for alt_heading in ["Feature Relationships", "Component Interactions", "Integration Points", "Feature Dependencies"]:
-            alt_idx = text_to_split.find(f"{alt_heading}:")
-            if alt_idx > 0:
-                sections.append(text_to_split[:alt_idx].strip())
-                sections.append(text_to_split[alt_idx:].strip())
-                break
-        if text_to_split:  # If we didn't find any alternative heading but have text
-            sections.append(text_to_split)
-
-    overall_summary = sections[0] if sections else ""
-    projects_text = ""
-    topic_connections = []
-
-    if len(sections) > 1:
-        # Second section is Key Projects/Features
-        for heading in ["Key Projects in the Codebase:", "Main Features:", "Product Capabilities:", "Key Capabilities:", "Primary Features:"]:
-            if heading in sections[1]:
-                projects_text = sections[1].replace(heading, "").strip()
-                break
-        else:
-            projects_text = sections[1]
-
-        # Third section is Topic Connections
-        if len(sections) > 2:
-            connections_text = ""
-            for heading in ["Topic Connections:", "Feature Relationships:", "Component Interactions:", "Integration Points:", "Feature Dependencies:"]:
-                if heading in sections[2]:
-                    connections_text = sections[2].replace(heading, "").strip()
-                    break
+    # Normalize line endings and clean up text
+    text = text.replace('\r\n', '\n').replace('\r', '\n')
+    
+    # Find the overall summary - everything before the component descriptions
+    component_section_patterns = [
+        re.compile(r'#+\s*(Component Descriptions|Key Projects|Main Components|Major Features|Primary Features)', re.IGNORECASE),
+        re.compile(r'#+\s*([0-9]+\.\s*[A-Z])', re.IGNORECASE)  # Matches numbered components like "## 1. AI-Driven..."
+    ]
+    
+    # Find where component descriptions begin
+    component_match_pos = len(text)
+    for pattern in component_section_patterns:
+        matches = list(pattern.finditer(text))
+        if matches:
+            pos = matches[0].start()
+            if pos < component_match_pos:
+                component_match_pos = pos
+    
+    # Split into overall summary and the rest
+    overall_summary = text[:component_match_pos].strip() if component_match_pos < len(text) else text
+    remaining_text = text[component_match_pos:] if component_match_pos < len(text) else ""
+    
+    # Extract component interactions section
+    component_interactions = ""
+    interactions_patterns = [
+        re.compile(r'#+\s*(Component Interactions and Integration Points|Integration Points|Component Integration|How Components Work Together)', re.IGNORECASE)
+    ]
+    
+    for pattern in interactions_patterns:
+        interactions_match = pattern.search(text)
+        if interactions_match:
+            interactions_start = interactions_match.start()
+            interactions_section = text[interactions_start:]
+            
+            # Find the next header to determine where this section ends
+            next_header = re.search(r'#+\s+[A-Za-z]', interactions_section[10:])
+            if next_header:
+                interactions_end = next_header.start() + 10
+                component_interactions = interactions_section[:interactions_end].strip()
             else:
-                connections_text = sections[2]
-                
-            for line in connections_text.split('\n'):
-                line = line.strip()
-                if line.startswith('-') or line.startswith('*'):
-                    topic_connections.append(line[1:].strip())
-                elif line and not line.isspace():
-                    topic_connections.append(line.strip())
-
+                # If no next header, take up to questions section or end
+                questions_match = re.search(r'#+\s+Questions', interactions_section)
+                if questions_match:
+                    interactions_end = questions_match.start()
+                    component_interactions = interactions_section[:interactions_end].strip()
+                else:
+                    component_interactions = interactions_section.strip()
+            
+            # Remove the heading itself
+            heading_end = interactions_section.find('\n')
+            if heading_end > 0:
+                component_interactions = component_interactions[heading_end:].strip()
+            
+            break
+    
+    # Extract Questions Needing Clarification section to prevent it being mistaken for component topics
+    questions_section = ""
+    questions_pattern = re.compile(r'#+\s*(Questions Needing Clarification|Questions for Clarification)', re.IGNORECASE)
+    questions_match = questions_pattern.search(text)
+    
+    if questions_match:
+        questions_start = questions_match.start()
+        questions_section_text = text[questions_start:]
+        
+        # Find the next section header after questions
+        next_section = re.search(r'#+\s+[A-Za-z]', questions_section_text[10:])
+        if next_section:
+            questions_end = next_section.start() + 10
+            questions_section = questions_section_text[:questions_end].strip()
+        else:
+            questions_section = questions_section_text.strip()
+    
+    # Extract component connections/topic connections
+    topic_connections = []
+    connections_pattern = re.compile(r'#+\s*(Component Relationships|Topic Connections|Integration Points)', re.IGNORECASE)
+    connections_match = connections_pattern.search(remaining_text)
+    
+    if connections_match:
+        connections_section = remaining_text[connections_match.start():]
+        # Find the next section header after connections
+        next_section = re.search(r'#+\s*[A-Za-z]', connections_section[10:])
+        if next_section:
+            connections_section = connections_section[:next_section.start() + 10]
+        
+        # Extract bullet points or lines from connections section
+        for line in connections_section.split('\n'):
+            line = line.strip()
+            if line.startswith('-') or line.startswith('*'):
+                connection_text = line[1:].strip()
+                if connection_text and not connection_text.isspace():
+                    topic_connections.append(connection_text)
+    
+    # Extract topics and subtopics
     topics = []
     current_topic = None
-
-    # Process each line of the projects/features text
-    for line in projects_text.split('\n'):
-        line = line.strip()
-        if not line:
+    
+    # Pattern to identify main topics (level 2 or 3 headings, or numbered items)
+    main_topic_pattern = re.compile(r'^(?:#+\s*(?:[0-9]+\.)?\s*([^#\n]+)|(?:[0-9]+)\.\s*([^:\n]+)(?:\s*[:–—-]|$))', re.MULTILINE)
+    
+    # Find all potential main topics in the text - exclude the Questions Needing Clarification section
+    remaining_text_without_questions = remaining_text
+    if questions_section and questions_section in remaining_text:
+        remaining_text_without_questions = remaining_text.replace(questions_section, "")
+    
+    main_topic_matches = list(main_topic_pattern.finditer(remaining_text_without_questions))
+    
+    for i, match in enumerate(main_topic_matches):
+        # Determine the bounds of this section (to next heading or end)
+        section_start = match.start()
+        section_end = len(remaining_text_without_questions)
+        if i < len(main_topic_matches) - 1:
+            section_end = main_topic_matches[i+1].start()
+        
+        section_text = remaining_text_without_questions[section_start:section_end]
+        
+        # Extract the topic name
+        topic_name = match.group(1) if match.group(1) else match.group(2)
+        topic_name = topic_name.strip()
+        
+        # Clean up the topic name (remove "Topic:" prefix if present)
+        if "Topic:" in topic_name:
+            topic_name = topic_name.split("Topic:", 1)[1].strip()
+            
+        # Skip sections that are clearly not component descriptions
+        if any(excluded in topic_name.lower() for excluded in ["question", "conclusion", "introduction", "overview", "architecture", "component interactions"]):
             continue
-
-        # Main topic patterns
-        # 1. Detect numbered topics: "1. Topic: Feature Name – Description"
-        # 2. Detect headings: "### Feature Name" 
-        # 3. Detect bullet points: "* Feature Name:"
-        is_main_topic = False
-        topic_data = ""
         
-        # Pattern 1: Numbered topics with or without "Topic:" prefix
-        if line[0].isdigit() and '. ' in line[:10]:
-            is_main_topic = True
-            topic_data = line[line.find('. ') + 2:].strip()
+        # Also skip any numbered items that are likely questions or examples
+        if re.match(r'^[0-9]+\.\s+', topic_name) and ('?' in topic_name or topic_name.startswith('**')):
+            continue
+            
+        # Extract summary - look for the first paragraph after the heading
+        summary_match = re.search(r'(?:\n|^)([^\n#]+)(?:\n|$)', section_text)
+        topic_summary = summary_match.group(1).strip() if summary_match else ""
         
-        # Pattern 2: Heading-style topics
-        elif line.startswith('#'):
-            # Remove heading markers
-            clean_line = line.lstrip('#').strip()
-            if clean_line and not clean_line[0].isdigit():  # Avoid capturing subtopic headings
-                is_main_topic = True
-                topic_data = clean_line
-                
-        # Pattern 3: Bullet points
-        elif line.startswith('*') or line.startswith('-'):
-            clean_line = line[1:].strip()
-            if ':' in clean_line and not clean_line.startswith('Sub-Topic:'):
-                is_main_topic = True
-                topic_data = clean_line
-                
-        if is_main_topic:
-            topic_name = ""
-            topic_summary = ""
-            topic_files = []
-
-            # Extract topic name and summary
-            if "Topic:" in topic_data:
-                topic_data = topic_data.replace("Topic:", "").strip()
-                
-            # Handle various separators between topic name and description
-            for separator in [' – ', ' - ', ': ', ' — ']:
-                if separator in topic_data:
-                    parts = topic_data.split(separator, 1)
-                    topic_name = parts[0].strip()
-                    rest = parts[1].strip()
-                    
-                    # Extract files if mentioned
-                    if "Files:" in rest:
-                        summary_files = rest.split("Files:", 1)
-                        topic_summary = summary_files[0].strip()
-                        if topic_summary.endswith('.'):
-                            topic_summary = topic_summary[:-1]
-                        files_part = summary_files[1].strip()
-                        if files_part.endswith('.'):
-                            files_part = files_part[:-1]
-                        topic_files = [f.strip() for f in files_part.split(",") if f.strip()]
-                    else:
-                        topic_summary = rest
-                    break
-            else:
-                # If no separator found, use the whole string as the topic name
-                topic_name = topic_data
-
-            current_topic = {
-                "topic": topic_name,
-                "summary": topic_summary,
-                "files": topic_files,
-                "sub_topics": []
-            }
-            topics.append(current_topic)
-
-        # Sub-topic patterns (multiple patterns for flexibility)
-        elif current_topic and any([
-            # 1.1, 1.2 style subtopics
-            line[0].isdigit() and '.' in line[:5] and line[line.find('.') + 1].isdigit(),
-            # Sub-heading style
-            line.startswith('####') or line.startswith('- Sub-Topic:') or line.startswith('* Sub-Topic:'),
-            # Indented bullet points that might be subtopics
-            line.startswith('  -') or line.startswith('  *') or line.startswith('\t-')
-        ]):
-            subtopic_data = ""
+        # Extract files if mentioned
+        topic_files = []
+        files_match = re.search(r'Files:\s*([^\n]+)(?:\n|$)', section_text)
+        if files_match:
+            files_text = files_match.group(1).strip()
+            topic_files = [f.strip() for f in re.split(r',|\n', files_text) if f.strip()]
+        
+        # Create the topic entry
+        current_topic = {
+            "topic": topic_name,
+            "summary": topic_summary,
+            "files": topic_files,
+            "sub_topics": []
+        }
+        
+        # Find subtopics in this section
+        subtopic_pattern = re.compile(r'(?:^[0-9]+\.[0-9]+\.\s*([^\n]+)|^####\s*([^\n]+)|^\s*(?:[-*])\s*(?:Sub-Topic:)?\s*([^\n]+))', re.MULTILINE)
+        subtopic_matches = list(subtopic_pattern.finditer(section_text))
+        
+        for subtopic_match in subtopic_matches:
+            # Get the subtopic name from whichever group matched
+            subtopic_name = next((g for g in subtopic_match.groups() if g), "").strip()
             
-            # Pattern 1: Numbered subtopics (1.1, 1.2)
-            if line[0].isdigit() and '.' in line[:5] and line[line.find('.') + 1].isdigit():
-                subtopic_data = line[line.find(' ') + 1:].strip()
-            
-            # Pattern 2: Sub-heading style
-            elif line.startswith('####'):
-                subtopic_data = line.replace('####', '').strip()
-            
-            # Pattern 3: Bullet points with Sub-Topic prefix
-            elif "Sub-Topic:" in line:
-                subtopic_data = line.split("Sub-Topic:", 1)[1].strip()
-            
-            # Pattern 4: Indented bullets that might be subtopics
-            elif line.startswith('  -') or line.startswith('  *') or line.startswith('\t-'):
-                subtopic_data = line.lstrip(' \t-*').strip()
-
-            subtopic_name = ""
-            subtopic_summary = ""
-            subtopic_files = []
-            
-            # Handle various separators between subtopic name and description
-            for separator in [' – ', ' - ', ': ', ' — ']:
-                if separator in subtopic_data:
-                    parts = subtopic_data.split(separator, 1)
-                    subtopic_name = parts[0].strip()
-                    rest = parts[1].strip()
-                    
-                    # Extract files if mentioned
-                    if "Files:" in rest:
-                        summary_files = rest.split("Files:", 1)
-                        subtopic_summary = summary_files[0].strip()
-                        if subtopic_summary.endswith('.'):
-                            subtopic_summary = subtopic_summary[:-1]
-                        files_part = summary_files[1].strip()
-                        if files_part.endswith('.'):
-                            files_part = files_part[:-1]
-                        subtopic_files = [f.strip() for f in files_part.split(",") if f.strip()]
-                    else:
-                        subtopic_summary = rest
-                    break
-            else:
-                # If no separator found, use the whole string as the subtopic name
-                subtopic_name = subtopic_data
-
+            # Clean up subtopic name
             if "Sub-Topic:" in subtopic_name:
-                subtopic_name = subtopic_name.replace("Sub-Topic:", "").strip()
-
+                subtopic_name = subtopic_name.split("Sub-Topic:", 1)[1].strip()
+            
+            # Remove any asterisks or other markers that might cause formatting issues
+            subtopic_name = re.sub(r'^\*+', '', subtopic_name).strip()
+            
+            # Skip if this is likely not a real subtopic
+            if len(subtopic_name) < 3 or "file" in subtopic_name.lower():
+                continue
+            
+            # Extract subtopic summary - text after the name until next line break
+            subtopic_summary = ""
+            if ":" in subtopic_name:
+                parts = subtopic_name.split(":", 1)
+                subtopic_name = parts[0].strip()
+                subtopic_summary = parts[1].strip()
+            
+            # Extract files for this subtopic if mentioned
+            subtopic_files = []
+            subtopic_pos = subtopic_match.start()
+            subtopic_end = section_end
+            next_subtopic = next((sm for sm in subtopic_matches if sm.start() > subtopic_pos), None)
+            if next_subtopic:
+                subtopic_end = next_subtopic.start()
+            
+            subtopic_section = section_text[subtopic_pos:subtopic_end]
+            sub_files_match = re.search(r'Files:\s*([^\n]+)(?:\n|$)', subtopic_section)
+            if sub_files_match:
+                files_text = sub_files_match.group(1).strip()
+                subtopic_files = [f.strip() for f in re.split(r',|\n', files_text) if f.strip()]
+            
+            # Add the subtopic
             current_topic["sub_topics"].append({
                 "sub_topic": subtopic_name,
                 "summary": subtopic_summary,
                 "files": subtopic_files
             })
-
+        
+        # Add the topic to our list
+        topics.append(current_topic)
+    
+    # If we couldn't extract topics using headings, try to use lists or other structure
+    if not topics:
+        # Look for numbered lists
+        list_items = re.finditer(r'(?:^|\n)([0-9]+)\.\s+([^\n]+)', text)
+        for item in list_items:
+            topic_name = item.group(2).strip()
+            if ":" in topic_name:
+                name_parts = topic_name.split(":", 1)
+                topic_name = name_parts[0].strip()
+                topic_summary = name_parts[1].strip()
+            else:
+                topic_summary = ""
+            
+            topics.append({
+                "topic": topic_name,
+                "summary": topic_summary,
+                "files": [],
+                "sub_topics": []
+            })
+    
+    # Extract clarification questions from the questions section
+    clarification_questions = []
+    if questions_section:
+        # Find all questions marked with numbers or bullets
+        for line in questions_section.split('\n'):
+            line = line.strip()
+            # Look for numbered or bulleted lines with question marks
+            if (re.match(r'^[0-9]+\.', line) or line.startswith('-') or line.startswith('*')) and '?' in line:
+                clarification_questions.append(line.strip())
+    
+    # Final result structure
     return {
         "codebase_documentation": {
             "overall_summary": overall_summary,
             "topics": topics,
-            "topic_connections": topic_connections
+            "topic_connections": topic_connections,
+            "component_interactions": component_interactions,
+            "clarification_questions": clarification_questions[:5]  # Limit to 5 questions
         }
     }
 

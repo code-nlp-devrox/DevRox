@@ -428,9 +428,13 @@ class TopicDocumentationWorkflow:
                 
                 # Update status to PROCESSING for topic & subtopic stage
                 update_doc_status(self.status_table, self.cognito_user_id, {
-                    'topicAndSubtopicStatus': 'PROCESSING'
+                    'docGenJobStatus': 'PROCESSING',
+                    'filewiseStatus': 'COMPLETED',
+                    'overallDocsStatus': 'COMPLETED',
+                    'topicAndSubtopicStatus': 'PROCESSING',
+                    'zipSaved': 'PENDING'
                 })
-                logger.info(f"Updated topic & subtopic documentation status to PROCESSING")
+                logger.info(f"Updated all documentation workflow statuses - topicwise documentation starting")
             except Exception as e:
                 logger.error(f"Error setting up documentation status tracking: {e}")
                 self.status_table = None
@@ -1067,9 +1071,13 @@ alwaysApply: true
         if self.status_table and self.cognito_user_id:
             try:
                 update_doc_status(self.status_table, self.cognito_user_id, {
+                    'docGenJobStatus': 'PROCESSING',
+                    'filewiseStatus': 'COMPLETED',
+                    'overallDocsStatus': 'COMPLETED',
+                    'topicAndSubtopicStatus': 'COMPLETED',
                     'zipSaved': 'PROCESSING'
                 })
-                logger.info("Updated zipSaved status to PROCESSING")
+                logger.info("Updated all documentation workflow statuses - zip creation starting")
             except Exception as e:
                 logger.error(f"Error updating zipSaved status to PROCESSING: {e}")
         
@@ -1098,10 +1106,14 @@ alwaysApply: true
                 if self.status_table and self.cognito_user_id:
                     try:
                         update_doc_status(self.status_table, self.cognito_user_id, {
+                            'docGenJobStatus': 'FAILED',
+                            'filewiseStatus': 'COMPLETED',
+                            'overallDocsStatus': 'COMPLETED',
+                            'topicAndSubtopicStatus': 'COMPLETED',
                             'zipSaved': 'FAILED',
                             'error': 'No documentation files found to zip'
                         })
-                        logger.info("Updated zipSaved status to FAILED (no files found)")
+                        logger.info("Updated all documentation workflow statuses - zip creation failed")
                     except Exception as e:
                         logger.error(f"Error updating zipSaved status to FAILED: {e}")
                 return
@@ -1143,11 +1155,13 @@ alwaysApply: true
                 if self.status_table and self.cognito_user_id:
                     try:
                         update_doc_status(self.status_table, self.cognito_user_id, {
-                            'zipSaved': 'COMPLETED',
-                            'docGenJobStatus': 'COMPLETED'  # Also update the overall job status to COMPLETED
+                            'docGenJobStatus': 'COMPLETED',
+                            'filewiseStatus': 'COMPLETED',
+                            'overallDocsStatus': 'COMPLETED',
+                            'topicAndSubtopicStatus': 'COMPLETED',
+                            'zipSaved': 'COMPLETED'
                         })
-                        logger.info("Updated zipSaved status to COMPLETED")
-                        logger.info("Updated docGenJobStatus to COMPLETED")
+                        logger.info("Updated all documentation workflow statuses - workflow complete")
                     except Exception as e:
                         logger.error(f"Error updating zipSaved status to COMPLETED: {e}")
         
@@ -1157,16 +1171,87 @@ alwaysApply: true
             if self.status_table and self.cognito_user_id:
                 try:
                     update_doc_status(self.status_table, self.cognito_user_id, {
+                        'docGenJobStatus': 'FAILED',
+                        'filewiseStatus': 'COMPLETED',
+                        'overallDocsStatus': 'COMPLETED',
+                        'topicAndSubtopicStatus': 'COMPLETED',
                         'zipSaved': 'FAILED',
                         'error': f"Error creating zip file: {str(e)}"
                     })
-                    logger.info("Updated zipSaved status to FAILED")
+                    logger.info("Updated all documentation workflow statuses - zip creation failed")
                 except Exception as status_e:
                     logger.error(f"Error updating zipSaved status to FAILED: {status_e}")
+
+    def _delete_existing_component_docs(self):
+        """
+        Delete all existing component documentation files in S3 before generating new ones.
+        This ensures no stale documentation remains from previous runs.
+        """
+        if not s3_bucket:
+            logger.warning("S3_BUCKET environment variable not set. Cannot delete existing component docs.")
+            return
+
+        # Get repo information
+        repo_owner = self.repo_owner
+        repo_name = self.repo_name
+        cognito_user_id = COGNITO_USER_ID
+
+        if not repo_owner or not repo_name or not cognito_user_id:
+            logger.warning("Missing repository or user information. Cannot delete existing component docs.")
+            return
+
+        try:
+            logger.info("Deleting existing component documentation files in S3...")
+            
+            # Prefixes to delete
+            prefixes = [
+                f"{cognito_user_id}/{repo_owner}/{repo_name}/.cursor/rules/component/",
+                f"{cognito_user_id}/{repo_owner}/{repo_name}/.human/rules/component/"
+            ]
+            
+            deleted_count = 0
+            
+            # Delete files under each prefix
+            for prefix in prefixes:
+                # List all objects under this prefix
+                paginator = self.s3_client.get_paginator('list_objects_v2')
+                pages = paginator.paginate(
+                    Bucket=s3_bucket,
+                    Prefix=prefix
+                )
+                
+                # Process each page of results
+                for page in pages:
+                    if "Contents" not in page:
+                        continue
+                    
+                    # Collect keys to delete
+                    keys_to_delete = [{"Key": obj["Key"]} for obj in page["Contents"]]
+                    
+                    if not keys_to_delete:
+                        continue
+                    
+                    # Delete objects in batches of 1000 (S3 API limit)
+                    for i in range(0, len(keys_to_delete), 1000):
+                        batch = keys_to_delete[i:i+1000]
+                        if batch:
+                            self.s3_client.delete_objects(
+                                Bucket=s3_bucket,
+                                Delete={"Objects": batch}
+                            )
+                            deleted_count += len(batch)
+            
+            logger.info(f"Successfully deleted {deleted_count} existing component documentation files")
+        except Exception as e:
+            logger.error(f"Error deleting existing component documentation: {str(e)}", exc_info=True)
+            logger.warning("Will continue with documentation generation despite deletion error")
 
     def run(self) -> None:
         """Run the entire documentation workflow"""
         try:
+            # Delete existing component documentation files to avoid stale docs
+            self._delete_existing_component_docs()
+            
             # Load nested summary
             nested_summary = self.load_nested_summary()
             if not nested_summary:
@@ -1297,10 +1382,13 @@ alwaysApply: true
             # Update status to COMPLETED
             if self.status_table and self.cognito_user_id:
                 update_doc_status(self.status_table, self.cognito_user_id, {
+                    'docGenJobStatus': 'PROCESSING',
+                    'filewiseStatus': 'COMPLETED',
+                    'overallDocsStatus': 'COMPLETED',
                     'topicAndSubtopicStatus': 'COMPLETED',
-                    'docGenJobStatus': 'COMPLETED'  # Mark the entire job as complete
+                    'zipSaved': 'PENDING'
                 })
-                logger.info("Updated topic & subtopic documentation status to COMPLETED")
+                logger.info("Updated all documentation workflow statuses - topicwise documentation complete")
                 logger.info("Updated overall job status to COMPLETED - entire documentation process finished")
             
         except Exception as e:
@@ -1309,10 +1397,14 @@ alwaysApply: true
             # Update status to FAILED
             if self.status_table and self.cognito_user_id:
                 update_doc_status(self.status_table, self.cognito_user_id, {
+                    'docGenJobStatus': 'FAILED',
+                    'filewiseStatus': 'COMPLETED',
+                    'overallDocsStatus': 'COMPLETED',
                     'topicAndSubtopicStatus': 'FAILED',
+                    'zipSaved': 'FAILED',
                     'error': f"Error in topic & subtopic documentation workflow: {str(e)}"
                 })
-                logger.info("Updated topic & subtopic documentation status to FAILED")
+                logger.info("Updated all documentation workflow statuses - topicwise documentation failed")
         
         finally:
             # Always create the rules.zip at the end

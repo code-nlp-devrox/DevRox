@@ -248,10 +248,10 @@ def update_doc_status(status_table, cognito_user_id, update_dict):
         # Add each update item to the expression
         for key, value in processed_update_dict.items():
             # Create a safe attribute name for all keys to be consistent
-            safe_key = f"#{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"
-            update_expression += f", {safe_key} = :{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"
-            expression_names[safe_key] = key
-            expression_values[f":{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"] = value
+                safe_key = f"#{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"
+                update_expression += f", {safe_key} = :{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"
+                expression_names[safe_key] = key
+                expression_values[f":{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"] = value
         
         # Update the record
         update_params = {
@@ -345,9 +345,13 @@ class DocumentationWorkflow:
                 
                 # Update status to PROCESSING for overall stage
                 update_doc_status(self.status_table, self.cognito_user_id, {
-                    'overallDocsStatus': 'PROCESSING'
+                    'docGenJobStatus': 'PROCESSING',
+                    'overallDocsStatus': 'PROCESSING',
+                    'filewiseStatus': 'COMPLETED', 
+                    'topicAndSubtopicStatus': 'PENDING',
+                    'zipSaved': 'PENDING'
                 })
-                logger.info(f"Updated overall documentation status to PROCESSING")
+                logger.info(f"Updated all documentation workflow statuses at initialization")
             except Exception as e:
                 logger.error(f"Error setting up documentation status tracking: {e}")
                 self.status_table = None
@@ -367,9 +371,6 @@ class DocumentationWorkflow:
         # Initialize the main documentation generation graph
         self.graph = self._build_graph()
         
-        # Initialize the interview graph
-        self.interview_graph = self._build_interview_graph()
-        
         # Final GC after initialization
         gc.collect()
         log_memory_usage("After workflow initialization")
@@ -384,7 +385,7 @@ class DocumentationWorkflow:
         memory_saver = DriverSafeMemorySaver()
         
         builder = StateGraph(DocumentationState)
-        
+
         # Add all the nodes with proper typing
         builder.add_node("load_repository_info", memory_monitored(load_repository_info))
         builder.add_node("load_modules", memory_monitored(load_modules))
@@ -415,48 +416,108 @@ class DocumentationWorkflow:
         # Compile with checkpoint configuration
         return builder.compile(checkpointer=memory_saver)
 
-    def _build_interview_graph(self) -> StateGraph:
+    def _generate_open_questions(self, topics_data, documentation_content):
         """
-        Build the interview graph between technical writer and codebase expert.
+        Generate a set of open questions about the codebase that would benefit from human developer input.
+        These questions address aspects that are difficult for AI tools to infer from code alone.
+        
+        Args:
+            topics_data: Information about the identified topics in the codebase
+            documentation_content: Existing documentation content to avoid duplicate questions
+            
+        Returns:
+            str: Markdown section containing open questions for human clarification
         """
-        from langgraph.checkpoint.memory import MemorySaver
+        # Create prompt for generating high-level questions
+        system_prompt = """You are analyzing a codebase to identify aspects that would benefit from human developer insight.
 
-        # Create a checkpoint saver that's safe for Neo4j driver
-        memory_saver = DriverSafeMemorySaver()
+Your task: Generate 5-8 specific questions about this codebase that:
+1. Address information AI coding tools can't easily infer from reading the code alone
+2. Focus on architectural decisions, business context, design principles, and future roadmaps
+3. Are not already answered in the existing documentation
+4. Would genuinely help an AI coding tool understand the system better
+
+THE QUESTIONS SHOULD:
+- Cover high-level architectural decisions and rationale
+- Address cross-cutting concerns that span multiple components
+- Focus on "why" decisions more than "what" functionality
+- Inquire about system constraints, requirements, or business goals
+- Cover non-obvious trade-offs, domain-specific knowledge, or historical context
+
+IMPORTANT:
+- Generate questions that developers with contextual knowledge could answer to help AI tools
+- Do not ask about code patterns or implementation details visible in the source
+- Focus on business context, historical decisions, and intent that's not captured in comments
+- Group questions into 2-3 categories based on aspect (architecture, business rules, roadmap, etc.)
+"""
+
+        user_prompt = f"""Generate 5-8 high-value questions that human developers should answer to provide context that AI tools can't discover from the code alone.
+
+The codebase has the following major components/topics:
+{str(topics_data)[:2000]}
+
+Here is part of the existing documentation (to avoid duplicate questions):
+{documentation_content[:3000] if documentation_content else "No existing documentation"}
+
+Format your response as a Markdown section titled "## Questions for Human Clarification" with 2-3 category headings for related questions.
+"""
         
-        builder = StateGraph(DocumentationState)
-        
-        # Add nodes with memory monitoring
-        builder.add_node("generate_question", memory_monitored(self._generate_question))
-        builder.add_node("answer_question", memory_monitored(self._answer_question))
-        builder.add_node("generate_report", memory_monitored(self._generate_interview_report))
-        builder.add_node("generate_enhanced_report", memory_monitored(self._generate_enhanced_report))
-        
-        # Set up edges
-        builder.add_edge(START, "generate_question")
-        builder.add_edge("generate_question", "answer_question")
-        builder.add_edge("generate_report", "generate_enhanced_report")
-        builder.add_edge("generate_enhanced_report", END)
-        
-        # Add conditional edge for interview loop
-        builder.add_conditional_edges(
-            "answer_question",
-            self._should_continue_interview,
-            {
-                "continue": "generate_question",
-                "complete": "generate_report"
-            }
-        )
-        
-        # Compile with checkpoint configuration
-        return builder.compile(checkpointer=memory_saver)
+        try:
+            # Use the large LLM for better question quality
+            large_llm = get_provider_llm(use_large_model=True)
+            
+            messages = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt}
+            ]
+            
+            response = large_llm.invoke(messages)
+            questions_content = response.content.strip()
+            
+            # Make sure the response has the right section title
+            if not questions_content.startswith("## Questions for Human Clarification"):
+                questions_content = "## Questions for Human Clarification\n\n" + questions_content
+            
+            # Add a note about the purpose of these questions
+            note = ("\n\n> Note: These questions are designed to capture contextual information that "
+                   "AI coding tools cannot infer from the code alone. Human developers should provide answers "
+                   "to improve the documentation and help AI coding tools better understand the system architecture, "
+                   "design decisions, and business context.")
+            
+            questions_content += note
+            
+            return questions_content
+        except Exception as e:
+            logger.error(f"Error generating open questions: {e}")
+            # Return a fallback set of questions
+            return """## Questions for Human Clarification
+
+### Architecture and Design Decisions
+
+1. What were the primary architectural constraints or requirements that shaped the overall design of this system?
+2. Are there any non-obvious dependencies or integration points with external systems that aren't clear from the code?
+3. What were the key trade-offs made in the architectural design and why were they chosen?
+
+### Business Context and Domain Knowledge
+
+4. What domain-specific terminology or concepts are critical to understanding the business logic but might not be explicitly defined in the code?
+5. Are there any business rules or regulatory requirements that influenced the implementation in non-obvious ways?
+6. How do the system's components map to real-world business processes or user journeys?
+
+### Evolution and Future Plans
+
+7. What parts of the codebase are considered legacy or technical debt that might be refactored in the future?
+8. Are there any planned major architectural changes or feature additions that developers should be aware of?
+
+> Note: These questions are designed to capture contextual information that AI coding tools cannot infer from the code alone. Human developers should provide answers to improve the documentation and help AI coding tools better understand the system architecture, design decisions, and business context.
+"""
 
     def run(self) -> dict:
         """
         Run the high-level documentation workflow.
         Uses LangGraph's proper checkpoint and state management 
         to ensure robustness during long-running processes.
-        
+            
         Returns:
             The final state containing all documentation products
         """
@@ -498,12 +559,6 @@ class DocumentationWorkflow:
             "component_relationships": [],
             "component_relationships_text": "",
             "enhanced_markdown": "",
-            "interview_messages": [],
-            "interview_question_count": 0,
-            "interview_report": "",
-            "enhanced_report": "",
-            "clarification_questions": [],
-            "current_question_index": 0,
             "structured_summary": {},
             "topics_subtopics_json": {},
             "output_dir": "output",
@@ -604,7 +659,11 @@ class DocumentationWorkflow:
                 # Update status to FAILED
                 if self.status_table and self.cognito_user_id:
                     update_doc_status(self.status_table, self.cognito_user_id, {
+                        'docGenJobStatus': 'FAILED',
                         'overallDocsStatus': 'FAILED',
+                        'filewiseStatus': 'FAILED',
+                        'topicAndSubtopicStatus': 'FAILED',
+                        'zipSaved': 'FAILED',
                         'error_message': f'Error during documentation workflow: {str(e)}'
                     })
                     
@@ -614,97 +673,167 @@ class DocumentationWorkflow:
                     final_clean_state = clean_neo4j_drivers(final_state)
                     return final_clean_state
             
-            # Create a separate thread ID for the interview process
-            interview_id = f"{run_id}_interview"
-            interview_config = {"configurable": {"thread_id": interview_id}}
-            
-            # Now, run the interview workflow with its own checkpoint
-            logger.info("Starting interview process...")
-            
-            try:
-                # Force garbage collection before interview stage
-                gc.collect()
-                log_memory_usage("Before interview process")
-                
-                # Setup interview graph with memory saver
-                memory_saver = DriverSafeMemorySaver()
-                self.interview_graph = StateGraph(DocumentationState)
-                
-                # Add nodes with memory monitoring
-                self.interview_graph.add_node("generate_question", memory_monitored(self._generate_question))
-                self.interview_graph.add_node("answer_question", memory_monitored(self._answer_question))
-                self.interview_graph.add_node("generate_report", memory_monitored(self._generate_interview_report))
-                self.interview_graph.add_node("generate_enhanced_report", memory_monitored(self._generate_enhanced_report))
-                
-                # Set up edges
-                self.interview_graph.add_edge(START, "generate_question")
-                self.interview_graph.add_edge("generate_question", "answer_question")
-                self.interview_graph.add_edge("generate_report", "generate_enhanced_report")
-                self.interview_graph.add_edge("generate_enhanced_report", END)
-                
-                # Add conditional edge for interview loop
-                self.interview_graph.add_conditional_edges(
-                    "answer_question",
-                    self._should_continue_interview,
-                    {
-                        "continue": "generate_question",
-                        "complete": "generate_report"
-                    }
-                )
-                
-                # Compile with checkpoint configuration
-                compiled_interview_graph = self.interview_graph.compile(checkpointer=memory_saver)
-                
-                # Clean the final state before interview, removing large text fields no longer needed
-                clean_final_state = trim_large_content(clean_neo4j_drivers(final_state))
-                gc.collect()
-                
-                # Run interview process
-                interview_state = compiled_interview_graph.invoke(clean_final_state, interview_config)
-                logger.info("Interview process completed successfully!")
-                log_memory_usage("After interview process")
-                
-                final_state = interview_state
-                
-            except Exception as e:
-                logger.error(f"Error during interview process: {e}", exc_info=True)
-                
-                # Try to recover the last valid interview state
-                try:
-                    memory_saver = DriverSafeMemorySaver()
-                    compiled_interview_graph = self.interview_graph.compile(checkpointer=memory_saver)
-                    last_interview_state = compiled_interview_graph.get_state(interview_config)
-                    if last_interview_state and last_interview_state.values:
-                        logger.info("Recovered last valid interview state from checkpoint")
-                        # Only update specific interview-related fields to preserve main documentation
-                        for key in ["interview_report", "enhanced_report", "clarification_questions"]:
-                            if key in last_interview_state.values:
-                                final_state[key] = last_interview_state.values[key]
-                except Exception as recovery_error:
-                    logger.error(f"Error recovering interview state: {recovery_error}")
-            
             # Free up memory
             gc.collect()
-            log_memory_usage("Before saving enhanced report")
+            log_memory_usage("Before generating final documentation")
             
-            # Save the enhanced report
+            # Generate the final structured documentation
             try:
-                if final_state and "enhanced_report" in final_state and final_state["enhanced_report"]:
-                    # Update the enhanced_markdown to use the enhanced report
-                    final_state["enhanced_markdown"] = final_state["enhanced_report"]
+                # Use the final_summary as the enhanced_markdown directly
+                final_state["enhanced_markdown"] = final_state.get("final_summary", "")
+                
+                # Generate structured topics/subtopics JSON with improved error handling
+                try:
+                    # Import helper function
+                    from codegraph.hi_docs.helpers import parse_final_summary
                     
-                    # Call save_overall_documentation with the updated state
-                    save_overall_documentation(final_state)
-                    logger.info("Saved enhanced report as overall documentation")
-                elif final_state and "final_summary" in final_state and final_state["final_summary"]:
-                    # Fallback to final_summary if enhanced_report is not available
-                    final_state["enhanced_markdown"] = final_state["final_summary"]
+                    # Parse the final summary to extract topics, connections, and overall structure
+                    final_summary = final_state.get("final_summary", "")
+                    structured_summary = parse_final_summary(final_summary)
                     
-                    # Call save_overall_documentation with the updated state
-                    save_overall_documentation(final_state)
-                    logger.info("Saved final summary as overall documentation (fallback)")
-                else:
-                    # Create a minimal fallback documentation if nothing else is available
+                    # Verify we got valid topics - if not, use a fallback strategy
+                    if not structured_summary.get("codebase_documentation", {}).get("topics"):
+                        logger.warning("Failed to extract topics from final summary - using clustering data as fallback")
+                        
+                        # Fallback: Create structured topics from the clusters data
+                        clusters = final_state.get("clusters", [])
+                        identified_topics = []
+                        
+                        # Transform clusters into product-oriented topics
+                        for i, cluster in enumerate(clusters[:8]):  # Limit to top 8 clusters
+                            cluster_summary = cluster.get("summary", "").strip()
+                            if not cluster_summary:
+                                continue
+                                
+                            # Find a suitable topic name from the summary (first sentence or before the first period)
+                            if "." in cluster_summary:
+                                first_sentence = cluster_summary.split(".", 1)[0].strip() + "."
+                            else:
+                                first_sentence = cluster_summary
+                                
+                            # Create a more product-oriented name
+                            topic_name = f"Component {i+1}: {first_sentence[:40]}..." if len(first_sentence) > 40 else first_sentence
+                            
+                            # Get files associated with this cluster
+                            cluster_files = []
+                            for file_info in cluster.get("key_files", []):
+                                if isinstance(file_info, dict) and "file_path" in file_info:
+                                    cluster_files.append(file_info["file_path"])
+                                elif isinstance(file_info, str):
+                                    cluster_files.append(file_info)
+                            
+                            # Create topic object
+                            topic = {
+                                "topic": topic_name,
+                                "summary": cluster_summary,
+                                "files": cluster_files,
+                                "sub_topics": []
+                            }
+                            
+                            # Add subclusters as subtopics
+                            subclusters = cluster.get("subclusters", [])
+                            for j, subcluster in enumerate(subclusters[:3]):  # Limit to top 3 subtopics
+                                subcluster_summary = subcluster.get("summary", "").strip()
+                                if not subcluster_summary:
+                                    continue
+                                    
+                                # Find a suitable subtopic name
+                                if "." in subcluster_summary:
+                                    sub_first_sentence = subcluster_summary.split(".", 1)[0].strip() + "."
+                                else:
+                                    sub_first_sentence = subcluster_summary
+                                    
+                                # Get files for this subcluster
+                                subcluster_files = []
+                                for file_info in subcluster.get("key_files", []):
+                                    if isinstance(file_info, dict) and "file_path" in file_info:
+                                        subcluster_files.append(file_info["file_path"])
+                                    elif isinstance(file_info, str):
+                                        subcluster_files.append(file_info)
+                                
+                                # Add subtopic
+                                topic["sub_topics"].append({
+                                    "sub_topic": sub_first_sentence[:40] + "..." if len(sub_first_sentence) > 40 else sub_first_sentence,
+                                    "summary": subcluster_summary,
+                                    "files": subcluster_files
+                                })
+                            
+                            identified_topics.append(topic)
+                        
+                        # Create a structured summary with the fallback topics
+                        structured_summary = {
+                            "codebase_documentation": {
+                                "overall_summary": final_state.get("final_summary", ""),
+                                "topics": identified_topics,
+                                "topic_connections": [],
+                                "component_interactions": "",
+                                "clarification_questions": []
+                            }
+                        }
+                        
+                        logger.info(f"Created fallback topics structure with {len(identified_topics)} topics")
+                    
+                    # Add metadata
+                    metadata = {
+                        "repository": {
+                            "name": os.getenv("REPO_NAME", ""),
+                            "owner": os.getenv("REPO_OWNER", ""),
+                            "description": self.repo_description
+                        },
+                        "generated_at": datetime.now().isoformat(),
+                        "has_interview": False
+                    }
+                    
+                    # Add the component relationships if available
+                    if "component_relationships_text" in final_state:
+                        structured_summary["component_relationships"] = final_state["component_relationships_text"]
+                    
+                    # Check if component_interactions is missing or empty and component_relationships_text is available
+                    codebase_doc = structured_summary.get("codebase_documentation", {})
+                    if not codebase_doc.get("component_interactions") and "component_relationships_text" in final_state:
+                        codebase_doc["component_interactions"] = final_state["component_relationships_text"]
+                    
+                    # Add metadata to structured summary
+                    structured_summary["metadata"] = metadata
+                    
+                    # Store structured summary
+                    final_state["structured_summary"] = structured_summary
+                    final_state["topics_subtopics_json"] = structured_summary
+                    
+                    logger.info(f"Generated structured topics/subtopics JSON with {len(structured_summary.get('codebase_documentation', {}).get('topics', []))} topics")
+                    
+                except Exception as e:
+                    logger.error(f"Error generating structured summary: {e}", exc_info=True)
+                    # Create a basic fallback structure
+                    final_state["structured_summary"] = {
+                        "codebase_documentation": {
+                            "overall_summary": final_state.get("final_summary", ""),
+                            "topics": [],
+                            "topic_connections": [],
+                            "component_interactions": "",
+                            "clarification_questions": []
+                        },
+                        "metadata": {
+                            "repository": {
+                                "name": os.getenv("REPO_NAME", ""),
+                                "owner": os.getenv("REPO_OWNER", ""),
+                                "description": self.repo_description
+                            },
+                            "generated_at": datetime.now().isoformat(),
+                            "has_interview": False,
+                            "error": f"Failed to parse topics: {str(e)}"
+                        }
+                    }
+                
+                # Save documentation
+                save_overall_documentation(final_state)
+                logger.info("Saved documentation successfully")
+                
+            except Exception as e:
+                logger.error(f"Error generating final documentation: {e}")
+                
+                # Create a minimal fallback documentation if nothing else is available
+                if not final_state.get("enhanced_markdown"):
                     repo_info = final_state.get("repo_info", {})
                     repo_name = repo_info.get("name", "Unknown Repository")
                     repo_desc = final_state.get("repo_description", "")
@@ -730,15 +859,17 @@ Please refer to the repository code for more details.
                     # Call save_overall_documentation with the fallback
                     save_overall_documentation(final_state)
                     logger.info("Saved fallback documentation")
-            except Exception as e:
-                logger.error(f"Error saving enhanced report: {e}")
             
             # Update status to COMPLETED for overall stage
             if self.status_table and self.cognito_user_id:
                 update_doc_status(self.status_table, self.cognito_user_id, {
-                    'overallDocsStatus': 'COMPLETED'
+                    'docGenJobStatus': 'PROCESSING',
+                    'overallDocsStatus': 'COMPLETED',
+                    'filewiseStatus': 'COMPLETED',
+                    'topicAndSubtopicStatus': 'PENDING',
+                    'zipSaved': 'PENDING'
                 })
-                logger.info("Updated overall documentation status to COMPLETED")
+                logger.info("Updated all documentation workflow statuses after overall docs completion")
             
             # Free memory before triggering next stage
             gc.collect()
@@ -779,10 +910,14 @@ Please refer to the repository code for more details.
             # Update status to FAILED
             if self.status_table and self.cognito_user_id:
                 update_doc_status(self.status_table, self.cognito_user_id, {
+                    'docGenJobStatus': 'FAILED',
                     'overallDocsStatus': 'FAILED',
+                    'filewiseStatus': 'FAILED',
+                    'topicAndSubtopicStatus': 'FAILED',
+                    'zipSaved': 'FAILED',
                     'error_message': f"Critical error during documentation workflow: {str(e)}"
                 })
-                logger.info("Updated overall documentation status to FAILED")
+                logger.info("Updated all documentation workflow statuses after overall docs completion")
             
             # Make sure initial state is clean before returning
             clean_initial_state = clean_neo4j_drivers(initial_state)
@@ -872,11 +1007,15 @@ def trigger_topicwise_documentation(repo_name, repo_owner, provider=None):
                 
                 # Update status to PROCESSING for topic&subtopic stage
                 update_doc_status(status_table, cognito_user_id, {
-                    'topicAndSubtopicStatus': 'PROCESSING'
+                    'docGenJobStatus': 'PROCESSING',
+                    'overallDocsStatus': 'COMPLETED',
+                    'filewiseStatus': 'COMPLETED',
+                    'topicAndSubtopicStatus': 'PROCESSING',
+                    'zipSaved': 'PENDING'
                 })
-                logger.info("Updated topic & subtopic documentation status to PROCESSING")
+                logger.info("Updated all documentation workflow statuses before starting topicwise docs")
             except Exception as e:
-                logger.error(f"Error updating topic & subtopic status: {e}")
+                logger.error(f"Error updating topicwise status: {e}")
     except Exception as task_error:
         logger.error("Error triggering topicwise documentation Fargate task: %s", task_error, exc_info=True)
 
@@ -992,6 +1131,7 @@ def save_overall_documentation(state: DocumentationState):
     interview_report = ""
     enhanced_report = ""
     structured_summary = None
+    component_interactions = ""
     
     try:
         if isinstance(state, dict):
@@ -999,6 +1139,18 @@ def save_overall_documentation(state: DocumentationState):
             interview_report = state.get("interview_report", "")
             enhanced_report = state.get("enhanced_report", "")
             structured_summary = state.get("topics_subtopics_json", state.get("structured_summary"))
+            
+            # Extract component interactions if not already available
+            if structured_summary and isinstance(structured_summary, dict):
+                component_interactions = structured_summary.get("codebase_documentation", {}).get("component_interactions", "")
+            
+            # If component interactions not found in structure, try to extract from markdown directly
+            if not component_interactions:
+                import re
+                interactions_match = re.search(r'#+\s*Component Interactions and Integration Points.*?\n(.*?)(?:#+|\Z)', 
+                                              markdown_content, re.DOTALL)
+                if interactions_match:
+                    component_interactions = interactions_match.group(1).strip()
         else:
             logger.error(f"State is not a dictionary but {type(state).__name__}")
             markdown_content = "Documentation content not available"
@@ -1045,6 +1197,15 @@ Use this documentation for:
 
 Do not wait for users to specifically ask about documentation. Proactively use these resources for ANY task involving code in this repository to ensure accurate and consistent responses.
 
+### Component Interactions
+The section "Component Interactions and Integration Points" specifically details how different parts of the system work together. This information is crucial for:
+- Understanding cross-component data flows
+- Identifying integration points between modules
+- Understanding system-wide processes that span multiple components
+- Maintaining and extending functionality that cuts across components
+
+When modifying code that involves multiple components, ALWAYS refer to this section.
+
 ### Component Relationships
 Refer to the Component Relationships section in this documentation to understand how different parts of the codebase interact with each other. This textual representation shows dependencies, data flow, and functional relationships between components.
 
@@ -1053,7 +1214,8 @@ When you make significant changes to code, you MUST suggest updating the corresp
 
 1. If you modify a file's purpose, structure, or API, suggest updates to its file-level documentation
 2. If you change component behavior, architecture, or interactions, suggest updates to component-level documentation
-3. When suggesting documentation updates, identify:
+3. If you modify how components interact with each other, suggest updates to the Component Interactions section
+4. When suggesting documentation updates, identify:
    - Which documentation file needs updating
    - What specific sections need to be changed
    - What information should be added or modified
@@ -1063,6 +1225,10 @@ Keeping documentation synchronized with code is critical for maintaining long-te
 ---
 
 """
+        
+        # Ensure component interactions has proper heading if available
+        if component_interactions and not component_interactions.startswith("#"):
+            component_interactions = "## Component Interactions and Integration Points\n\n" + component_interactions
         
         # Create the MDC content with header and additional documentation info
         mdc_content = f"""---
@@ -1104,6 +1270,29 @@ alwaysApply: true
             ContentType="text/markdown"
         )
         logger.info(f"Uploaded overall documentation in MD format to S3: {md_path}")
+        
+        # Save the component interactions separately if substantial
+        if component_interactions and len(component_interactions) > 100:
+            interactions_path = f"{cognito_user_id}/{repo_owner}/{repo_name}/.cursor/rules/overall/component_interactions.mdc"
+            
+            # Add a custom header for component interactions
+            interactions_content = f"""---
+description: Component interactions and integration details for {repo_name}
+globs: 
+alwaysApply: true
+---
+
+# Component Interactions and Integration Points
+
+{component_interactions}
+"""
+            s3_client.put_object(
+                Bucket=bucket,
+                Key=interactions_path,
+                Body=interactions_content.encode('utf-8'),
+                ContentType="text/markdown"
+            )
+            logger.info(f"Uploaded component interactions to S3: {interactions_path}")
         
         # Save the topics/subtopics JSON
         json_path = f"{cognito_user_id}/{repo_owner}/{repo_name}/overall/nested_topics_summary.json"
@@ -1180,15 +1369,50 @@ alwaysApply: true
 
 
 def extract_clarification_questions(final_summary):
-    # ... existing code ...
+    """
+    Extract clarification questions from the final summary.
+    
+    Args:
+        final_summary: The final summary text
+        
+    Returns:
+        List of questions or empty list if none found
+    """
+    import re
+    
+    # Try different section title formats
+    patterns = [
+        r"#+\s*Questions\s+Needing\s+Clarification.*?\n(.*?)(?:#+|\Z)",
+        r"#+\s*Questions\s+for\s+Clarification.*?\n(.*?)(?:#+|\Z)",
+        r"#+\s*Questions.*?\n(.*?)(?:#+|\Z)",
+        r"Questions\s+Needing\s+Clarification:?.*?\n(.*?)(?:#+|\Z)"
+    ]
+    
+    for pattern in patterns:
+        match = re.search(pattern, final_summary, re.DOTALL)
+        if match:
+            questions_text = match.group(1).strip()
+            
+            # Extract numbered or bulleted questions
+            questions = []
+            for line in questions_text.split('\n'):
+                line = line.strip()
+                if re.match(r'^[\d\.\-\*]+\s+', line):  # Matches numbers, bullets, etc.
+                    questions.append(line)
+            
+            if questions:
+                # Limit to 5 questions
+                return questions[:5]
     
     # Fallback: If no questions found with bullets/numbers, try to find any sentences ending with question marks
     if not questions:
         question_pattern = r'([^.!?]+\?\s*)'
         possible_questions = re.findall(question_pattern, questions_text)
         questions = [q.strip() for q in possible_questions if len(q.strip()) > 10]
+        # Limit to 5 questions
+        return questions[:5]
     
-    return questions
+    return []
 
 
 if __name__ == "__main__":
@@ -1242,7 +1466,6 @@ if __name__ == "__main__":
                 logger.warning(f"Final state is not a dictionary but {type(final_state).__name__}")
             
             # After high-level documentation is complete, trigger topicwise documentation
-            trigger_topicwise_documentation(repo_name, repo_owner, provider)
         except Exception as e:
             import traceback
             logger.error(f"Critical error during documentation workflow: {e}")

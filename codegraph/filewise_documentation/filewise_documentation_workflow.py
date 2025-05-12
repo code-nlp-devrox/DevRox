@@ -441,8 +441,13 @@ def main():
             
             # Update status to PROCESSING for filewise stage
             update_doc_status(status_table, cognito_user_id, {
-                'filewiseStatus': 'PROCESSING'
+                'docGenJobStatus': 'PROCESSING',
+                'filewiseStatus': 'PROCESSING',
+                'overallDocsStatus': 'PENDING',
+                'topicAndSubtopicStatus': 'PENDING',
+                'zipSaved': 'PENDING'
             })
+            logger.info("Updated all documentation workflow statuses - filewise documentation starting")
         except Exception as e:
             logger.error(f"Error setting up DynamoDB for status tracking: {e}", exc_info=True)
             status_table = None
@@ -484,9 +489,14 @@ def main():
     total_files_to_process = len(files_to_process)
     if status_table and cognito_user_id:
         update_doc_status(status_table, cognito_user_id, {
+            'docGenJobStatus': 'PROCESSING',
+            'filewiseStatus': 'PROCESSING',
+            'overallDocsStatus': 'PENDING',
+            'topicAndSubtopicStatus': 'PENDING',
+            'zipSaved': 'PENDING',
             'targetFilewiseDocGenFileCount': total_files_to_process
         })
-        logger.info(f"Updated target file count in DynamoDB: {total_files_to_process}")
+        logger.info(f"Updated all documentation workflow statuses with target file count: {total_files_to_process}")
 
     # If in dry run mode, take just the first 4 files
     if dry_run:
@@ -531,18 +541,28 @@ def main():
                     # Update status in DynamoDB every 5 files
                     if status_table and cognito_user_id and processed_count % 5 == 0:
                         update_doc_status(status_table, cognito_user_id, {
+                            'docGenJobStatus': 'PROCESSING',
+                            'filewiseStatus': 'PROCESSING',
+                            'overallDocsStatus': 'PENDING',
+                            'topicAndSubtopicStatus': 'PENDING',
+                            'zipSaved': 'PENDING',
                             'generatedFilewiseFileCount': processed_count
                         })
-                        logger.info(f"Updated processed file count in DynamoDB: {processed_count}")
+                        logger.info(f"Updated all documentation workflow statuses with processed file count: {processed_count}")
                 except Exception as e:
                     logger.error(f"Error in parallel processing: {e}", exc_info=True)
 
     # Final update for processed file count
     if status_table and cognito_user_id:
         update_doc_status(status_table, cognito_user_id, {
+            'docGenJobStatus': 'PROCESSING',
+            'filewiseStatus': 'PROCESSING',
+            'overallDocsStatus': 'PENDING',
+            'topicAndSubtopicStatus': 'PENDING',
+            'zipSaved': 'PENDING',
             'generatedFilewiseFileCount': processed_count
         })
-        logger.info(f"Final update of processed file count in DynamoDB: {processed_count}")
+        logger.info(f"Final update of all documentation workflow statuses with processed file count: {processed_count}")
 
     # Log completion with dry run status if applicable
     if dry_run:
@@ -565,9 +585,13 @@ def main():
             logger.warning(f"Only {len(processed_files)}/{total_files_to_process} files were processed. Marking as PARTIAL.")
             
         update_doc_status(status_table, cognito_user_id, {
-            'filewiseStatus': filewise_status
+            'docGenJobStatus': 'PROCESSING',
+            'filewiseStatus': filewise_status,
+            'overallDocsStatus': 'PENDING',
+            'topicAndSubtopicStatus': 'PENDING',
+            'zipSaved': 'PENDING'
         })
-        logger.info(f"Updated filewise status to {filewise_status} in DynamoDB")
+        logger.info(f"Updated all documentation workflow statuses - filewise documentation {filewise_status}")
 
     # Trigger Fargate Task for high-level documentation
     try:
@@ -639,8 +663,14 @@ def main():
         # Update status to FAILED if the Fargate task didn't trigger
         if status_table and cognito_user_id:
             update_doc_status(status_table, cognito_user_id, {
+                'docGenJobStatus': 'FAILED',
+                'filewiseStatus': filewise_status if 'filewise_status' in locals() else 'COMPLETED',
+                'overallDocsStatus': 'FAILED',
+                'topicAndSubtopicStatus': 'FAILED',
+                'zipSaved': 'FAILED',
                 'error': f"Error triggering high-level documentation: {str(task_error)}"
             })
+            logger.info("Updated all documentation workflow statuses - high-level documentation triggering failed")
 
     driver.close()
 
