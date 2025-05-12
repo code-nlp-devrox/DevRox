@@ -10,6 +10,9 @@ from dotenv import load_dotenv
 from neo4j import GraphDatabase
 from pinecone import Pinecone
 from codegraph.codegraph.config import get_language_type
+import dotenv
+
+dotenv.load_dotenv()
 
 # Set up logging
 logging.basicConfig(

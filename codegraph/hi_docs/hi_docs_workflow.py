@@ -4,25 +4,28 @@ import boto3
 import os
 import time
 import concurrent.futures
-from langgraph.graph import START, END, StateGraph
+from langgraph.graph import StateGraph, START, END
 from codegraph.codegraph.config import get_openai_llm, get_llm, get_provider_llm
 from dotenv import load_dotenv
 from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
+import re
+import copy
+from langgraph.checkpoint.memory import MemorySaver
 
 # Import the node functions and the DocumentationState
 from .types import DocumentationState
-from .node_functions import (
+from .workflow_nodes import (
     load_repository_info,
     load_modules,
-    create_batches,
-    process_batches,
-    extract_topics_from_summaries,
-    aggregate_batches,
     generate_final_summary,
     generate_component_relationships,
     enhance_markdown_with_relationships,
     store_summary,
     upload_summary_to_s3,
+)
+from .clustering_nodes import (
+    generate_topological_clusters,
+    summarize_code_clusters,
 )
 # Import the reflection bot for the interview process
 from codegraph.chatbot.src.bot.reflection_bot import get_bot
@@ -33,6 +36,38 @@ logging.basicConfig(
     datefmt="%Y-%m-%d %H:%M:%S"
 )
 logger = logging.getLogger(__name__)
+
+
+def verify_state_transition(node_name, prev_state, curr_state):
+    """
+    Verifies critical state keys are correctly passed between nodes.
+    Especially useful for debugging LangGraph state transitions.
+    
+    Args:
+        node_name: Name of the current node
+        prev_state: Previous state
+        curr_state: Current state
+    """
+    if prev_state is None or curr_state is None:
+        return
+        
+    # Critical keys that should be preserved between nodes
+    critical_keys = ["clusters", "total_clusters", "total_subclusters"]
+    
+    for key in critical_keys:
+        if key in prev_state and key not in curr_state:
+            logger.warning(f"STATE TRANSITION ERROR: Key '{key}' was in previous state but missing in current state at node '{node_name}'")
+            # Copy the key to the current state to ensure continuity
+            curr_state[key] = prev_state[key]
+            logger.info(f"Auto-fixed by copying '{key}' from previous state")
+        elif key in prev_state and key in curr_state:
+            # For collection types, check if they're empty in current state but not in previous
+            if isinstance(prev_state[key], (list, dict)) and isinstance(curr_state[key], (list, dict)):
+                if prev_state[key] and not curr_state[key]:
+                    logger.warning(f"STATE TRANSITION ERROR: Key '{key}' was non-empty in previous state but empty in current state at node '{node_name}'")
+                    # Copy the key to the current state to ensure continuity
+                    curr_state[key] = prev_state[key]
+                    logger.info(f"Auto-fixed by copying non-empty '{key}' from previous state")
 
 
 def update_doc_status(status_table, cognito_user_id, update_dict):
@@ -184,35 +219,43 @@ class DocumentationWorkflow:
         self.interview_graph = self._build_interview_graph()
 
     def _build_graph(self) -> StateGraph:
+        """
+        Build the main documentation generation graph.
+        """
+        # Create a checkpoint saver for this graph
+        memory_saver = MemorySaver()
+        
         builder = StateGraph(DocumentationState)
+        
+        # Set up checkpoint configuration to enable persistence
+        builder.set_checkpoint(memory_saver)
 
-        # Add all the nodes
+        # Add all the nodes with proper typing
         builder.add_node("load_repository_info", load_repository_info)
         builder.add_node("load_modules", load_modules)
-        builder.add_node("create_batches", create_batches)
-        builder.add_node("process_batches", process_batches)
-        builder.add_node("extract_topics_from_summaries", extract_topics_from_summaries)
-        builder.add_node("aggregate_batches", aggregate_batches)
+        
+        # Replace batch processing with topological clustering and summarization
+        builder.add_node("generate_topological_clusters", generate_topological_clusters)
+        builder.add_node("summarize_code_clusters", summarize_code_clusters)
+        
+        # Keep existing nodes for final summary generation and storage
         builder.add_node("generate_final_summary", generate_final_summary)
         builder.add_node("generate_component_relationships", generate_component_relationships)
         builder.add_node("enhance_markdown_with_relationships", enhance_markdown_with_relationships)
         builder.add_node("store_summary", store_summary)
         builder.add_node("upload_summary_to_s3", upload_summary_to_s3)
-        builder.add_node("end", lambda s: s)
 
-        # Set up edges
+        # Set up edges for the new workflow
         builder.add_edge(START, "load_repository_info")
         builder.add_edge("load_repository_info", "load_modules")
-        builder.add_edge("load_modules", "create_batches")
-        builder.add_edge("create_batches", "process_batches")
-        builder.add_edge("process_batches", "extract_topics_from_summaries")
-        builder.add_edge("extract_topics_from_summaries", "aggregate_batches")
-        builder.add_edge("aggregate_batches", "generate_final_summary")
+        builder.add_edge("load_modules", "generate_topological_clusters")
+        builder.add_edge("generate_topological_clusters", "summarize_code_clusters")
+        builder.add_edge("summarize_code_clusters", "generate_final_summary")
         builder.add_edge("generate_final_summary", "generate_component_relationships")
         builder.add_edge("generate_component_relationships", "enhance_markdown_with_relationships")
         builder.add_edge("enhance_markdown_with_relationships", "store_summary")
         builder.add_edge("store_summary", "upload_summary_to_s3")
-        builder.add_edge("upload_summary_to_s3", "end")
+        builder.add_edge("upload_summary_to_s3", END)
 
         return builder.compile()
 
@@ -220,7 +263,13 @@ class DocumentationWorkflow:
         """
         Build the interview graph between technical writer and codebase expert.
         """
+        # Create a checkpoint saver for this graph
+        memory_saver = MemorySaver()
+        
         builder = StateGraph(DocumentationState)
+        
+        # Set up checkpoint configuration to enable persistence
+        builder.set_checkpoint(memory_saver)
         
         # Add nodes
         builder.add_node("generate_question", self._generate_question)
@@ -249,6 +298,7 @@ class DocumentationWorkflow:
     def _generate_question(self, state: DocumentationState) -> DocumentationState:
         """
         Generate a question from the technical writer to the codebase expert.
+        Uses clarification questions from the final summary when available.
         """
         try:
             # Get the interview messages
@@ -259,6 +309,10 @@ class DocumentationWorkflow:
             identified_topics = state.get("identified_topics", [])
             topic_connections = state.get("topic_connections", [])
             repo_description = state.get("repo_description", "")
+            
+            # Get the clarification questions if available
+            clarification_questions = state.get("clarification_questions", [])
+            current_question_index = state.get("current_question_index", 0)
             
             # Prepare the initial system prompt for the technical writer
             if not messages:
@@ -274,8 +328,16 @@ TOPICS:
 
 Your goal is to gather detailed information about the codebase to create a comprehensive documentation report. You should ask questions that help understand the overall architecture and structure of the codebase. Clarify the purpose and functionality of key components.
 
-Ask one question at a time. Start with a high-level question to understand the overall structure, then drill down into specific areas.
 """
+                # Add clarification questions context if available
+                if clarification_questions:
+                    system_content += "The initial documentation identified these specific questions needing clarification:\n"
+                    for i, question in enumerate(clarification_questions):
+                        system_content += f"{i+1}. {question}\n"
+                    system_content += "\nYou should use these questions as a guide for your interview, addressing them one by one, but also feel free to ask follow-up questions to gain deeper insight."
+                else:
+                    system_content += "Ask one question at a time. Start with a high-level question to understand the overall structure, then drill down into specific areas."
+                
                 messages = [
                     {"role": "system", "content": system_content},
                     {"role": "user", "content": "Hello! I'm writing documentation for this codebase. Could you help me understand it better by answering some questions?"}
@@ -283,7 +345,28 @@ Ask one question at a time. Start with a high-level question to understand the o
                 state["interview_messages"] = messages
                 return state
             
-            # Construct LLM prompt to generate the next question
+            # If we have clarification questions, use them when possible
+            if clarification_questions and current_question_index < len(clarification_questions):
+                # Use the next clarification question
+                next_question = clarification_questions[current_question_index]
+                
+                # Increment the question index for next time
+                state["current_question_index"] = current_question_index + 1
+                
+                # Add a bit of context to make it sound more natural
+                formatted_question = f"I'd like to understand better: {next_question}"
+                
+                # Add the question to the messages
+                messages.append({"role": "assistant", "content": formatted_question})
+                
+                logger.info(f"Technical writer asked clarification question #{current_question_index+1}: {next_question[:100]}...")
+                
+                # Update state with new messages
+                state["interview_messages"] = messages
+                return state
+            
+            # If there are no clarification questions or we've used them all,
+            # generate a question dynamically as before
             llm_messages = []
             for message in messages:
                 if message["role"] == "system":
@@ -571,7 +654,8 @@ Format your response as a Markdown section titled "## Questions for Human Clarif
 
     def _generate_enhanced_report(self, state: DocumentationState) -> DocumentationState:
         """
-        Generate an enhanced final report combining the initial documentation and the interview report.
+        Generate an enhanced final report combining the initial documentation, the interview report,
+        and creating a final overall documentation with all topics and subtopics.
         """
         try:
             # Get the initial documentation and interview report
@@ -579,6 +663,7 @@ Format your response as a Markdown section titled "## Questions for Human Clarif
             enhanced_markdown = state.get("enhanced_markdown", "")
             interview_report = state.get("interview_report", "")
             component_relationships = state.get("component_relationships_text", "")
+            clarification_questions = state.get("clarification_questions", [])
             
             # Get file information from identified topics
             identified_topics = state.get("identified_topics", [])
@@ -618,16 +703,25 @@ Format your response as a Markdown section titled "## Questions for Human Clarif
             # Use the initial documentation if it exists, otherwise use the final summary
             initial_doc = enhanced_markdown if enhanced_markdown else final_summary
             
+            # Add clarification questions section if it exists
+            clarification_questions_text = ""
+            if clarification_questions:
+                clarification_questions_text = "CLARIFICATION QUESTIONS:\n"
+                for i, question in enumerate(clarification_questions):
+                    clarification_questions_text += f"{i+1}. {question}\n"
+            
             # Create prompt for generating the enhanced report
-            enhanced_prompt = f"""You are tasked with creating a comprehensive documentation for a codebase. You have two sources of information:
+            enhanced_prompt = f"""You are tasked with creating a comprehensive documentation for a codebase. You have three sources of information:
 
 1. INITIAL DOCUMENTATION: This was generated from an automated analysis of the codebase structure, topics, and relationships.
 
 2. INTERVIEW REPORT: This was created from an interview between a technical writer and a codebase expert, containing detailed insights about the architecture, functionality, and best practices.
 
+3. CLARIFICATION QUESTIONS: These were identified during the initial analysis as areas needing more clarity.
+
 {topic_files_info}
 
-Your task is to merge these two sources into a cohesive, comprehensive documentation that provides a complete understanding of the codebase for AI coding agents. The final documentation should:
+Your task is to merge these sources into a cohesive, comprehensive documentation that provides a complete understanding of the codebase for AI coding agents. The final documentation should:
 
 1. Be organized around product capabilities and features rather than code structure
 2. Group topics by what the software DOES, not how it's organized
@@ -670,6 +764,9 @@ INITIAL DOCUMENTATION:
 COMPONENT RELATIONSHIPS:
 {component_relationships}
 
+CLARIFICATION QUESTIONS:
+{clarification_questions_text}
+
 INTERVIEW REPORT:
 {interview_report}
 
@@ -695,6 +792,46 @@ Create a complete, enhanced documentation that merges these sources, organizing 
             # Update the enhanced_markdown to use the new enhanced report
             state["enhanced_markdown"] = final_enhanced_content
             
+            # Generate topics/subtopics JSON
+            try:
+                # Import helper function
+                from codegraph.hi_docs.helpers import parse_final_summary
+                
+                # Parse the enhanced report to extract topics and subtopics
+                structured_summary = parse_final_summary(final_enhanced_content)
+                
+                # Before adding fields to structured_summary
+                if not isinstance(structured_summary, dict):
+                    structured_summary = {"codebase_documentation": {"topics": [], "topic_connections": []}}
+                
+                # Then add additional fields
+                structured_summary["interview_report"] = interview_report
+                structured_summary["source_documentation"] = initial_doc
+                structured_summary["enhanced_documentation"] = final_enhanced_content
+                
+                # Add metadata
+                metadata = {
+                    "repository": {
+                        "name": os.getenv("REPO_NAME", ""),
+                        "owner": os.getenv("REPO_OWNER", ""),
+                        "description": state.get("repo_description", "")
+                    },
+                    "generated_at": datetime.now().isoformat(),
+                    "interview_completed_at": datetime.now().isoformat(),
+                    "has_interview": True,
+                    "has_clarification_questions": len(clarification_questions) > 0
+                }
+                structured_summary["metadata"] = metadata
+                
+                # Store the structured summary in the state
+                state["structured_summary"] = structured_summary
+                state["topics_subtopics_json"] = copy.deepcopy(structured_summary)
+                
+                logger.info("Generated structured topics/subtopics JSON from enhanced report")
+                
+            except Exception as e:
+                logger.error(f"Error generating topics/subtopics JSON: {e}")
+            
             logger.info("Generated enhanced final report with human clarification questions")
             return state
             
@@ -704,18 +841,36 @@ Create a complete, enhanced documentation that merges these sources, organizing 
             return state
 
     def run(self) -> dict:
+        """
+        Run the high-level documentation workflow.
+        Uses LangGraph's proper checkpoint and state management 
+        to ensure robustness during long-running processes.
+        
+        Returns:
+            The final state containing all documentation products
+        """
         self.timestamp = datetime.now().isoformat()
+        
+        # Create a thread ID for this specific run
+        run_id = f"hi_docs_{self.timestamp.replace(':', '-')}"
+        
+        # Create a configurable object for checkpoint management
+        config = {"configurable": {"thread_id": run_id}}
 
+        # Initialize the base state with required values
         initial_state: DocumentationState = {
             "driver": self.driver,
             "llm": self.small_llm,
             "batch_token_limit": self.batch_token_limit,
             "repo_description": self.repo_description,
             "timestamp": self.timestamp,
-            "language_info": self.language_info,  # Added language info to state
+            "language_info": self.language_info,
             "modules": [],
             "batches": [],
             "batch_summaries": [],
+            "clusters": [],
+            "total_clusters": 0,
+            "total_subclusters": 0,
             "global_summary": "",
             "final_summary": "",
             "repo_info": {},
@@ -723,12 +878,25 @@ Create a complete, enhanced documentation that merges these sources, organizing 
             "current_topic": "",
             "current_files": [],
             "identified_topics": [],
+            "component_relationships": [],
             "component_relationships_text": "",
             "enhanced_markdown": "",
             "interview_messages": [],
             "interview_question_count": 0,
             "interview_report": "",
             "enhanced_report": "",
+            "clarification_questions": [],
+            "current_question_index": 0,
+            "structured_summary": {},
+            "topics_subtopics_json": {},
+            "output_dir": "output",
+            "topics_file_path": "",
+            "summary_file_path": "",
+            "enhanced_file_path": "",
+            "s3_bucket": "",
+            "s3_topics_key": "",
+            "s3_summary_key": "",
+            "s3_enhanced_key": "",
         }
 
         # Log language information
@@ -743,62 +911,66 @@ Create a complete, enhanced documentation that merges these sources, organizing 
                           "tend to have more modular file structures and may use various module systems."
             })
 
-        final_state = None
         try:
-            # First, run the main documentation workflow
+            # Run the main documentation graph with proper error handling
             logger.info("Running main documentation workflow...")
-            for i, state in enumerate(self.graph.stream(initial_state, stream_mode="values")):
-                # Get the current node we're processing (for better error reporting)
-                current_node = list(state.keys())[0] if isinstance(state, dict) and len(state) > 0 else "unknown"
-                logger.info(f"Processing node {i}: {current_node}")
-                
-                try:
-                    # Debug log for repo_info specifically
-                    repo_info = state.get("repo_info", {})
-                    if not isinstance(repo_info, dict):
-                        logger.warning(f"At node {current_node}: repo_info is not a dictionary but {type(repo_info)}")
-                    
-                    if current_node == "process_batches":
-                        logger.info(f"Processing {len(state.get('batches', []))} batches")
-                    elif current_node == "extract_topics_from_summaries":
-                        logger.info(f"Processing {len(state.get('batch_summaries', []))} batch summaries")
-                    
-                    # Check dictionary fields that might cause issues
-                    for field in ["repo_info", "language_info", "metadata"]:
-                        if field in state:
-                            value = state[field]
-                            if not isinstance(value, dict) and value is not None:
-                                logger.warning(f"At node {current_node}: {field} is {type(value)}, not a dictionary")
-                except Exception as e:
-                    logger.warning(f"Error during debug logging at node {current_node}: {e}")
-                
-                final_state = state
             
-            if not final_state:
-                logger.error("Main documentation workflow failed to return a state")
+            try:
+                # Use invoke instead of stream for more robust state handling
+                final_state = self.graph.invoke(initial_state, config)
+                logger.info("Main documentation workflow completed successfully!")
+            except Exception as e:
+                logger.error(f"Error during main documentation workflow: {e}", exc_info=True)
+                
+                # Try to recover the last valid state
+                try:
+                    last_state = self.graph.get_state(config)
+                    if last_state and last_state.values:
+                        logger.info("Recovered last valid state from checkpoint")
+                        final_state = last_state.values
+                    else:
+                        logger.error("Could not recover state from checkpoint")
+                        final_state = initial_state
+                except Exception as recovery_error:
+                    logger.error(f"Error recovering state: {recovery_error}")
+                    final_state = initial_state
                 
                 # Update status to FAILED
                 if self.status_table and self.cognito_user_id:
                     update_doc_status(self.status_table, self.cognito_user_id, {
                         'overallDocsStatus': 'FAILED',
-                        'error': 'Main documentation workflow failed to return a state'
+                        'error': f'Error during documentation workflow: {str(e)}'
                     })
-                
-                return initial_state
-                
-            logger.info("Main documentation workflow completed successfully!")
+                    
+                # If we couldn't generate documentation, return early
+                if not final_state.get("final_summary"):
+                    return final_state
             
-            # Now, run the interview workflow
+            # Create a separate thread ID for the interview process
+            interview_id = f"{run_id}_interview"
+            interview_config = {"configurable": {"thread_id": interview_id}}
+            
+            # Now, run the interview workflow with its own checkpoint
             logger.info("Starting interview process...")
             
-            for i, state in enumerate(self.interview_graph.stream(final_state, stream_mode="values")):
-                # Get the current node we're processing
-                current_node = list(state.keys())[0] if isinstance(state, dict) and len(state) > 0 else "unknown"
-                logger.info(f"Processing interview node {i}: {current_node}")
+            try:
+                interview_state = self.interview_graph.invoke(final_state, interview_config)
+                logger.info("Interview process completed successfully!")
+                final_state = interview_state
+            except Exception as e:
+                logger.error(f"Error during interview process: {e}", exc_info=True)
                 
-                final_state = state
-            
-            logger.info("Interview process completed successfully!")
+                # Try to recover the last valid interview state
+                try:
+                    last_interview_state = self.interview_graph.get_state(interview_config)
+                    if last_interview_state and last_interview_state.values:
+                        logger.info("Recovered last valid interview state from checkpoint")
+                        # Only update specific interview-related fields to preserve main documentation
+                        for key in ["interview_report", "enhanced_report", "clarification_questions"]:
+                            if key in last_interview_state.values:
+                                final_state[key] = last_interview_state.values[key]
+                except Exception as recovery_error:
+                    logger.error(f"Error recovering interview state: {recovery_error}")
             
             # Save the enhanced report
             try:
@@ -839,7 +1011,7 @@ Create a complete, enhanced documentation that merges these sources, organizing 
             return final_state
         except Exception as e:
             import traceback
-            logger.error(f"Error during documentation workflow: {str(e)}")
+            logger.error(f"Critical error during documentation workflow: {str(e)}")
             logger.error(f"Error type: {type(e).__name__}")
             logger.error(f"Traceback: {traceback.format_exc()}")
             
@@ -847,13 +1019,11 @@ Create a complete, enhanced documentation that merges these sources, organizing 
             if self.status_table and self.cognito_user_id:
                 update_doc_status(self.status_table, self.cognito_user_id, {
                     'overallDocsStatus': 'FAILED',
-                    'error': f"Error during documentation workflow: {str(e)}"
+                    'error': f"Critical error during documentation workflow: {str(e)}"
                 })
                 logger.info("Updated overall documentation status to FAILED")
             
-            # Try to return partial state if available
-            if final_state:
-                return final_state
+            # Return initial state if we have no better alternative
             return initial_state
 
     def close(self):
@@ -1028,6 +1198,7 @@ def store_summary(state: DocumentationState) -> DocumentationState:
 def save_overall_documentation(state: DocumentationState):
     """
     Generate and save overall documentation in both MDC and MD formats.
+    Also saves the topics/subtopics JSON for use in other documentation processes.
     
     MDC format (for AI tools): repo_owner/repo_name/.cursor/rules/overall/overall_documentation.mdc
     MD format (for humans): repo_owner/repo_name/.human/rules/overall/overall_documentation.md
@@ -1048,11 +1219,16 @@ def save_overall_documentation(state: DocumentationState):
     
     # Get the summary content
     markdown_content = ""
+    interview_report = ""
+    enhanced_report = ""
+    structured_summary = None
+    
     try:
         if isinstance(state, dict):
             markdown_content = state.get("enhanced_markdown", state.get("final_summary", ""))
             interview_report = state.get("interview_report", "")
             enhanced_report = state.get("enhanced_report", "")
+            structured_summary = state.get("topics_subtopics_json", state.get("structured_summary"))
         else:
             logger.error(f"State is not a dictionary but {type(state).__name__}")
             markdown_content = "Documentation content not available"
@@ -1159,72 +1335,90 @@ alwaysApply: true
         )
         logger.info(f"Uploaded overall documentation in MD format to S3: {md_path}")
         
-        # Update the nested_topics_summary.json file with the enhanced documentation
-        try:
-            # Import helper function
-            from codegraph.hi_docs.helpers import parse_final_summary
-            
-            # Path to the nested_topics_summary.json
-            # IMPORTANT: This path format must match what's used in topicwise_documentation_workflow.py
-            # The format is: {cognito_user_id}/{repo_owner}/{repo_name}/overall/nested_topics_summary.json
-            json_path = f"{cognito_user_id}/{repo_owner}/{repo_name}/overall/nested_topics_summary.json"
-            
-            # Generate the structured summary based on the enhanced report
-            if enhanced_report:
-                # Parse the enhanced report to extract topics, connections, and overall summary
-                structured_summary = parse_final_summary(enhanced_report)
-                
-                # Add additional information
-                if "codebase_documentation" in structured_summary:
-                    structured_summary["interview_report"] = interview_report
-                    structured_summary["enhanced_documentation"] = enhanced_report
-                    
-                    # Add metadata
-                    metadata = {
-                        "repository": {
-                            "name": repo_name,
-                            "owner": repo_owner,
-                            "description": repo_description
-                        },
-                        "generated_at": datetime.now().isoformat(),
-                        "interview_completed_at": datetime.now().isoformat(),
-                        "has_interview": True
-                    }
-                    structured_summary["metadata"] = metadata
-                    
-                    # Get identified_topics from state if available
-                    if isinstance(state, dict) and "identified_topics" in state:
-                        # If we couldn't extract topics from the enhanced report, use the ones from state
-                        if not structured_summary["codebase_documentation"].get("topics"):
-                            structured_summary["codebase_documentation"]["topics"] = state["identified_topics"]
-                            logger.info("Used topics from state as fallback")
-                    
-                    # Get component_relationships from state if available
-                    if isinstance(state, dict) and "component_relationships_text" in state:
-                        structured_summary["component_relationships"] = state["component_relationships_text"]
-                    
-                    # Upload the JSON
-                    s3_client.put_object(
-                        Bucket=bucket,
-                        Key=json_path,
-                        Body=json.dumps(structured_summary, indent=2).encode("utf-8"),
-                        ContentType="application/json"
-                    )
-                    logger.info(f"Generated and uploaded nested_topics_summary.json with interview results: s3://{bucket}/{json_path}")
-                else:
-                    logger.warning("Could not extract codebase_documentation structure from enhanced report")
-            else:
-                logger.warning("No enhanced report available for generating nested_topics_summary.json")
-        except Exception as e:
-            logger.error(f"Error generating and uploading nested_topics_summary.json: {e}", exc_info=True)
+        # Save the topics/subtopics JSON
+        json_path = f"{cognito_user_id}/{repo_owner}/{repo_name}/overall/nested_topics_summary.json"
         
-        # Note: We intentionally **do not** save any additional files (such as component
-        # relationships) in the overall rules folder to keep it clean.  If other
-        # documentation assets are needed, they should be stored in a different
-        # path outside `.cursor/rules/overall/` or `.human/rules/overall/`.
+        # If we have a structured summary, use it directly
+        if structured_summary:
+            try:
+                s3_client.put_object(
+                    Bucket=bucket,
+                    Key=json_path,
+                    Body=json.dumps(structured_summary, indent=2).encode("utf-8"),
+                    ContentType="application/json"
+                )
+                logger.info(f"Uploaded nested_topics_summary.json from structured summary: s3://{bucket}/{json_path}")
+            except Exception as e:
+                logger.error(f"Error uploading structured summary JSON: {e}")
+        else:
+            # If no structured summary, generate one from the enhanced report
+            try:
+                # Import helper function
+                from codegraph.hi_docs.helpers import parse_final_summary
+                
+                # Generate the structured summary based on the enhanced report
+                if enhanced_report:
+                    # Parse the enhanced report to extract topics, connections, and overall summary
+                    structured_summary = parse_final_summary(enhanced_report)
+                    
+                    # Add additional information
+                    if "codebase_documentation" in structured_summary:
+                        structured_summary["interview_report"] = interview_report
+                        structured_summary["enhanced_documentation"] = enhanced_report
+                        
+                        # Add metadata
+                        metadata = {
+                            "repository": {
+                                "name": repo_name,
+                                "owner": repo_owner,
+                                "description": repo_description
+                            },
+                            "generated_at": datetime.now().isoformat(),
+                            "interview_completed_at": datetime.now().isoformat(),
+                            "has_interview": True
+                        }
+                        structured_summary["metadata"] = metadata
+                        
+                        # Get identified_topics from state if available
+                        if isinstance(state, dict) and "identified_topics" in state:
+                            # If we couldn't extract topics from the enhanced report, use the ones from state
+                            if not structured_summary["codebase_documentation"].get("topics"):
+                                structured_summary["codebase_documentation"]["topics"] = state["identified_topics"]
+                                logger.info("Used topics from state as fallback")
+                        
+                        # Get component_relationships from state if available
+                        if isinstance(state, dict) and "component_relationships_text" in state:
+                            structured_summary["component_relationships"] = state["component_relationships_text"]
+                        
+                        # Upload the JSON
+                        s3_client.put_object(
+                            Bucket=bucket,
+                            Key=json_path,
+                            Body=json.dumps(structured_summary, indent=2).encode("utf-8"),
+                            ContentType="application/json"
+                        )
+                        logger.info(f"Generated and uploaded nested_topics_summary.json with interview results: s3://{bucket}/{json_path}")
+                    else:
+                        logger.warning("Could not extract codebase_documentation structure from enhanced report")
+                else:
+                    logger.warning("No enhanced report available for generating nested_topics_summary.json")
+            except Exception as e:
+                logger.error(f"Error generating and uploading nested_topics_summary.json: {e}", exc_info=True)
         
     except Exception as e:
         logger.error(f"Error saving overall documentation: {e}", exc_info=True)
+
+
+def extract_clarification_questions(final_summary):
+    # ... existing code ...
+    
+    # Fallback: If no questions found with bullets/numbers, try to find any sentences ending with question marks
+    if not questions:
+        question_pattern = r'([^.!?]+\?\s*)'
+        possible_questions = re.findall(question_pattern, questions_text)
+        questions = [q.strip() for q in possible_questions if len(q.strip()) > 10]
+    
+    return questions
 
 
 if __name__ == "__main__":

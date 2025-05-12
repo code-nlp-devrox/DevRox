@@ -1,0 +1,609 @@
+import os
+import logging
+import json
+from typing import Dict, Any, List
+from neo4j import GraphDatabase
+from langchain_core.language_models import BaseLLM
+
+from .types import DocumentationState
+from .retrieval_helpers import get_repository_info, get_module_info
+
+logger = logging.getLogger(__name__)
+
+def load_repository_info(state: DocumentationState) -> DocumentationState:
+    """
+    Load repository information from Neo4j.
+    
+    Args:
+        state: The current documentation state
+        
+    Returns:
+        Updated state with repository information
+    """
+    logger.info("Loading repository information")
+    
+    try:
+        driver = state["driver"]
+        
+        # Get repository info
+        repo_info = get_repository_info(driver)
+        
+        if not repo_info:
+            logger.warning("No repository information found")
+            repo_info = {}
+        
+        # Set language information
+        language = repo_info.get("language", "")
+        language_category = "javascript" if language.lower() in ["javascript", "typescript"] else "python"
+        
+        # Update state
+        state["repo_info"] = repo_info
+        state["language_info"] = {
+            "language": language,
+            "language_category": language_category
+        }
+        
+        logger.info(f"Loaded repository info: {repo_info.get('name', 'unknown')} ({language})")
+        
+        return state
+    except Exception as e:
+        logger.error(f"Error loading repository information: {e}")
+        state["repo_info"] = {}
+        state["language_info"] = {"language": "", "language_category": "python"}
+        return state
+
+def load_modules(state: DocumentationState) -> DocumentationState:
+    """
+    Load modules from Neo4j.
+    
+    Args:
+        state: The current documentation state
+        
+    Returns:
+        Updated state with module information
+    """
+    logger.info("Loading modules")
+    
+    try:
+        driver = state["driver"]
+        
+        # Get modules
+        with driver.session() as session:
+            query = """
+            MATCH (m:MODULE)
+            RETURN id(m) AS id, m.file_path AS file_path
+            """
+            result = session.run(query)
+            
+            modules = []
+            for record in result:
+                modules.append({
+                    "id": record["id"],
+                    "file_path": record["file_path"]
+                })
+        
+        # Update state
+        state["modules"] = modules
+        state["total_modules"] = len(modules)
+        
+        logger.info(f"Loaded {len(modules)} modules")
+        
+        return state
+    except Exception as e:
+        logger.error(f"Error loading modules: {e}")
+        state["modules"] = []
+        state["total_modules"] = 0
+        return state
+
+def generate_final_summary(state: DocumentationState) -> DocumentationState:
+    """
+    Generate a comprehensive final summary of the codebase from the identified topics.
+    Includes a section for questions that need clarification.
+    
+    Args:
+        state: The current documentation state
+        
+    Returns:
+        Updated state with final summary
+    """
+    try:
+        # Get the identified topics
+        identified_topics = state.get("identified_topics", [])
+        repo_info = state.get("repo_info", {})
+        
+        if not identified_topics:
+            logger.warning("No identified topics found for final summary generation")
+            state["final_summary"] = "No topics were identified for summarization."
+            return state
+        
+        # Get the LLM
+        llm = state.get("llm")
+        
+        # Create a prompt for final documentation
+        repo_name = repo_info.get("name", "")
+        repo_language = repo_info.get("language", "")
+        
+        # Extract existing high-level documentation if available
+        existing_doc = repo_info.get("high_level_doc", "")
+        existing_doc_context = f"\nExisting Documentation:\n{existing_doc}" if existing_doc else ""
+        
+        # Build topic information for the prompt
+        topics_context = ""
+        for topic in identified_topics:
+            topic_name = topic.get("topic", "")
+            topic_summary = topic.get("summary", "")
+            
+            topics_context += f"\n## {topic_name}\n{topic_summary}\n"
+            
+            # Add subtopics if any
+            subtopics = topic.get("sub_topics", [])
+            for subtopic in subtopics:
+                subtopic_name = subtopic.get("sub_topic", "")
+                subtopic_summary = subtopic.get("summary", "")
+                
+                topics_context += f"\n### {subtopic_name}\n{subtopic_summary}\n"
+        
+        # Create the main prompt
+        prompt = f"""
+        As a technical documentation expert, your task is to create comprehensive documentation for the {repo_name} codebase written in {repo_language}.
+        
+        Based on the following component summaries, create a well-structured technical documentation that:
+        1. Provides a clear overview of the entire codebase and its purpose
+        2. Explains each major component and its subcomponents
+        3. Describes relationships and interactions between components
+        4. Highlights key architectural patterns and design decisions
+        5. Would help a new developer understand how the codebase works
+        6. INCLUDES A SECTION TITLED "Questions Needing Clarification" with 5-8 specific questions about the codebase that would benefit from human developer input to create clearer documentation
+        
+        For the "Questions Needing Clarification" section:
+        - Focus on architectural decisions, business logic, and design choices that aren't obvious from the code
+        - Ask about cross-component interactions that are unclear
+        - Include questions about implementation details that would benefit from expert explanation
+        - These questions will be used for further interviews with codebase experts
+        
+        {existing_doc_context}
+        
+        Component Information:
+        {topics_context}
+        
+        Please structure your documentation with:
+        - A title
+        - Introduction and overview
+        - Architecture and design
+        - Component descriptions (organized hierarchically)
+        - Questions Needing Clarification (with 5-8 specific questions)
+        - Conclusion
+        
+        Use markdown formatting for better readability.
+        """
+        
+        # Generate the final summary
+        response = llm.invoke(prompt)
+        final_summary = response.content
+        
+        # Update state
+        state["final_summary"] = final_summary
+        
+        # Extract questions for later use in the interview
+        try:
+            questions_section = extract_clarification_questions(final_summary)
+            if questions_section:
+                state["clarification_questions"] = questions_section
+                logger.info(f"Extracted clarification questions for interview: {len(questions_section)} questions")
+        except Exception as e:
+            logger.error(f"Error extracting clarification questions: {e}")
+            # Don't overwrite existing clarification questions if they exist
+            if "clarification_questions" not in state:
+                state["clarification_questions"] = []
+        
+        # Create topics structure for JSON export
+        topics_structure = []
+        
+        for topic in identified_topics:
+            topic_name = topic.get("topic", "")
+            topic_summary = topic.get("summary", "")
+            topic_files = topic.get("files", [])
+            
+            topic_entry = {
+                "name": topic_name,
+                "summary": topic_summary,
+                "files": topic_files,
+                "subtopics": []
+            }
+            
+            # Add subtopics if any
+            subtopics = topic.get("sub_topics", [])
+            for subtopic in subtopics:
+                subtopic_name = subtopic.get("sub_topic", "")
+                subtopic_summary = subtopic.get("summary", "")
+                subtopic_files = subtopic.get("files", [])
+                
+                subtopic_entry = {
+                    "name": subtopic_name,
+                    "summary": subtopic_summary,
+                    "files": subtopic_files
+                }
+                
+                topic_entry["subtopics"].append(subtopic_entry)
+            
+            topics_structure.append(topic_entry)
+        
+        # Update state with topics structure
+        state["topics_structure"] = topics_structure
+        
+        logger.info("Generated final summary with clarification questions")
+        
+        return state
+    except Exception as e:
+        logger.error(f"Error generating final summary: {e}")
+        # Don't overwrite existing final_summary if it exists
+        if "final_summary" not in state:
+            state["final_summary"] = "Error generating summary."
+        return state
+
+def extract_clarification_questions(final_summary):
+    """
+    Extract clarification questions from the final summary.
+    
+    Args:
+        final_summary: The final summary text
+        
+    Returns:
+        List of questions or empty list if none found
+    """
+    import re
+    
+    # Try different section title formats
+    patterns = [
+        r"#+\s*Questions\s+Needing\s+Clarification.*?\n(.*?)(?:#+|\Z)",
+        r"#+\s*Questions\s+for\s+Clarification.*?\n(.*?)(?:#+|\Z)",
+        r"#+\s*Questions.*?\n(.*?)(?:#+|\Z)",
+        r"Questions\s+Needing\s+Clarification:?.*?\n(.*?)(?:#+|\Z)"
+    ]
+    
+    for pattern in patterns:
+        match = re.search(pattern, final_summary, re.DOTALL)
+        if match:
+            questions_text = match.group(1).strip()
+            
+            # Extract numbered or bulleted questions
+            questions = []
+            for line in questions_text.split('\n'):
+                line = line.strip()
+                if re.match(r'^[\d\.\-\*]+\s+', line):  # Matches numbers, bullets, etc.
+                    questions.append(line)
+            
+            if questions:
+                return questions
+    
+    return []
+
+def generate_component_relationships(state: DocumentationState) -> DocumentationState:
+    """
+    Generate relationships between components based on file dependencies.
+    
+    Args:
+        state: The current documentation state
+        
+    Returns:
+        Updated state with component relationships
+    """
+    logger.info("Generating component relationships")
+    
+    try:
+        driver = state["driver"]
+        identified_topics = state.get("identified_topics", [])
+        
+        if not identified_topics:
+            logger.warning("No identified topics for relationship generation")
+            state["component_relationships"] = []
+            return state
+        
+        # Build a mapping of files to topics and subtopics
+        file_to_topic = {}
+        topic_index = {}
+        
+        for i, topic in enumerate(identified_topics):
+            topic_name = topic.get("topic", f"Component {i+1}")
+            topic_files = topic.get("files", [])
+            
+            topic_index[topic_name] = {
+                "index": i,
+                "subtopics": {}
+            }
+            
+            # Map files to this topic
+            for file_path in topic_files:
+                file_to_topic[file_path] = {
+                    "topic": topic_name,
+                    "subtopic": None
+                }
+            
+            # Process subtopics
+            subtopics = topic.get("sub_topics", [])
+            for j, subtopic in enumerate(subtopics):
+                subtopic_name = subtopic.get("sub_topic", f"Subcomponent {i+1}.{j+1}")
+                subtopic_files = subtopic.get("files", [])
+                
+                topic_index[topic_name]["subtopics"][subtopic_name] = j
+                
+                # Map files to this subtopic
+                for file_path in subtopic_files:
+                    file_to_topic[file_path] = {
+                        "topic": topic_name,
+                        "subtopic": subtopic_name
+                    }
+        
+        # Query for file dependencies
+        with driver.session() as session:
+            query = """
+            MATCH (m1:MODULE)-[:DEPENDS_ON]->(m2:MODULE)
+            RETURN m1.file_path AS source, m2.file_path AS target
+            """
+            result = session.run(query)
+            
+            dependencies = []
+            for record in result:
+                dependencies.append({
+                    "source": record["source"],
+                    "target": record["target"]
+                })
+        
+        # Convert file dependencies to component relationships
+        component_relationships = []
+        
+        for dep in dependencies:
+            source_file = dep["source"]
+            target_file = dep["target"]
+            
+            source_mapping = file_to_topic.get(source_file)
+            target_mapping = file_to_topic.get(target_file)
+            
+            if source_mapping and target_mapping:
+                source_topic = source_mapping["topic"]
+                source_subtopic = source_mapping["subtopic"]
+                
+                target_topic = target_mapping["topic"]
+                target_subtopic = target_mapping["subtopic"]
+                
+                # Skip self-dependencies
+                if source_topic == target_topic and source_subtopic == target_subtopic:
+                    continue
+                
+                # Create relationship entry
+                relationship = {
+                    "source": {
+                        "topic": source_topic,
+                        "subtopic": source_subtopic,
+                        "topic_index": topic_index[source_topic]["index"]
+                    },
+                    "target": {
+                        "topic": target_topic,
+                        "subtopic": target_subtopic,
+                        "topic_index": topic_index[target_topic]["index"]
+                    }
+                }
+                
+                if source_subtopic:
+                    relationship["source"]["subtopic_index"] = topic_index[source_topic]["subtopics"][source_subtopic]
+                
+                if target_subtopic:
+                    relationship["target"]["subtopic_index"] = topic_index[target_topic]["subtopics"][target_subtopic]
+                
+                component_relationships.append(relationship)
+        
+        # Update state
+        state["component_relationships"] = component_relationships
+        
+        logger.info(f"Generated {len(component_relationships)} component relationships")
+        
+        return state
+    except Exception as e:
+        logger.error(f"Error generating component relationships: {e}")
+        state["component_relationships"] = []
+        return state
+
+def enhance_markdown_with_relationships(state: DocumentationState) -> DocumentationState:
+    """
+    Enhance the Markdown documentation with component relationship information.
+    
+    Args:
+        state: The current documentation state
+        
+    Returns:
+        Updated state with enhanced documentation
+    """
+    logger.info("Enhancing documentation with relationship information")
+    
+    try:
+        final_summary = state.get("final_summary", "")
+        component_relationships = state.get("component_relationships", [])
+        
+        if not component_relationships:
+            logger.warning("No component relationships to enhance documentation with")
+            return state
+        
+        # Get the LLM
+        llm = state.get("llm")
+        
+        # Create a summary of component relationships
+        relationship_summary = "Component Relationships:\n"
+        
+        for rel in component_relationships:
+            source = rel["source"]
+            target = rel["target"]
+            
+            source_desc = source["topic"]
+            if source.get("subtopic"):
+                source_desc += f" / {source['subtopic']}"
+                
+            target_desc = target["topic"]
+            if target.get("subtopic"):
+                target_desc += f" / {target['subtopic']}"
+                
+            relationship_summary += f"- {source_desc} → {target_desc}\n"
+        
+        # Create the enhancement prompt
+        prompt = f"""
+        You have a codebase documentation and additional information about component relationships.
+        
+        Enhance the documentation to include these component relationships in a way that:
+        1. Maintains the existing structure and information
+        2. Adds a relationships section or enhances the architecture section
+        3. Describes how components interact with each other
+        4. Makes the documentation more useful for understanding the codebase
+        
+        Original Documentation:
+        {final_summary}
+        
+        {relationship_summary}
+        
+        Please provide the enhanced documentation in markdown format.
+        """
+        
+        # Generate the enhanced documentation
+        response = llm.invoke(prompt)
+        enhanced_summary = response.content
+        
+        # Update state
+        state["enhanced_summary"] = enhanced_summary
+        
+        logger.info("Enhanced documentation with relationship information")
+        
+        return state
+    except Exception as e:
+        logger.error(f"Error enhancing documentation: {e}")
+        state["enhanced_summary"] = state.get("final_summary", "")
+        return state
+
+def store_summary(state: DocumentationState) -> DocumentationState:
+    """
+    Store the final summary and generated data to the filesystem.
+    
+    Args:
+        state: The current documentation state
+        
+    Returns:
+        Updated state with file paths
+    """
+    logger.info("Storing summary and generated data")
+    
+    try:
+        output_dir = state.get("output_dir", "output")
+        repo_info = state.get("repo_info", {})
+        repo_name = repo_info.get("name", "unknown_repo")
+        
+        # Create output directory if it doesn't exist
+        os.makedirs(output_dir, exist_ok=True)
+        
+        # Store topics structure as JSON
+        topics_structure = state.get("topics_structure", [])
+        topics_file_path = os.path.join(output_dir, f"{repo_name}_topics.json")
+        
+        with open(topics_file_path, "w") as f:
+            json.dump(topics_structure, f, indent=2)
+        
+        # Store final summary as Markdown
+        final_summary = state.get("final_summary", "")
+        summary_file_path = os.path.join(output_dir, f"{repo_name}_summary.md")
+        
+        with open(summary_file_path, "w") as f:
+            f.write(final_summary)
+        
+        # Store enhanced summary as Markdown if available
+        enhanced_summary = state.get("enhanced_summary")
+        if enhanced_summary:
+            enhanced_file_path = os.path.join(output_dir, f"{repo_name}_enhanced_summary.md")
+            
+            with open(enhanced_file_path, "w") as f:
+                f.write(enhanced_summary)
+        
+        # Update state with file paths
+        state["topics_file_path"] = topics_file_path
+        state["summary_file_path"] = summary_file_path
+        
+        if enhanced_summary:
+            state["enhanced_file_path"] = enhanced_file_path
+        
+        logger.info(f"Stored summary to {summary_file_path} and topics to {topics_file_path}")
+        
+        return state
+    except Exception as e:
+        logger.error(f"Error storing summary: {e}")
+        return state
+
+def upload_summary_to_s3(state: DocumentationState) -> DocumentationState:
+    """
+    Upload summary files to S3 if S3 bucket is configured.
+    
+    Args:
+        state: The current documentation state
+        
+    Returns:
+        Updated state with upload information
+    """
+    logger.info("Checking if upload to S3 is requested")
+    
+    try:
+        s3_bucket = state.get("s3_bucket")
+        
+        if not s3_bucket:
+            logger.info("No S3 bucket configured, skipping upload")
+            return state
+        
+        logger.info(f"Uploading summary files to S3 bucket: {s3_bucket}")
+        
+        # Import boto3 only when needed
+        try:
+            import boto3
+        except ImportError:
+            logger.error("boto3 not installed, cannot upload to S3")
+            return state
+        
+        # Get file paths
+        topics_file_path = state.get("topics_file_path")
+        summary_file_path = state.get("summary_file_path")
+        enhanced_file_path = state.get("enhanced_file_path")
+        
+        # Get S3 key prefix
+        repo_info = state.get("repo_info", {})
+        repo_name = repo_info.get("name", "unknown_repo")
+        s3_key_prefix = f"{repo_name}/"
+        
+        # Initialize S3 client
+        s3_client = boto3.client("s3")
+        
+        # Upload topics JSON
+        if topics_file_path:
+            topics_key = s3_key_prefix + os.path.basename(topics_file_path)
+            s3_client.upload_file(topics_file_path, s3_bucket, topics_key)
+            logger.info(f"Uploaded topics JSON to s3://{s3_bucket}/{topics_key}")
+            
+            # Update state with S3 key
+            state["s3_topics_key"] = topics_key
+        
+        # Upload summary Markdown
+        if summary_file_path:
+            summary_key = s3_key_prefix + os.path.basename(summary_file_path)
+            s3_client.upload_file(summary_file_path, s3_bucket, summary_key)
+            logger.info(f"Uploaded summary Markdown to s3://{s3_bucket}/{summary_key}")
+            
+            # Update state with S3 key
+            state["s3_summary_key"] = summary_key
+        
+        # Upload enhanced summary Markdown if available
+        if enhanced_file_path:
+            enhanced_key = s3_key_prefix + os.path.basename(enhanced_file_path)
+            s3_client.upload_file(enhanced_file_path, s3_bucket, enhanced_key)
+            logger.info(f"Uploaded enhanced summary Markdown to s3://{s3_bucket}/{enhanced_key}")
+            
+            # Update state with S3 key
+            state["s3_enhanced_key"] = enhanced_key
+        
+        logger.info("S3 upload complete")
+        
+        return state
+    except Exception as e:
+        logger.error(f"Error uploading to S3: {e}")
+        # Important - return the state even on error to ensure state is preserved
+        return state 

@@ -1,8 +1,8 @@
-from typing import List, Dict, Any, TypedDict, Optional
-from typing_extensions import TypedDict
+from typing import List, Dict, Any, Optional, Union
+from typing_extensions import TypedDict, Annotated
 from langchain_core.messages import AnyMessage
-from langchain_core.language_models import BaseChatModel
-from neo4j import Driver
+from langchain_core.language_models import BaseChatModel, BaseLLM
+from neo4j import Driver, GraphDatabase
 import operator
 
 # A small helper for additive typed fields:
@@ -14,39 +14,80 @@ def add_messages(left, right):
         right = [right]
     return left + right
 
+# Custom reducers for proper state merging
+def list_reducer(left: List, right: List) -> List:
+    """Reducer that appends items from right to left for lists."""
+    if not left:
+        return right
+    if not right:
+        return left
+    return left + right
 
-class DocumentationState(TypedDict, total=False):
-    """
-    State object for documentation workflow with RAG capabilities
-    """
-    modules: List[Dict[str, Any]]
-    batches: List[Dict[str, Any]]
-    batch_summaries: List[str]
+def dict_append_reducer(left: Dict, right: Dict) -> Dict:
+    """Reducer that merges dictionaries."""
+    if not left:
+        return right
+    if not right:
+        return left
+    result = left.copy()
+    result.update(right)
+    return result
+
+# DocumentationState definition with proper typing
+class DocumentationState(TypedDict):
+    """State for the documentation workflow"""
+    # Core components
+    driver: Optional[GraphDatabase.driver]
+    llm: Optional[BaseLLM]
+    repo_description: str
+    timestamp: str
+    repo_info: Dict[str, Any]
+    language_info: Dict[str, str]
+    
+    # Module and batch data
+    modules: Annotated[List[Dict[str, Any]], list_reducer]
+    batches: Annotated[List[Dict[str, Any]], list_reducer]
+    batch_summaries: Annotated[List[Dict[str, Any]], list_reducer]
+    
+    # Clustering data
+    clusters: Annotated[List[Dict[str, Any]], list_reducer]
+    total_clusters: int
+    total_subclusters: int
+    identified_topics: Annotated[List[Dict[str, Any]], list_reducer]
+    
+    # Topic connection data
+    component_relationships: Annotated[List[Dict[str, Any]], list_reducer]
+    component_relationships_text: str
+    
+    # Final summaries
     global_summary: str
     final_summary: str
-    driver: Driver
-    llm: BaseChatModel
-    batch_token_limit: int
-    repo_description: str
-    repo_info: Dict[str, Any]
-    messages: List[Dict[str, Any]]
-    kg_context: List[Dict[str, Any]]
-    current_topic: str
-    current_files: List[str]
-    identified_topics: List[Dict[str, Any]]
-    topic_connections: List[Dict[str, Any]]
-    asked_questions: List[str]
-    unanswered_questions: List[Dict[str, Any]]
-    timestamp: str
-    clarifications: List[Dict[str, Any]]
-    component_relationships_text: str
     enhanced_markdown: str
-    unclear_areas: List[Dict[str, Any]]
-    kg_queries: List[Dict[str, Any]]
-    cluster_structure: Dict[str, Any]
-    language_info: Dict[str, str]
-    # New fields for interview process
-    interview_messages: List[Dict[str, Any]]
+    
+    # Interview process
+    messages: Annotated[List[Dict[str, str]], list_reducer]
+    interview_messages: Annotated[List[Dict[str, str]], list_reducer]
     interview_question_count: int
     interview_report: str
     enhanced_report: str
+    clarification_questions: Annotated[List[str], list_reducer]
+    current_question_index: int
+    
+    # Processing state
+    current_topic: str
+    current_files: Annotated[List[str], list_reducer]
+    batch_token_limit: int
+    
+    # Output data
+    structured_summary: Dict[str, Any]
+    topics_subtopics_json: Dict[str, Any]
+    
+    # Output locations
+    output_dir: str
+    topics_file_path: str
+    summary_file_path: str
+    enhanced_file_path: str
+    s3_bucket: str
+    s3_topics_key: str
+    s3_summary_key: str
+    s3_enhanced_key: str
