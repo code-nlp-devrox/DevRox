@@ -156,269 +156,193 @@ def generate_topological_clusters(state: DocumentationState) -> DocumentationSta
 
 def summarize_code_clusters(state: DocumentationState) -> DocumentationState:
     """
-    Summarize code clusters and subclusters using reflection bot.
-    For files with filewise documentation, combine reflection bot summary with docs from Neo4j.
-    Processes subclusters concurrently with max_workers=3 for better performance.
+    Summarize the code clusters and subclusters generated from the graph.
     
     Args:
-        state: The current documentation state
+        state: Current documentation state with clusters
         
     Returns:
         Updated state with cluster summaries
-        
-    Raises:
-        ValueError: If Neo4j driver is not available or clusters are missing
     """
-    def _summarize_code_clusters(state_with_driver: DocumentationState) -> DocumentationState:
-        logger.info("Summarizing code clusters and subclusters")
-        logger.info(f"State keys: {list(state_with_driver.keys())}")
+    try:
+        # Extract required information
+        repo_info = state.get("repo_info", {})
+        clusters = state.get("clusters", [])
+        language_info = state.get("language_info", {})
+        llm = state.get("llm")
         
-        # Get driver from state
-        driver = state_with_driver.get("driver")
+        # Get repository description from state or environment
+        repo_description = state.get("repo_description", os.getenv("REPO_DESCRIPTION", ""))
+        if repo_description:
+            logger.info(f"Using repository description for cluster summarization: {repo_description[:50]}...")
         
-        # Ensure driver is available - no fallbacks
-        if not driver:
-            error_msg = "Neo4j driver not available in state. Cannot proceed without Neo4j."
-            logger.error(error_msg)
-            raise ValueError(error_msg)
-            
-        # Ensure clusters exist in state
-        clusters = state_with_driver.get("clusters", [])
         if not clusters:
-            error_msg = "No clusters found in state, cannot summarize code clusters"
-            logger.error(error_msg)
-            raise ValueError(error_msg)
+            logger.warning("No clusters found to summarize")
+            # Add a placeholder so the workflow can continue
+            state["identified_topics"] = []
+            return state
         
-        logger.info(f"Found {len(clusters)} clusters in state")
+        logger.info(f"Starting summarization of {len(clusters)} clusters")
         
-        try:
-            # Get the reflection bot
+        # Extract language information
+        language = language_info.get("language", repo_info.get("language", "unknown"))
+        language_category = language_info.get("language_category", "python")
+        
+        # Process each cluster to generate summaries
+        identified_topics = []
+        
+        for i, cluster in enumerate(clusters):
             try:
-                reflection_bot = get_bot()
-            except Exception as e:
-                error_msg = f"Error initializing reflection bot: {e}"
-                logger.error(error_msg)
-                raise ValueError(error_msg)
-            
-            # Helper function to process a single subcluster
-            def process_subcluster(subcluster, cluster_idx, subcluster_idx=None):
-                try:
-                    # Validate subcluster data
-                    if not isinstance(subcluster, dict):
-                        logger.error(f"Invalid subcluster format: expected dict but got {type(subcluster)}")
-                        return None
+                # Get the files in this cluster to include in summary
+                key_files = cluster.get("key_files", [])
+                file_paths = []
+                
+                for file_info in key_files:
+                    if isinstance(file_info, dict) and "file_path" in file_info:
+                        file_paths.append(file_info["file_path"])
+                    elif isinstance(file_info, str):
+                        file_paths.append(file_info)
+                
+                # Use the first 3-5 files for analysis (to avoid prompt length issues)
+                sample_files = file_paths[:min(5, len(file_paths))]
+                
+                # Create a prompt for summarizing the cluster
+                repository_context = f"Repository Description: {repo_description}\n" if repo_description else ""
+                cluster_summary_prompt = f"""
+                {repository_context}You are analyzing a cluster of related files in a {language} codebase.
+
+                Based on the filenames and patterns below, provide a concise summary of what this code component likely does.
+                Focus on identifying:
+                1. The main purpose and functionality
+                2. How it fits into the larger system
+                3. An appropriate name for this component
+
+                Files in this cluster:
+                {', '.join(sample_files)}
+
+                Key files (likely most central):
+                {', '.join(sample_files[:3] if len(sample_files) >= 3 else sample_files)}
+
+                Total files in cluster: {len(file_paths)}
+
+                Your response should be in this format:
+                [Component Name]: Brief summary of purpose and functionality.
+
+                Keep the component name under 8 words and descriptive of functionality.
+                """
+                
+                # Generate summary for the cluster
+                cluster_response = llm.invoke(cluster_summary_prompt)
+                cluster_summary = cluster_response.content.strip()
+                
+                # Process the response format, extracting component name if possible
+                component_name_match = re.match(r'\[([^\]]+)\]:', cluster_summary)
+                if component_name_match:
+                    component_name = component_name_match.group(1).strip()
+                    component_summary = cluster_summary.replace(f"[{component_name}]:", "").strip()
+                else:
+                    component_name = f"Component {i+1}"
+                    component_summary = cluster_summary
+                
+                logger.info(f"Generated summary for cluster {i+1}: {component_name}")
+                
+                # Store the summary in the cluster
+                cluster["summary"] = component_summary
+                cluster["topic"] = component_name
+                
+                # Process subclusters if available
+                subclusters = cluster.get("subclusters", [])
+                sub_topics = []
+                
+                for j, subcluster in enumerate(subclusters):
+                    try:
+                        # Get the files in this subcluster
+                        sub_key_files = subcluster.get("key_files", [])
+                        sub_file_paths = []
                         
-                    subcluster_id = subcluster.get("cluster_id", f"unknown-{cluster_idx}")
-                    subcluster_files = subcluster.get("files", [])
-                    subcluster_key_files = subcluster.get("key_files", [])
-                    
-                    if not subcluster_key_files:
-                        logger.error(f"Subcluster {subcluster_id} has no key files, cannot process")
-                        return None
-                    
-                    log_prefix = "  " if subcluster_idx is not None else ""
-                    log_identifier = f"subcluster {subcluster_id}" if subcluster_idx is not None else f"cluster {subcluster_id}"
-                    logger.info(f"{log_prefix}Processing {log_identifier} with {len(subcluster_key_files)} key files")
-                    
-                    # Check if any key files have filewise documentation
-                    filewise_docs = get_filewise_documentation(driver, subcluster_key_files)
-                    
-                    # Create a prompt for the reflection bot
-                    query = f"Summarize the purpose and functionality of these files as a cohesive component: {', '.join(subcluster_key_files)}"
-                    
-                    # Get summary from reflection bot
-                    reflection_summary = reflection_bot.analyze(query)
-                    
-                    # If we have filewise documentation, combine it with the reflection summary
-                    if filewise_docs:
-                        logger.info(f"{log_prefix}Found filewise documentation for {len(filewise_docs)} files in {log_identifier}")
+                        for file_info in sub_key_files:
+                            if isinstance(file_info, dict) and "file_path" in file_info:
+                                sub_file_paths.append(file_info["file_path"])
+                            elif isinstance(file_info, str):
+                                sub_file_paths.append(file_info)
                         
-                        # Create a combined content of reflection summary and filewise docs
-                        combined_content = f"Reflection Bot Summary:\n{reflection_summary}\n\nFile-level Documentation:\n"
+                        # Use the first 3-5 files for analysis
+                        sub_sample_files = sub_file_paths[:min(5, len(sub_file_paths))]
                         
-                        for file_path, doc in filewise_docs.items():
-                            combined_content += f"\n--- {file_path} ---\n{doc}\n"
+                        # Create a prompt for the subcluster
+                        repository_context = f"Repository Description: {repo_description}\n" if repo_description else ""
+                        component_context = f"This is a subcomponent of: {component_name} - {component_summary}\n"
                         
-                        # Use LLM to create a synthesized summary
-                        prompt = f"""
-                        You are analyzing a group of related code files. Below you have:
-                        1. A high-level summary of the files as a component
-                        2. Detailed documentation for some of the individual files
-                        
-                        Create a comprehensive summary of this code component that:
-                        - Explains the overall purpose and functionality
-                        - Describes how the files work together
-                        - Incorporates the detailed file-level information
-                        - Mentions specific implementation details from the file documentation
-                        
-                        {combined_content}
+                        subcluster_prompt = f"""
+                        {repository_context}{component_context}You are analyzing a subcluster of related files within the "{component_name}" component of a {language} codebase.
+
+                        Based on the filenames below, provide a concise summary of what this specific subcomponent does.
+                        Focus on identifying:
+                        1. The specific functionality this subcomponent provides
+                        2. How it relates to the parent component
+                        3. An appropriate name for this subcomponent
+
+                        Files in this subcluster:
+                        {', '.join(sub_sample_files)}
+
+                        Total files in subcluster: {len(sub_file_paths)}
+
+                        Your response should be in this format:
+                        [Subcomponent Name]: Brief summary of purpose and functionality.
+
+                        Keep the subcomponent name under 6 words and descriptive of functionality.
                         """
                         
-                        # Get final summary using LLM
-                        llm = state_with_driver.get("llm")
-                        if not llm:
-                            error_msg = "LLM not found in state for summarization"
-                            logger.error(error_msg)
-                            raise ValueError(error_msg)
-                            
-                        response = llm.invoke(prompt)
-                        final_summary = response.content
-                    else:
-                        # If no filewise docs, just use the reflection summary
-                        final_summary = reflection_summary
-                    
-                    # Create topic structure based on whether this is a cluster or subcluster
-                    if subcluster_idx is not None:
-                        # This is a subcluster
-                        subtopic_name = f"Subcomponent {cluster_idx+1}.{subcluster_idx+1}"
-                        return {
-                            "sub_topic": subtopic_name,
-                            "summary": final_summary,
-                            "files": subcluster_files
-                        }
-                    else:
-                        # This is a standalone cluster
-                        topic_name = f"Component {cluster_idx+1}"
-                        return {
-                            "topic": topic_name,
-                            "summary": final_summary,
-                            "files": subcluster_files,
-                            "sub_topics": []  # No subclusters
-                        }
-                except Exception as e:
-                    error_msg = f"Error processing {'subcluster' if subcluster_idx is not None else 'cluster'} {subcluster.get('cluster_id', 'unknown')}: {e}"
-                    logger.error(error_msg)
-                    raise ValueError(error_msg)
-            
-            # Helper function to process a cluster with subclusters
-            def process_parent_cluster(cluster, cluster_idx, subtopics):
-                try:
-                    # Validate cluster data
-                    if not isinstance(cluster, dict):
-                        error_msg = f"Invalid cluster format: expected dict but got {type(cluster)}"
-                        logger.error(error_msg)
-                        raise ValueError(error_msg)
+                        # Generate summary for the subcluster
+                        sub_response = llm.invoke(subcluster_prompt)
+                        sub_summary = sub_response.content.strip()
                         
-                    # Now create a summary for the entire cluster
-                    if not subtopics:
-                        error_msg = f"No subtopics available for cluster index {cluster_idx}"
-                        logger.error(error_msg)
-                        raise ValueError(error_msg)
-                        
-                    # Create a prompt for the full cluster based on subcluster summaries
-                    subtopic_summaries = "\n\n".join([
-                        f"Subcomponent {cluster_idx+1}.{j+1}:\n{subtopic.get('summary', 'No summary available')}" 
-                        for j, subtopic in enumerate(subtopics)
-                    ])
-                    
-                    prompt = f"""
-                    You are analyzing a component of a codebase with multiple subcomponents.
-                    Create a concise summary of the overall component based on these subcomponent descriptions:
-                    
-                    {subtopic_summaries}
-                    
-                    Your summary should:
-                    - Identify the overall purpose and functionality of this component
-                    - Explain how the subcomponents relate to each other
-                    - Highlight the most important aspects of this code component
-                    """
-                    
-                    # Get cluster summary using LLM
-                    llm = state_with_driver.get("llm")
-                    if not llm:
-                        error_msg = "LLM not found in state for summarization"
-                        logger.error(error_msg)
-                        raise ValueError(error_msg)
-                        
-                    response = llm.invoke(prompt)
-                    
-                    return {
-                        "topic": f"Component {cluster_idx+1}",
-                        "summary": response.content,
-                        "files": cluster.get("files", []),
-                        "sub_topics": subtopics
-                    }
-                except Exception as e:
-                    error_msg = f"Error processing parent cluster {cluster.get('cluster_id', 'unknown')}: {e}"
-                    logger.error(error_msg)
-                    raise ValueError(error_msg)
-            
-            # Create structured topics
-            structured_topics = []
-            
-            # Process all clusters
-            for i, cluster in enumerate(clusters):
-                cluster_id = cluster.get("cluster_id", str(i))
-                cluster_files = cluster.get("files", [])
-                
-                logger.info(f"Processing cluster {cluster_id}")
-                
-                # Check if cluster has subclusters
-                if cluster.get("subclusters"):
-                    # Create a thread pool to process subclusters concurrently
-                    subtopics = []
-                    futures = []
-                    
-                    with ThreadPoolExecutor(max_workers=3) as executor:
-                        # Submit subcluster processing tasks
-                        for j, subcluster in enumerate(cluster["subclusters"]):
-                            future = executor.submit(process_subcluster, subcluster, i, j)
-                            futures.append((future, j))
-                        
-                        # Collect results as they complete
-                        for future, j in futures:
-                            try:
-                                subtopic = future.result()
-                                if subtopic:
-                                    subtopics.append(subtopic)
-                                    logger.info(f"Completed processing subcluster {j+1} for cluster {cluster_id}")
-                                else:
-                                    error_msg = f"Failed to process subcluster {j} for cluster {cluster_id}"
-                                    logger.error(error_msg)
-                                    raise ValueError(error_msg)
-                            except Exception as e:
-                                error_msg = f"Error in subcluster processing future {j}: {e}"
-                                logger.error(error_msg)
-                                raise ValueError(error_msg)
-                    
-                    # Sort subtopics by their index to maintain order
-                    subtopics.sort(key=lambda x: int(x["sub_topic"].split('.')[-1]))
-                    
-                    # Process the parent cluster with all subtopics
-                    if subtopics:
-                        cluster_topic = process_parent_cluster(cluster, i, subtopics)
-                        if cluster_topic:
-                            structured_topics.append(cluster_topic)
-                            logger.info(f"Added cluster {cluster_id} with {len(subtopics)} subclusters")
+                        # Process the response format
+                        sub_name_match = re.match(r'\[([^\]]+)\]:', sub_summary)
+                        if sub_name_match:
+                            sub_name = sub_name_match.group(1).strip()
+                            sub_component_summary = sub_summary.replace(f"[{sub_name}]:", "").strip()
                         else:
-                            error_msg = f"Failed to process parent cluster {cluster_id}"
-                            logger.error(error_msg)
-                            raise ValueError(error_msg)
-                else:
-                    # No subclusters - just process the cluster itself as a standalone
-                    cluster_topic = process_subcluster(cluster, i)
-                    if cluster_topic:
-                        structured_topics.append(cluster_topic)
-                        logger.info(f"Added standalone cluster {cluster_id}")
-                    else:
-                        error_msg = f"Failed to process standalone cluster {cluster_id}"
-                        logger.error(error_msg)
-                        raise ValueError(error_msg)
-            
-            if not structured_topics:
-                error_msg = "No topics were generated from clusters"
-                logger.error(error_msg)
-                raise ValueError(error_msg)
+                            sub_name = f"Subcomponent {i+1}.{j+1}"
+                            sub_component_summary = sub_summary
+                        
+                        # Store the summary in the subcluster
+                        subcluster["summary"] = sub_component_summary
+                        subcluster["topic"] = sub_name
+                        
+                        # Add to sub_topics list
+                        sub_topics.append({
+                            "sub_topic": sub_name,
+                            "summary": sub_component_summary,
+                            "files": sub_file_paths
+                        })
+                        
+                        logger.info(f"Generated summary for subcluster {i+1}.{j+1}: {sub_name}")
+                        
+                    except Exception as sub_e:
+                        logger.error(f"Error summarizing subcluster {i+1}.{j+1}: {sub_e}")
+                        continue
                 
-            # Update state with identified topics
-            state_with_driver["identified_topics"] = structured_topics
-            logger.info(f"Created {len(structured_topics)} structured topics")
-            
-            return state_with_driver
-        except Exception as e:
-            error_msg = f"Error summarizing code clusters: {e}"
-            logger.error(error_msg, exc_info=True)
-            raise ValueError(error_msg)
-    
-    # Execute with Neo4j driver
-    return with_neo4j_driver(state, _summarize_code_clusters) 
+                # Add to identified topics
+                identified_topics.append({
+                    "topic": component_name,
+                    "summary": component_summary,
+                    "files": file_paths,
+                    "sub_topics": sub_topics
+                })
+                
+            except Exception as cluster_e:
+                logger.error(f"Error summarizing cluster {i+1}: {cluster_e}")
+                continue
+        
+        # Update state with identified topics
+        state["identified_topics"] = identified_topics
+        
+        logger.info(f"Completed summarization of {len(identified_topics)} clusters")
+        
+        return state
+    except Exception as e:
+        logger.error(f"Error in cluster summarization: {e}")
+        # Ensure we have at least an empty list of identified topics
+        state["identified_topics"] = state.get("identified_topics", [])
+        return state 

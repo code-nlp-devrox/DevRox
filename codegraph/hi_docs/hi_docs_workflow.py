@@ -327,6 +327,13 @@ class DocumentationWorkflow:
 
         # Reduced default batch token limit to prevent memory issues
         self.batch_token_limit = batch_token_limit
+        
+        # Get REPO_DESCRIPTION from environment if not provided
+        if not repo_description:
+            repo_description = os.getenv("REPO_DESCRIPTION", "")
+            if repo_description:
+                logger.info(f"Using repository description from environment: {repo_description[:50]}...")
+        
         self.repo_description = repo_description
         self.timestamp = None
         self.provider = provider
@@ -415,7 +422,7 @@ class DocumentationWorkflow:
 
         # Compile with checkpoint configuration
         return builder.compile(checkpointer=memory_saver)
-
+    
     def _generate_open_questions(self, topics_data, documentation_content):
         """
         Generate a set of open questions about the codebase that would benefit from human developer input.
@@ -826,7 +833,7 @@ Format your response as a Markdown section titled "## Questions for Human Clarif
                     }
                 
                 # Save documentation
-                save_overall_documentation(final_state)
+                    save_overall_documentation(final_state)
                 logger.info("Saved documentation successfully")
                 
             except Exception as e:

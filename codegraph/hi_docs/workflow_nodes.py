@@ -273,6 +273,11 @@ def generate_final_summary(state: DocumentationState) -> DocumentationState:
         repo_name = repo_info.get("name", "")
         repo_language = repo_info.get("language", "")
         
+        # Get REPO_DESCRIPTION from environment or state
+        repo_description = state.get("repo_description", os.getenv("REPO_DESCRIPTION", ""))
+        if repo_description:
+            logger.info(f"Using repository description from environment: {repo_description[:50]}...")
+        
         # Extract existing high-level documentation if available
         existing_doc = repo_info.get("high_level_doc", "")
         existing_doc_context = f"\nExisting Documentation:\n{existing_doc}" if existing_doc else ""
@@ -293,10 +298,14 @@ def generate_final_summary(state: DocumentationState) -> DocumentationState:
                 
                 topics_context += f"\n### {subtopic_name}\n{subtopic_summary}\n"
         
-        # Update the prompt to include a dedicated component interactions section
-        # Create the main prompt
+        # Add repository description to the prompt context
+        repo_description_context = f"\nRepository Description:\n{repo_description}" if repo_description else ""
+        
+        # Update the prompt to include the repository description
         prompt = f"""
         As a technical documentation expert, your task is to create comprehensive documentation for the {repo_name} codebase written in {repo_language}.
+        
+        {repo_description_context}
         
         Based on the following component summaries, create a well-structured technical documentation that:
         1. Provides a clear overview of the entire codebase and its purpose

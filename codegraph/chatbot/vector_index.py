@@ -483,7 +483,7 @@ if __name__ == "__main__":
         print("Will add to existing Pinecone indexes without clearing them.")
     
     # First, index code with the specified clear_if_exists parameter
-    index_module_code(index_name="codegraph-code", clear_if_exists=should_clear)
+    index_module_code(index_name="codegraph-code", clear_if_exists=index_module_code)
 
     # Then, index documentation (reuses the same index without clearing)
     index_module_documentation(index_name="codegraph-code")

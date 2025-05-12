@@ -468,7 +468,7 @@ def main():
     # Generate vector index for code
     try:
         logger.info("Starting vector index generation for code...")
-        index_module_code(clear_if_exists=False)
+        index_module_code(clear_if_exists=True)
         logger.info("Vector index for code generated successfully")
     except Exception as index_error:
         logger.error(f"Error generating vector index: {str(index_error)}", exc_info=True)
@@ -637,7 +637,7 @@ def main():
             ecs_client.run_task(
                 cluster=cluster_name,
                 launchType='FARGATE',
-                taskDefinition='overall_workflow:3',
+                taskDefinition='overall_workflow:7',
                 count=1,
                 overrides={
                     'containerOverrides': [
