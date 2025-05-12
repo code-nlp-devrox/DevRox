@@ -22,6 +22,109 @@ from github.GithubException import GithubException
 from github.ContentFile import ContentFile
 from neo4j import GraphDatabase
 
+# Import schema from config - use direct import to avoid potential circular imports
+JS_TS_SCHEMA_INFO = """
+This schema covers a JavaScript/TypeScript codebase, storing entire code on each relevant node and capturing imports/exports and cross-file references to provide a complete picture of the codebase structure.
+
+Node Labels:
+
+1. REPOSITORY
+Properties:
+- id: UUID (unique)
+- name: String (GitHub repository name)
+- full_name: String (Owner/repo format)
+- description: String (Repository description)
+- url: String (GitHub URL)
+- branch: String (branch name)
+- indexed_at: String (ISO formatted datetime)
+- stars: Integer (GitHub stars count)
+- forks: Integer (GitHub forks count)
+- language: String (Primary repository language)
+- created_at: String (Creation timestamp)
+- updated_at: String (Last update timestamp)
+- stats: Object (Contains fileCount, classCount, functionCount, methodCount, totalSymbols)
+
+2. MODULE
+Properties:
+- id: UUID (unique)
+- name: String (file path in dot notation)
+- file_path: String (full path within repo)
+- code: String (source code)
+
+3. CLASS
+Properties:
+- id: UUID (unique)
+- name: String
+- file_path: String
+- code: String (source code)
+- is_component: Boolean (whether it's a UI component)
+- super_class: String (name of parent class if any)
+
+4. METHOD
+Properties:
+- id: UUID (unique)
+- name: String
+- file_path: String
+- code: String (source code)
+- signature: String (parameter signature)
+- class_id: String (reference to parent class)
+- is_static: Boolean
+- is_constructor: Boolean
+
+5. FUNCTION
+Properties:
+- id: UUID (unique)
+- name: String
+- file_path: String
+- code: String (source code)
+- signature: String (parameter signature)
+- is_arrow_function: Boolean
+- is_component: Boolean (whether it's a UI component)
+
+6. TOPIC
+Properties:
+- id: UUID (unique)
+- name: String (topic name)
+- summary: String (topic summary)
+- is_subtopic: Boolean (whether this is a subtopic)
+- parent_topic: String (parent topic name, if this is a subtopic)
+- documentation_path: String (path to the documentation file in S3)
+
+Relationships:
+
+1. (REPOSITORY)-[:CONTAINS]->(MODULE)
+Properties: None
+Links the repository to all files in the codebase.
+
+2. (MODULE)-[:CONTAINS]->(CLASS|FUNCTION)
+Properties: None
+Represents the classes and functions directly contained in the file.
+
+3. (CLASS)-[:HAS_METHOD]->(METHOD)
+Properties: None
+Links methods to their parent class.
+
+4. (MODULE)-[:EXPORTS]->(CLASS|FUNCTION)
+Properties:
+- export_type: String ('default', 'named', 'all')
+Tracks exports of symbols from files.
+
+5. (MODULE)-[:IMPORTS_FROM]->(MODULE)
+Properties:
+- symbols: List[String] (imported symbol names)
+- original_path: String (original import path as written in code)
+- resolved_path: String (resolved absolute path)
+Represents import relationships between files.
+
+6. (TOPIC)-[:INCLUDES]->(MODULE)
+Properties: None
+Links a topic to modules/files that are part of this topic.
+
+7. (TOPIC)-[:HAS_SUBTOPIC]->(TOPIC)
+Properties: None
+Links a parent topic to its subtopics.
+"""
+
 # Load environment variables
 dotenv.load_dotenv()
 
@@ -35,292 +138,413 @@ logger = logging.getLogger(__name__)
 # Temporary directory for TypeScript parser
 TEMP_DIR = tempfile.gettempdir()
 
-# TypeScript parser script template
-TS_PARSER_SCRIPT = '''
+# Simple JS parser script that doesn't require TypeScript package
+SIMPLE_JS_PARSER_SCRIPT = '''
 const fs = require('fs');
 const path = require('path');
-const ts = require('typescript');
 
-function parseTypeScriptFile(filePath, outputPath) {
-  try {
-    // Read the file content
-    const fileContent = fs.readFileSync(filePath, 'utf-8');
-    
-    // Create a source file
-    const sourceFile = ts.createSourceFile(
-      path.basename(filePath),
-      fileContent,
-      ts.ScriptTarget.Latest,
-      /*setParentNodes*/ true,
-      filePath.endsWith('.tsx') ? ts.ScriptKind.TSX : 
-      filePath.endsWith('.ts') ? ts.ScriptKind.TS :
-      filePath.endsWith('.jsx') ? ts.ScriptKind.JSX : ts.ScriptKind.JS
-    );
-    
-    // Initialize the result object
-    const result = {
-      classes: [],
-      functions: [],
-      methods: [],
-      imports: [],
-      exports: []
-    };
-    
-    // Process each node in the source file
-    function visit(node) {
-      // Handle imports
-      if (ts.isImportDeclaration(node)) {
-        const source = node.moduleSpecifier.text;
-        const specifiers = [];
-        
-        if (node.importClause) {
-          // Default import
-          if (node.importClause.name) {
+// Safety wrapper for the entire script
+try {
+  function parseJavaScriptFile(filePath, outputPath) {
+    try {
+      // Read the file content
+      let fileContent;
+      try {
+        fileContent = fs.readFileSync(filePath, 'utf-8');
+        console.log(`Successfully read file: ${filePath} (${fileContent.length} bytes)`);
+      } catch (readError) {
+        console.error(`Error reading input file: ${readError.message}`);
+        fs.writeFileSync(outputPath, JSON.stringify({ 
+          success: false, 
+          error: `Error reading input file: ${readError.message}`
+        }));
+        return false;
+      }
+      
+      // Create result with basic parsing
+      const result = {
+        classes: [],
+        functions: [],
+        methods: [],
+        imports: [],
+        exports: []
+      };
+      
+      // Simple regex patterns - with error handling for each pattern
+      try {
+        // Extract imports
+        const importPattern = /import\\s+(?:{([^}]*)}\\s+from\\s+|([^;]*)\\s+from\\s+)?['"]([^'"]*)['"]/g;
+        let match;
+        while ((match = importPattern.exec(fileContent)) !== null) {
+          const specifiers = [];
+          if (match[1]) { // Named imports
+            const namedImports = match[1].split(',');
+            for (const namedImport of namedImports) {
+              const trimmed = namedImport.trim();
+              if (trimmed) {
+                specifiers.push({
+                  type: 'named',
+                  imported: trimmed,
+                  local: trimmed
+                });
+              }
+            }
+          } else if (match[2]) { // Default import
             specifiers.push({
               type: 'default',
               imported: 'default',
-              local: node.importClause.name.text
+              local: match[2].trim()
             });
           }
           
-          // Named imports
-          if (node.importClause.namedBindings) {
-            if (ts.isNamedImports(node.importClause.namedBindings)) {
-              node.importClause.namedBindings.elements.forEach(element => {
-                specifiers.push({
-                  type: 'named',
-                  imported: (element.propertyName || element.name).text,
-                  local: element.name.text
-                });
-              });
-            } else if (ts.isNamespaceImport(node.importClause.namedBindings)) {
-              // Namespace import (import * as X from 'y')
-              specifiers.push({
-                type: 'namespace',
-                imported: '*',
-                local: node.importClause.namedBindings.name.text
-              });
-            }
-          }
+          const source = match[3];
+          result.imports.push({
+            source,
+            specifiers,
+            isRelative: source.startsWith('.'),
+            level: source.startsWith('../') ? source.split('/').filter(p => p === '..').length : 0
+          });
         }
-        
-        result.imports.push({
-          source,
-          specifiers,
-          isRelative: source.startsWith('.'),
-          level: source.startsWith('../') ? source.split('/').filter(p => p === '..').length : 0
-        });
+      } catch (importError) {
+        console.warn(`Warning: Error parsing imports: ${importError.message}`);
       }
       
-      // Handle exports
-      if (ts.isExportDeclaration(node)) {
-        const source = node.moduleSpecifier ? node.moduleSpecifier.text : null;
-        
-        if (node.exportClause && ts.isNamedExports(node.exportClause)) {
-          node.exportClause.elements.forEach(element => {
+      try {
+        // Extract exports
+        const exportDefaultPattern = /export\\s+default\\s+(?:class|function)?\\s*(\\w+)/g;
+        while ((match = exportDefaultPattern.exec(fileContent)) !== null) {
+          if (match[1]) {
+            result.exports.push({
+              type: 'default',
+              name: match[1],
+              source: null,
+              isReexport: false
+            });
+          }
+        }
+      } catch (exportError) {
+        console.warn(`Warning: Error parsing default exports: ${exportError.message}`);
+      }
+      
+      try {
+        // Named exports
+        const exportNamedPattern = /export\\s+(?:const|let|var|function|class)\\s+(\\w+)/g;
+        while ((match = exportNamedPattern.exec(fileContent)) !== null) {
+          if (match[1]) {
             result.exports.push({
               type: 'named',
-              name: element.name.text,
-              originalName: element.propertyName ? element.propertyName.text : element.name.text,
-              source: source,
-              isReexport: !!source
+              name: match[1],
+              source: null,
+              isReexport: false
             });
-          });
-        } else if (!node.exportClause && node.moduleSpecifier) {
-          // Export all from module (export * from 'module')
-          result.exports.push({
-            type: 'all',
-            name: '*',
-            source: source,
-            isReexport: true
-          });
-        }
-      }
-      
-      // Handle export default
-      if (ts.isExportAssignment(node) && node.isExportEquals === undefined) {
-        let name = 'default';
-        
-        if (ts.isIdentifier(node.expression)) {
-          name = node.expression.text;
-        }
-        
-        result.exports.push({
-          type: 'default',
-          name: name,
-          source: null,
-          isReexport: false
-        });
-      }
-      
-      // Handle named exports via variable declaration
-      if (ts.isVariableStatement(node) && 
-          node.modifiers && 
-          node.modifiers.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) {
-        for (const declaration of node.declarationList.declarations) {
-          result.exports.push({
-            type: 'named',
-            name: declaration.name.getText(),
-            source: null,
-            isReexport: false
-          });
-        }
-      }
-      
-      // Handle export named function
-      if (ts.isFunctionDeclaration(node) && 
-          node.modifiers && 
-          node.modifiers.some(m => m.kind === ts.SyntaxKind.ExportKeyword) &&
-          node.name) {
-        result.exports.push({
-          type: 'named',
-          name: node.name.text,
-          source: null,
-          isReexport: false
-        });
-      }
-      
-      // Handle export named class
-      if (ts.isClassDeclaration(node) && 
-          node.modifiers && 
-          node.modifiers.some(m => m.kind === ts.SyntaxKind.ExportKeyword) &&
-          node.name) {
-        result.exports.push({
-          type: 'named',
-          name: node.name.text,
-          source: null,
-          isReexport: false
-        });
-      }
-      
-      // Handle classes
-      if (ts.isClassDeclaration(node)) {
-        const classInfo = {
-          name: node.name ? node.name.text : 'AnonymousClass',
-          start: node.pos,
-          end: node.end,
-          methods: [],
-          superClass: null,
-          isComponent: false,
-          decorators: node.decorators ? node.decorators.map(d => {
-            return { name: d.expression.getText() };
-          }) : []
-        };
-        
-        // Get super class
-        if (node.heritageClauses) {
-          for (const clause of node.heritageClauses) {
-            if (clause.token === ts.SyntaxKind.ExtendsKeyword && clause.types.length) {
-              const type = clause.types[0];
-              classInfo.superClass = type.expression.getText();
-              
-              // Check if it's a React component
-              if (['Component', 'PureComponent', 'React.Component', 'React.PureComponent'].includes(classInfo.superClass)) {
-                classInfo.isComponent = true;
-              }
-            }
           }
         }
-        
-        // Process class members
-        if (node.members) {
-          for (const member of node.members) {
-            if (ts.isMethodDeclaration(member)) {
-              const methodInfo = {
-                name: member.name.getText(),
-                start: member.pos,
-                end: member.end,
-                isStatic: member.modifiers ? member.modifiers.some(m => m.kind === ts.SyntaxKind.StaticKeyword) : false,
-                isConstructor: member.name.getText() === 'constructor',
-                params: member.parameters.map(p => p.name.getText())
-              };
-              
-              classInfo.methods.push(methodInfo);
+      } catch (namedExportError) {
+        console.warn(`Warning: Error parsing named exports: ${namedExportError.message}`);
+      }
+      
+      try {
+        // Write the results - even if partial
+        fs.writeFileSync(outputPath, JSON.stringify({ success: true, result }, null, 2));
+        console.log(`Successfully wrote results to: ${outputPath}`);
+        return true;
+      } catch (writeError) {
+        console.error(`Error writing output file: ${writeError.message}`);
+        // Try one more time with a simpler result structure
+        try {
+          fs.writeFileSync(outputPath, JSON.stringify({ 
+            success: true, 
+            result: {
+              imports: result.imports.length,
+              exports: result.exports.length,
+              classes: [],
+              functions: []
             }
-          }
-        }
-        
-        result.classes.push(classInfo);
-      }
-      
-      // Handle functions
-      if (ts.isFunctionDeclaration(node)) {
-        const functionInfo = {
-          name: node.name ? node.name.text : 'AnonymousFunction',
-          start: node.pos,
-          end: node.end,
-          params: node.parameters.map(p => p.name.getText()),
-          isComponent: false
-        };
-        
-        // Simple heuristic for component detection
-        if (functionInfo.name && functionInfo.name[0] === functionInfo.name[0].toUpperCase()) {
-          functionInfo.isComponent = true;
-        }
-        
-        result.functions.push(functionInfo);
-      }
-      
-      // Handle variable declarations that are functions
-      if (ts.isVariableStatement(node)) {
-        for (const declaration of node.declarationList.declarations) {
-          if (declaration.initializer && 
-              (ts.isArrowFunction(declaration.initializer) || 
-               ts.isFunctionExpression(declaration.initializer))) {
-            
-            const functionInfo = {
-              name: declaration.name.getText(),
-              start: declaration.initializer.pos,
-              end: declaration.initializer.end,
-              isArrowFunction: ts.isArrowFunction(declaration.initializer),
-              params: declaration.initializer.parameters.map(p => p.name.getText()),
-              isComponent: false
-            };
-            
-            // Simple heuristic for component detection
-            if (functionInfo.name && functionInfo.name[0] === functionInfo.name[0].toUpperCase()) {
-              functionInfo.isComponent = true;
-            }
-            
-            result.functions.push(functionInfo);
-          }
+          }));
+          return true;
+        } catch (finalError) {
+          console.error(`Final error writing output: ${finalError.message}`);
+          return false;
         }
       }
-      
-      // Continue traversing
-      ts.forEachChild(node, visit);
+    } catch (error) {
+      console.error(`Top-level parser error: ${error.message}`);
+      try {
+        fs.writeFileSync(outputPath, JSON.stringify({ 
+          success: false, 
+          error: `Fallback parser error: ${error.message}`
+        }));
+      } catch (e) {
+        console.error(`Fatal error - couldn't write error to output file: ${e.message}`);
+      }
+      return false;
+    }
+  }
+
+  // Main execution
+  try {
+    // Parse CLI arguments
+    const inputPath = process.argv[2];
+    const outputPath = process.argv[3];
+    
+    if (!inputPath || !outputPath) {
+      console.error('Usage: node parser.js <input_file> <output_file>');
+      process.exit(1);
     }
     
-    // Start traversal
-    visit(sourceFile);
+    console.log(`Starting simple JS parser: input=${inputPath}, output=${outputPath}`);
     
-    // Write the results
-    fs.writeFileSync(outputPath, JSON.stringify({ success: true, result }, null, 2));
-    return true;
-  } catch (error) {
-    fs.writeFileSync(outputPath, JSON.stringify({ 
-      success: false, 
-      error: error.message,
-      stack: error.stack
-    }, null, 2));
-    return false;
-  }
-}
-
-// Main execution
-try {
-  const inputPath = process.argv[2];
-  const outputPath = process.argv[3];
-  
-  if (!inputPath || !outputPath) {
-    console.error('Usage: node parser.js <input_file> <output_file>');
+    const success = parseJavaScriptFile(inputPath, outputPath);
+    process.exit(success ? 0 : 1);
+  } catch (mainError) {
+    console.error(`Fatal script error: ${mainError.message}`);
     process.exit(1);
   }
+} catch (globalError) {
+  console.error(`Global script error: ${globalError.message}`);
+  process.exit(1);
+}
+'''
+
+# TypeScript parser script template (original)
+TS_PARSER_SCRIPT = '''
+// Global error handler
+try {
+  const fs = require('fs');
+  const path = require('path');
   
-  const success = parseTypeScriptFile(inputPath, outputPath);
-  process.exit(success ? 0 : 1);
-} catch (error) {
-  console.error('Parser error:', error);
+  // First check if TypeScript is available
+  let ts;
+  try {
+    ts = require('typescript');
+    console.log(`Successfully loaded TypeScript v${ts.version}`);
+  } catch (tsError) {
+    console.error(`Error loading TypeScript: ${tsError.message}`);
+    
+    // Try to find TypeScript in potential locations
+    const potentialPaths = [
+      '/opt/node_modules/typescript',
+      '/opt/nodejs/node_modules/typescript',
+      path.join(__dirname, 'node_modules/typescript')
+    ];
+    
+    console.log(`Looking for TypeScript in: ${potentialPaths.join(', ')}`);
+    
+    let found = false;
+    for (const tsPath of potentialPaths) {
+      try {
+        if (fs.existsSync(tsPath)) {
+          console.log(`Found TypeScript at: ${tsPath}`);
+          found = true;
+          break;
+        }
+      } catch (e) {}
+    }
+    
+    if (!found) {
+      console.error('TypeScript not found in known locations');
+      
+      // Write a failure result and exit
+      const outputPath = process.argv[3];
+      if (outputPath) {
+        try {
+          fs.writeFileSync(outputPath, JSON.stringify({ 
+            success: false, 
+            error: "TypeScript module not found" 
+          }));
+          console.log(`Wrote error to ${outputPath}`);
+        } catch (e) {
+          console.error(`Failed to write error: ${e.message}`);
+        }
+      }
+      
+      process.exit(1);
+    }
+  }
+
+  function parseTypeScriptFile(filePath, outputPath) {
+    try {
+      // Read the file content
+      let fileContent;
+      try {
+        fileContent = fs.readFileSync(filePath, 'utf-8');
+        console.log(`Successfully read file: ${filePath} (${fileContent.length} bytes)`);
+      } catch (readError) {
+        console.error(`Error reading input file: ${readError.message}`);
+        fs.writeFileSync(outputPath, JSON.stringify({ 
+          success: false, 
+          error: `Error reading input file: ${readError.message}`
+        }));
+        return false;
+      }
+      
+      // Check if TypeScript is available (again)
+      if (!ts) {
+        console.error("TypeScript not available for parsing");
+        fs.writeFileSync(outputPath, JSON.stringify({ 
+          success: false, 
+          error: "TypeScript not available for parsing"
+        }));
+        return false;
+      }
+      
+      // Create a source file
+      let sourceFile;
+      try {
+        sourceFile = ts.createSourceFile(
+          path.basename(filePath),
+          fileContent,
+          ts.ScriptTarget.Latest,
+          /*setParentNodes*/ true,
+          filePath.endsWith('.tsx') ? ts.ScriptKind.TSX : 
+          filePath.endsWith('.ts') ? ts.ScriptKind.TS :
+          filePath.endsWith('.jsx') ? ts.ScriptKind.JSX : ts.ScriptKind.JS
+        );
+        console.log(`Successfully created TypeScript source file for: ${path.basename(filePath)}`);
+      } catch (sourceError) {
+        console.error(`Error creating TypeScript source file: ${sourceError.message}`);
+        fs.writeFileSync(outputPath, JSON.stringify({ 
+          success: false, 
+          error: `Error creating TypeScript source file: ${sourceError.message}`
+        }));
+        return false;
+      }
+      
+      // Initialize the result object
+      const result = {
+        classes: [],
+        functions: [],
+        methods: [],
+        imports: [],
+        exports: []
+      };
+      
+      // Process each node in the source file
+      function visit(node) {
+        try {
+          // Handle imports
+          if (ts.isImportDeclaration(node)) {
+            try {
+              const source = node.moduleSpecifier.text;
+              const specifiers = [];
+              
+              if (node.importClause) {
+                // Default import
+                if (node.importClause.name) {
+                  specifiers.push({
+                    type: 'default',
+                    imported: 'default',
+                    local: node.importClause.name.text
+                  });
+                }
+                
+                // Named imports
+                if (node.importClause.namedBindings) {
+                  if (ts.isNamedImports(node.importClause.namedBindings)) {
+                    node.importClause.namedBindings.elements.forEach(element => {
+                      specifiers.push({
+                        type: 'named',
+                        imported: (element.propertyName || element.name).text,
+                        local: element.name.text
+                      });
+                    });
+                  } else if (ts.isNamespaceImport(node.importClause.namedBindings)) {
+                    // Namespace import (import * as X from 'y')
+                    specifiers.push({
+                      type: 'namespace',
+                      imported: '*',
+                      local: node.importClause.namedBindings.name.text
+                    });
+                  }
+                }
+              }
+              
+              result.imports.push({
+                source,
+                specifiers,
+                isRelative: source.startsWith('.'),
+                level: source.startsWith('../') ? source.split('/').filter(p => p === '..').length : 0
+              });
+            } catch (importError) {
+              console.warn(`Warning: Error processing import: ${importError.message}`);
+            }
+          }
+          
+          // Continue traversing
+          ts.forEachChild(node, visit);
+        } catch (nodeError) {
+          console.warn(`Warning: Error visiting node: ${nodeError.message}`);
+          // Continue with other nodes
+        }
+      }
+      
+      // Start traversal
+      try {
+        visit(sourceFile);
+        console.log("Successfully traversed TypeScript source file");
+      } catch (traversalError) {
+        console.error(`Error traversing source file: ${traversalError.message}`);
+        // Continue to save what we have
+      }
+      
+      // Write the results
+      try {
+        fs.writeFileSync(outputPath, JSON.stringify({ success: true, result }, null, 2));
+        console.log(`Successfully wrote results to: ${outputPath}`);
+        return true;
+      } catch (writeError) {
+        console.error(`Error writing results: ${writeError.message}`);
+        // Try one more time with a simpler structure
+        try {
+          fs.writeFileSync(outputPath, JSON.stringify({ 
+            success: true, 
+            result: {
+              imports: result.imports.length,
+              exports: result.exports.length,
+              classes: [],
+              functions: []
+            }
+          }));
+          return true;
+        } catch (finalError) {
+          console.error(`Final error writing output: ${finalError.message}`);
+          return false;
+        }
+      }
+    } catch (error) {
+      console.error(`Top-level parser error: ${error.message}`);
+      try {
+        fs.writeFileSync(outputPath, JSON.stringify({ 
+          success: false, 
+          error: `TS parser error: ${error.message}`
+        }));
+      } catch (e) {
+        console.error(`Fatal error - couldn't write to output file: ${e.message}`);
+      }
+      return false;
+    }
+  }
+
+  // Main execution
+  try {
+    const inputPath = process.argv[2];
+    const outputPath = process.argv[3];
+    
+    if (!inputPath || !outputPath) {
+      console.error('Usage: node parser.js <input_file> <output_file>');
+      process.exit(1);
+    }
+    
+    console.log(`Starting TypeScript parser: input=${inputPath}, output=${outputPath}`);
+    
+    const success = parseTypeScriptFile(inputPath, outputPath);
+    process.exit(success ? 0 : 1);
+  } catch (mainError) {
+    console.error(`Fatal script error: ${mainError.message}`);
+    process.exit(1);
+  }
+} catch (globalError) {
+  console.error(`Global script error: ${globalError.message}`);
   process.exit(1);
 }
 '''
@@ -404,18 +628,186 @@ class JsCodebaseIndexer:
 
     def setup_parser(self):
         """Set up the TypeScript parser environment."""
+        is_lambda = os.environ.get('AWS_LAMBDA_FUNCTION_NAME') is not None
+        
+        # Use the simple parser script path for Lambda environments
+        self.simple_parser_script_path = os.path.join(TEMP_DIR, 'simple_js_parser.js')
+        with open(self.simple_parser_script_path, 'w') as f:
+            f.write(SIMPLE_JS_PARSER_SCRIPT)
+        
+        # Also set up the TypeScript parser for non-Lambda environments
         self.parser_script_path = os.path.join(TEMP_DIR, 'ts_parser.js')
         with open(self.parser_script_path, 'w') as f:
             f.write(TS_PARSER_SCRIPT)
         
-        # Make sure Node.js and required packages are installed
+        # Always mark parser_available as False initially
+        self.parser_available = False
+        self.use_typescript_parser = False
+        
         try:
-            # Check for Node.js in Lambda layer path first, otherwise use system path
-            node_path = '/opt/bin/node' if os.path.exists('/opt/bin/node') else 'node'
-            npm_path = '/opt/bin/npm' if os.path.exists('/opt/bin/npm') else 'npm'
+            # Log detailed environment information first
+            if is_lambda:
+                # Log Lambda environment details
+                logger.info(f"Running in Lambda environment: {os.environ.get('AWS_LAMBDA_FUNCTION_NAME')}")
+                logger.info(f"Lambda function version: {os.environ.get('AWS_LAMBDA_FUNCTION_VERSION')}")
+                logger.info(f"Lambda temp directory: {TEMP_DIR}")
+                logger.info(f"Lambda PATH environment: {os.environ.get('PATH', 'Not set')}")
+                
+                # Check /opt directory structure in detail
+                if os.path.exists('/opt'):
+                    logger.info("Contents of /opt directory:")
+                    for item in os.listdir('/opt'):
+                        item_path = os.path.join('/opt', item)
+                        if os.path.isdir(item_path):
+                            logger.info(f"  Directory: {item}")
+                            # List contents of each directory in /opt
+                            try:
+                                sub_items = os.listdir(item_path)
+                                logger.info(f"    Contents: {sub_items[:10]}{'...' if len(sub_items) > 10 else ''}")
+                            except Exception as e:
+                                logger.info(f"    Error listing contents: {e}")
+                        else:
+                            logger.info(f"  File: {item}")
+                else:
+                    logger.error("/opt directory does not exist!")
+                
+                # Check /opt/bin specifically
+                bin_path = '/opt/bin'
+                if os.path.exists(bin_path):
+                    logger.info("Contents of /opt/bin directory:")
+                    bin_contents = os.listdir(bin_path)
+                    logger.info(f"  Items: {bin_contents}")
+                    
+                    # Specific check for node
+                    node_binary_path = os.path.join(bin_path, 'node')
+                    if os.path.exists(node_binary_path):
+                        # Get detailed file info
+                        import stat
+                        st = os.stat(node_binary_path)
+                        permissions = oct(st.st_mode)
+                        is_executable = bool(st.st_mode & stat.S_IXUSR)
+                        file_size = st.st_size
+                        
+                        logger.info(f"Node.js binary details:")
+                        logger.info(f"  Path: {node_binary_path}")
+                        logger.info(f"  Size: {file_size} bytes")
+                        logger.info(f"  Permissions: {permissions}")
+                        logger.info(f"  Is executable: {is_executable}")
+                        
+                        # Try listing as executable
+                        try:
+                            test_cmd = f"ls -la {node_binary_path}"
+                            test_result = subprocess.run(test_cmd, shell=True, capture_output=True, text=True)
+                            logger.info(f"  ls result: {test_result.stdout}")
+                        except Exception as e:
+                            logger.info(f"  ls error: {e}")
+                    else:
+                        logger.error(f"Node.js binary not found at {node_binary_path}")
+                else:
+                    logger.error(f"Directory {bin_path} does not exist!")
             
-            # Check if node is installed
-            subprocess.run([node_path, '--version'], check=True, capture_output=True)
+            # Define possible Node.js binary locations
+            node_paths = [
+                '/opt/bin/node',                # Lambda layer location
+                '/var/lang/bin/node',           # Lambda runtime location
+                '/var/runtime/node',            # Alternative Lambda location
+                '/opt/nodejs/bin/node',         # Another common Lambda location
+                '/opt/nodejs/node',             # Simplified layer structure
+                '/opt/node',                    # Simplified layer structure
+                os.path.expanduser('~/.nvm/versions/node/*/bin/node'),  # NVM location
+                'node'                          # System PATH
+            ]
+            
+            # Find the first Node.js binary that exists
+            node_path = None
+            for path in node_paths:
+                # Handle glob patterns
+                if '*' in path:
+                    import glob
+                    matches = glob.glob(path)
+                    if matches:
+                        node_path = matches[0]
+                        logger.info(f"Found Node.js via glob at: {node_path}")
+                        break
+                elif os.path.exists(path):
+                    node_path = path
+                    logger.info(f"Found Node.js at: {node_path}")
+                    break
+                else:
+                    logger.info(f"Node.js not found at: {path}")
+            
+            # Try finding node through which command if still not found
+            if not node_path and not is_lambda:
+                try:
+                    which_result = subprocess.run(['which', 'node'], capture_output=True, text=True, check=False)
+                    if which_result.returncode == 0:
+                        node_path = which_result.stdout.strip()
+                        logger.info(f"Found Node.js via 'which' at: {node_path}")
+                except Exception:
+                    pass
+            
+            # No Node.js binary found - try a direct shell command in Lambda as a last resort
+            if not node_path and is_lambda:
+                try:
+                    # Try to find node anywhere in the Lambda environment
+                    find_cmd = "find / -name node -type f -executable 2>/dev/null || true"
+                    find_result = subprocess.run(find_cmd, shell=True, capture_output=True, text=True, check=False)
+                    if find_result.stdout.strip():
+                        paths = find_result.stdout.strip().split('\n')
+                        node_path = paths[0]  # Use the first result
+                        logger.info(f"Found Node.js via find command at: {node_path}")
+                except Exception as e:
+                    logger.info(f"Find command failed: {e}")
+            
+            # If still no Node.js binary found - exit early
+            if not node_path:
+                logger.error("Node.js binary not found in any expected location - using fallback parser only")
+                self.parser_available = True  # Mark as available but will use fallback parser only
+                return
+            
+            # Test if the Node.js binary is actually executable
+            try:
+                version_result = subprocess.run([node_path, '--version'], capture_output=True, text=True, check=True)
+                node_version = version_result.stdout.strip()
+                logger.info(f"Confirmed Node.js version: {node_version}")
+            except Exception as e:
+                logger.error(f"Node.js binary at {node_path} is not executable: {str(e)}")
+                # Try to make it executable if permissions are the issue
+                if is_lambda and os.path.exists(node_path):
+                    try:
+                        os.chmod(node_path, 0o755)  # rwxr-xr-x
+                        logger.info(f"Changed permissions on {node_path} to make it executable")
+                        # Try again
+                        try:
+                            version_result = subprocess.run([node_path, '--version'], capture_output=True, text=True, check=True)
+                            node_version = version_result.stdout.strip()
+                            logger.info(f"After chmod, Node.js version: {node_version}")
+                        except Exception as e2:
+                            logger.error(f"Still cannot execute {node_path} after chmod: {str(e2)}")
+                            self.parser_available = True  # Mark as available but will use fallback parser only
+                            return
+                    except Exception as chmod_error:
+                        logger.error(f"Failed to chmod {node_path}: {str(chmod_error)}")
+                        self.parser_available = True  # Mark as available but will use fallback parser only
+                        return
+                else:
+                    self.parser_available = True  # Mark as available but will use fallback parser only
+                    return
+            
+            # Find npm - follow similar approach as node
+            npm_paths = [
+                '/opt/bin/npm', 
+                '/var/lang/bin/npm',
+                os.path.join(os.path.dirname(node_path), 'npm'),
+                'npm'
+            ]
+            
+            npm_path = None
+            for path in npm_paths:
+                if os.path.exists(path):
+                    npm_path = path
+                    logger.info(f"Found npm at: {path}")
+                    break
             
             # Create a temporary package.json and install required packages
             package_json = {
@@ -431,13 +823,97 @@ class JsCodebaseIndexer:
             with open(package_json_path, 'w') as f:
                 json.dump(package_json, f)
             
-            # Run npm install in the TEMP_DIR
-            subprocess.run([npm_path, 'install'], check=True, cwd=TEMP_DIR, capture_output=True)
+            # Skip npm install if in Lambda environment - use pre-bundled modules or fallback to simple parser
+            if is_lambda:
+                # Check if typescript is available in Lambda layer
+                typescript_paths = [
+                    '/opt/node_modules/typescript',
+                    '/opt/nodejs/node_modules/typescript'
+                ]
+                
+                typescript_path = None
+                for path in typescript_paths:
+                    if os.path.exists(path):
+                        typescript_path = path
+                        logger.info(f"Found TypeScript at: {path}")
+                        break
+                
+                if typescript_path:
+                    logger.info("Using pre-bundled TypeScript from Lambda layer")
+                    
+                    # Create a symlink to the node_modules directory
+                    node_modules_dir = os.path.join(TEMP_DIR, 'node_modules')
+                    if not os.path.exists(node_modules_dir):
+                        os.makedirs(node_modules_dir, exist_ok=True)
+                    
+                    # Create symlink to typescript
+                    typescript_link = os.path.join(node_modules_dir, 'typescript')
+                    if not os.path.exists(typescript_link):
+                        try:
+                            os.symlink(typescript_path, typescript_link)
+                        except OSError:
+                            # Copy instead if symlink fails
+                            import shutil
+                            try:
+                                shutil.copytree(typescript_path, typescript_link)
+                                logger.info(f"Copied TypeScript from {typescript_path} to {typescript_link}")
+                            except Exception as e:
+                                logger.warning(f"Error copying TypeScript: {e}")
+                    
+                    # Test if TypeScript parser works
+                    try:
+                        # Run a quick test to see if TypeScript parser works
+                        test_script = "console.log('test');"
+                        test_path = os.path.join(TEMP_DIR, 'test.js')
+                        with open(test_path, 'w') as f:
+                            f.write(test_script)
+                        
+                        test_output = os.path.join(TEMP_DIR, 'test.output.json')
+                        result = subprocess.run(
+                            [node_path, self.parser_script_path, test_path, test_output], 
+                            check=True, 
+                            capture_output=True,
+                            timeout=5
+                        )
+                        logger.info("TypeScript parser test successful")
+                        self.use_typescript_parser = True
+                        self.parser_available = True
+                    except Exception as test_error:
+                        logger.warning(f"TypeScript parser test failed: {str(test_error)}")
+                        logger.info("Falling back to simple JS parser")
+                        self.use_typescript_parser = False
+                        self.parser_available = True  # We still have the fallback parser
+                else:
+                    logger.warning("TypeScript not found in Lambda layer - will use simplified JS parser")
+                    self.use_typescript_parser = False
+                    self.parser_available = True  # Simple parser is available
+            else:
+                # Run npm install in the TEMP_DIR (only for non-Lambda environments)
+                if npm_path:
+                    try:
+                        logger.info(f"Running npm install in {TEMP_DIR}")
+                        subprocess.run([npm_path, 'install'], check=True, cwd=TEMP_DIR, capture_output=True)
+                        self.use_typescript_parser = True
+                        self.parser_available = True
+                    except subprocess.CalledProcessError as npm_error:
+                        logger.warning(f"npm install failed: {str(npm_error)}")
+                        logger.info("Falling back to simple JS parser")
+                        self.use_typescript_parser = False
+                        self.parser_available = True  # Simple parser is available
+                else:
+                    logger.warning("npm not found - will use simplified JS parser")
+                    self.use_typescript_parser = False
+                    self.parser_available = True  # Simple parser is available
             
-            logger.info("TypeScript parser environment prepared successfully")
+            # Store the resolved node_path for later use
+            self.node_path = node_path
+            
+            logger.info(f"Parser environment prepared successfully (using TypeScript: {self.use_typescript_parser})")
         except Exception as e:
-            logger.error(f"Error setting up TypeScript parser: {str(e)}")
-            raise
+            logger.error(f"Error setting up parser environment: {str(e)}")
+            # Don't raise an exception - allow process to continue with limited functionality
+            logger.warning("Continuing with limited parsing functionality")
+            self.parser_available = True  # We can still use the fallback parser
 
     def get_module_name(self, file_path: str) -> str:
         """Convert GitHub file path to module name."""
@@ -484,6 +960,11 @@ class JsCodebaseIndexer:
                 if content_hash in self.parse_cache:
                     return self.parse_cache[content_hash]
             
+            # Check if parser is available
+            if not getattr(self, 'parser_available', True):
+                # Use simplified fallback parser if no parser is available
+                return self._fallback_parse_js_file(file_content, file_path)
+            
             # Create temporary files for input and output
             with tempfile.NamedTemporaryFile(suffix='.js', mode='w', delete=False) as input_file:
                 input_file.write(file_content)
@@ -491,16 +972,25 @@ class JsCodebaseIndexer:
             
             output_file_path = input_file_path + '.result.json'
             
-            # Use the correct Node.js path (from Lambda layer if available)
-            node_path = '/opt/bin/node' if os.path.exists('/opt/bin/node') else 'node'
+            # Use the stored Node.js path from setup_parser
+            node_path = getattr(self, 'node_path', 'node')
+            
+            # Choose the appropriate parser based on availability
+            use_ts_parser = getattr(self, 'use_typescript_parser', False)
+            parser_script = self.parser_script_path if use_ts_parser else self.simple_parser_script_path
             
             # Run the parser script
-            cmd = [node_path, self.parser_script_path, input_file_path, output_file_path]
-            process = subprocess.run(cmd, check=True, capture_output=True)
+            cmd = [node_path, parser_script, input_file_path, output_file_path]
+            process = subprocess.run(cmd, check=True, capture_output=True, timeout=10)
             
             # Read the results
-            with open(output_file_path, 'r') as f:
-                parse_result = json.load(f)
+            try:
+                with open(output_file_path, 'r') as f:
+                    parse_result = json.load(f)
+            except (FileNotFoundError, json.JSONDecodeError) as e:
+                logger.error(f"Error reading parser output for {file_path}: {str(e)}")
+                # Use fallback parser if output file doesn't exist or is invalid
+                return self._fallback_parse_js_file(file_content, file_path)
             
             # Clean up temporary files
             try:
@@ -516,8 +1006,307 @@ class JsCodebaseIndexer:
             return parse_result
             
         except Exception as e:
-            logger.error(f"Error parsing JavaScript file {file_path} with TypeScript: {str(e)}")
-            return {"success": False, "error": str(e)}
+            logger.error(f"Error parsing JavaScript file {file_path}: {str(e)}")
+            # Use fallback parser on exception
+            return self._fallback_parse_js_file(file_content, file_path)
+            
+    def _fallback_parse_js_file(self, file_content: str, file_path: str) -> Dict:
+        """
+        Simple fallback parser when TypeScript parser is not available.
+        Uses regex and basic parsing to extract minimal information.
+        """
+        logger.info(f"Using fallback parser for {file_path}")
+        
+        try:
+            import re
+            
+            # Basic structure for result
+            result = {
+                "success": True,
+                "result": {
+                    "imports": [],
+                    "exports": [],
+                    "classes": [],
+                    "functions": []
+                }
+            }
+            
+            # Simple pattern matching for imports
+            import_pattern = r'import\s+(?:{([^}]*)}\s+from\s+|([^;]*)\s+from\s+)?[\'"]([^\'"]*)[\'"]'
+            for match in re.finditer(import_pattern, file_content):
+                # Extract named imports or default import
+                specifiers = []
+                if match.group(1):  # Named imports inside curly braces
+                    for specifier in match.group(1).split(','):
+                        specifier = specifier.strip()
+                        if specifier:
+                            specifiers.append({
+                                "type": "ImportSpecifier",
+                                "imported": specifier,
+                                "local": specifier
+                            })
+                elif match.group(2):  # Default import
+                    default_import = match.group(2).strip()
+                    specifiers.append({
+                        "type": "ImportDefaultSpecifier",
+                        "local": default_import
+                    })
+                
+                # Extract source path
+                source = match.group(3)
+                
+                # Determine if it's a relative import
+                is_relative = source.startswith('./') or source.startswith('../')
+                
+                result["result"]["imports"].append({
+                    "source": source,
+                    "specifiers": specifiers,
+                    "isRelative": is_relative,
+                    "level": 0
+                })
+            
+            # Simple pattern matching for exports
+            export_default_pattern = r'export\s+default\s+(?:class|function)?\s*(\w+)'
+            for match in re.finditer(export_default_pattern, file_content):
+                name = match.group(1)
+                if name:
+                    result["result"]["exports"].append({
+                        "name": name,
+                        "isDefault": True
+                    })
+            
+            # Named exports
+            export_named_pattern = r'export\s+(?:const|let|var|function|class)\s+(\w+)'
+            for match in re.finditer(export_named_pattern, file_content):
+                name = match.group(1)
+                if name:
+                    result["result"]["exports"].append({
+                        "name": name,
+                        "isDefault": False
+                    })
+            
+            # Simple class detection
+            class_pattern = r'(?:export\s+)?class\s+(\w+)(?:\s+extends\s+(\w+))?\s*{'
+            for match in re.finditer(class_pattern, file_content):
+                class_name = match[1]
+                super_class = match[2]
+                
+                # Very simple method detection
+                class_start = match.start()
+                class_text = file_content[class_start:]
+                class_end = self._find_closing_brace(class_text, 0)
+                
+                if class_end != -1:
+                    class_text = class_text[:class_end+1]
+                    
+                    # Check if it's a React component (simplistic check)
+                    is_component = 'render' in class_text and ('React' in class_text or 'Component' in class_text)
+                    
+                    class_info = {
+                        "name": class_name,
+                        "start": class_start,
+                        "end": class_start + class_end + 1,
+                        "isComponent": is_component,
+                        "methods": [],
+                    }
+                    
+                    if super_class:
+                        class_info["superClass"] = super_class
+                    
+                    # Very basic method detection
+                    method_pattern = r'(?:async\s+)?(\w+)\s*\(([^)]*)\)'
+                    for method_match in re.finditer(method_pattern, class_text):
+                        method_name = method_match.group(1)
+                        if method_name not in ['if', 'for', 'while', 'switch']:
+                            params = [p.strip() for p in method_match.group(2).split(',') if p.strip()]
+                            method_start = class_start + method_match.start()
+                            
+                            # Find method end (simplistic - using next method or class end)
+                            method_text = class_text[method_match.start():]
+                            method_end = self._find_closing_brace(method_text, method_text.find('{'))
+                            
+                            if method_end != -1:
+                                class_info["methods"].append({
+                                    "name": method_name,
+                                    "start": method_start,
+                                    "end": method_start + method_end + 1,
+                                    "params": params,
+                                    "isConstructor": method_name == 'constructor',
+                                    "isStatic": False  # Simplified - not detecting static methods
+                                })
+                    
+                    result["result"]["classes"].append(class_info)
+            
+            # Simple function detection
+            function_pattern = r'(?:export\s+)?(?:async\s+)?function\s+(\w+)\s*\(([^)]*)\)'
+            for match in re.finditer(function_pattern, file_content):
+                function_name = match[1]
+                params = [p.strip() for p in match.group(2).split(',') if p.strip()]
+                function_start = match.start()
+                
+                # Find function end (simplistic approach)
+                function_text = file_content[function_start:]
+                function_end = self._find_closing_brace(function_text, function_text.find('{'))
+                
+                if function_end != -1:
+                    function_text_content = function_text[:function_end+1]
+                    # Check if it's a React component (simplistic check)
+                    is_component = 'return' in function_text_content and ('<' in function_text_content and '>' in function_text_content)
+                    
+                    result["result"]["functions"].append({
+                        "name": function_name,
+                        "start": function_start,
+                        "end": function_start + function_end + 1,
+                        "params": params,
+                        "isArrowFunction": False,
+                        "isComponent": is_component
+                    })
+            
+            # Simple arrow function detection
+            arrow_function_pattern = r'(?:export\\s+)?(?:const|let|var)\s+(\w+)\s*=\s*(?:\([^)]*\)|[^=]*)\s*=>'
+            for match in re.finditer(arrow_function_pattern, file_content):
+                function_name = match[1]
+                function_start = match.start()
+                
+                # Find param list
+                param_start = file_content.find('(', function_start, function_start + 100)
+                param_end = file_content.find(')', param_start, function_start + 100) if param_start != -1 else -1
+                
+                params = []
+                if param_start != -1 and param_end != -1:
+                    params_text = file_content[param_start+1:param_end]
+                    params = [p.strip() for p in params_text.split(',') if p.strip()]
+                
+                # Find function body end
+                function_text = file_content[function_start:]
+                arrow_pos = function_text.find('=>')
+                if arrow_pos != -1:
+                    body_start = arrow_pos + 2
+                    if function_text[body_start:].lstrip().startswith('{'):
+                        # Block body
+                        body_open_brace = function_text.find('{', body_start)
+                        body_end = self._find_closing_brace(function_text, body_open_brace)
+                        if body_end != -1:
+                            function_end = body_end + 1
+                        else:
+                            function_end = len(function_text)
+                    else:
+                        # Expression body
+                        semicolon_pos = function_text.find(';', body_start)
+                        function_end = semicolon_pos if semicolon_pos != -1 else len(function_text)
+                    
+                    function_text_content = function_text[:function_end]
+                    # Check if it's a React component (simplistic check)
+                    is_component = 'return' in function_text_content and ('<' in function_text_content and '>' in function_text_content)
+                    
+                    result["result"]["functions"].append({
+                        "name": function_name,
+                        "start": function_start,
+                        "end": function_start + function_end,
+                        "params": params,
+                        "isArrowFunction": True,
+                        "isComponent": is_component
+                    })
+            
+            return result
+            
+        except Exception as e:
+            logger.error(f"Error in fallback parser for {file_path}: {str(e)}")
+            return {
+                "success": False,
+                "error": f"Fallback parser error: {str(e)}"
+            }
+    
+    def _find_closing_brace(self, text, start_pos):
+        """Helper function to find the closing brace that matches the opening brace at start_pos."""
+        if start_pos < 0 or start_pos >= len(text):
+            return -1
+            
+        # Find the opening brace
+        while start_pos < len(text) and text[start_pos] != '{':
+            start_pos += 1
+            
+        if start_pos >= len(text):
+            return -1
+            
+        # Now find matching closing brace
+        stack = 1  # Start with one opening brace
+        pos = start_pos + 1
+        
+        while pos < len(text) and stack > 0:
+            if text[pos] == '{':
+                stack += 1
+            elif text[pos] == '}':
+                stack -= 1
+            pos += 1
+            
+        return pos - 1 if stack == 0 else -1
+
+    def _find_shared_types_folder(self, file_map):
+        """
+        Locate all 'sharedTypes' directories in the codebase to help resolve imports.
+        
+        Args:
+            file_map: Dictionary mapping file paths to their node IDs
+            
+        Returns:
+            Dict[str, str]: A mapping of folder name to its absolute path
+        """
+        special_folders = defaultdict(list)
+        
+        # Identify special folders like sharedTypes, utils, lib, components, etc.
+        important_folders = [
+            'sharedTypes', 'shared', 'types', 'utils', 'lib', 'components', 
+            'common', 'helpers', 'models', 'constants', 'services'
+        ]
+        
+        for file_path in file_map.keys():
+            path_parts = file_path.split('/')
+            for folder in important_folders:
+                if folder in path_parts:
+                    # Get the path up to and including this folder
+                    idx = path_parts.index(folder)
+                    folder_path = '/'.join(path_parts[:idx+1])
+                    special_folders[folder].append(folder_path)
+                    
+                    logger.debug(f"Found special folder '{folder}' at path: {folder_path}")
+        
+        # For each folder type, find the most commonly used path
+        result = {}
+        for folder, paths in special_folders.items():
+            if paths:
+                # Get the most common path for this folder (by frequency)
+                from collections import Counter
+                counter = Counter(paths)
+                most_common = counter.most_common(1)[0][0]
+                result[folder] = most_common
+                logger.info(f"Identified primary '{folder}' directory at: {most_common}")
+        
+        return result
+        
+    def _find_specific_files(self, file_map, filename_pattern):
+        """
+        Find specific files by name pattern across the codebase.
+        Especially useful for commonly referenced files like 'user.ts', 'types.ts', etc.
+        
+        Args:
+            file_map: Dictionary mapping file paths to their node IDs
+            filename_pattern: String pattern to match in filenames
+            
+        Returns:
+            List[str]: List of file paths that match the pattern
+        """
+        matched_files = []
+        pattern = filename_pattern.lower()
+        
+        for file_path in file_map.keys():
+            basename = os.path.basename(file_path).lower()
+            # Check if basename matches or starts with the pattern
+            if basename == pattern or basename.startswith(pattern + '.'):
+                matched_files.append(file_path)
+                logger.debug(f"Found file matching '{filename_pattern}': {file_path}")
+        
+        return matched_files
 
     def resolve_import_path(self, source_file_path, import_path):
         """
@@ -530,6 +1319,7 @@ class JsCodebaseIndexer:
         - Index files (directory imports resolving to index.js, etc.)
         - Path normalization for cross-platform compatibility
         - Path aliases and tsconfig path mappings
+        - Deep relative paths with multiple parent directory references
         
         Args:
             source_file_path: The absolute path of the file containing the import
@@ -562,15 +1352,42 @@ class JsCodebaseIndexer:
                     file_name = os.path.basename(file_path)
                     dir_map[dir_name].append(file_name)
         
+        # Find special folders like sharedTypes once
+        if not hasattr(self, '_special_folders_cache'):
+            self._special_folders_cache = self._find_shared_types_folder(file_map)
+        
         # Use posixpath for consistent forward-slash handling across platforms
         source_dir = source_dir.replace('\\', '/')
         
-        # Directly use posixpath.normpath for correct path resolution with ".." segments
-        # This is the key fix for handling multiple parent directory references
-        if import_path.startswith('./'):
-            joined_path = posixpath.join(source_dir, import_path[2:])
+        # For deep relative paths, break them down and follow step by step
+        if import_path.startswith('..') and import_path.count('../') > 1:
+            # Count the number of parent directory references
+            path_parts = import_path.split('/')
+            up_count = 0
+            for part in path_parts:
+                if part == '..':
+                    up_count += 1
+                else:
+                    break
+            
+            # Get the actual path after all the parent directory references
+            remaining_path = '/'.join(path_parts[up_count:])
+            
+            # Build the target directory by going up the required number of levels
+            target_dir = source_dir
+            for _ in range(up_count):
+                target_dir = os.path.dirname(target_dir)
+            
+            # Combine with the remaining path
+            joined_path = posixpath.join(target_dir, remaining_path)
+            logger.debug(f"Deep path resolution: Going up {up_count} levels, remaining path: {remaining_path}")
+            logger.debug(f"Deep resolution result: {joined_path}")
         else:
-            joined_path = posixpath.join(source_dir, import_path)
+            # Standard resolution for simple relative paths
+            if import_path.startswith('./'):
+                joined_path = posixpath.join(source_dir, import_path[2:])
+            else:
+                joined_path = posixpath.join(source_dir, import_path)
         
         normalized_path = posixpath.normpath(joined_path)
         logger.debug(f"Normalized path: '{normalized_path}'")
@@ -578,6 +1395,25 @@ class JsCodebaseIndexer:
         # Extract base file name (without extension) for later pattern matching
         base_file_name = posixpath.basename(normalized_path)
         root_name, ext = os.path.splitext(base_file_name)
+        
+        # Special case handling for the problematic sharedTypes/user import
+        if 'sharedTypes/user' in import_path:
+            logger.debug(f"Special case handling for sharedTypes/user import: {import_path}")
+            # Try to find user.ts or user.js directly in the sharedTypes folder
+            shared_types_dir = self._special_folders_cache.get('sharedTypes')
+            if shared_types_dir:
+                for ext in ['.ts', '.tsx', '.js', '.jsx']:
+                    potential_path = f"{shared_types_dir}/user{ext}"
+                    if potential_path in file_map:
+                        logger.debug(f"Found exact match for sharedTypes/user: {potential_path}")
+                        return potential_path
+                
+                # If no exact match, try to find files with 'user' in the name
+                user_files = self._find_specific_files(file_map, 'user')
+                for file_path in user_files:
+                    if '/sharedTypes/' in file_path:
+                        logger.debug(f"Found user file in sharedTypes: {file_path}")
+                        return file_path
         
         # Step 2: Define resolution strategies in priority order
         resolution_strategies = [
@@ -600,47 +1436,45 @@ class JsCodebaseIndexer:
         
         # Step 4: Try more aggressive resolution for deeply nested paths
         if '..' in import_path:
-            # Count how many levels up we need to go
-            up_levels = import_path.split('/').count('..')
-            logger.debug(f"Import requires going {up_levels} levels up")
+            # Look for special folders in import path
+            path_parts = import_path.split('/')
             
-            # For any deep traversal, try to find files with matching base name anywhere
-            base_name = root_name  # Use the name without extension
-            logger.debug(f"Looking for files named '{base_name}' in any directory")
+            # Extract the filename (last part of the import)
+            filename = path_parts[-1]
             
-            # First try exact basename matches
-            exact_matches = []
-            for file_path in file_map.keys():
-                file_base, file_ext = os.path.splitext(posixpath.basename(file_path))
-                if file_base.lower() == base_name.lower():
-                    exact_matches.append(file_path)
-            
-            if exact_matches:
-                # Sort by path similarity to prefer closer directories
-                best_match = sorted(exact_matches, 
-                                    key=lambda x: self._path_similarity(source_dir, x))[0]
-                logger.debug(f"Found exact basename match: '{best_match}'")
-                return best_match
-            
-            # If deep traversal and looking for a library path, try common patterns
-            if up_levels >= 2 and ('lib/' in import_path or 'utils/' in import_path):
-                # Extract the part after the last slash (library component name)
-                parts = import_path.split('/')
-                lib_part = next((p for p in parts if p in ['lib', 'utils']), None)
-                lib_file = parts[-1]
+            # Try each special folder + the filename
+            for folder, folder_path in self._special_folders_cache.items():
+                # First try a direct match with folder + filename
+                for extension in ['', '.ts', '.tsx', '.js', '.jsx']:
+                    direct_path = f"{folder_path}/{filename}{extension}"
+                    if direct_path in file_map:
+                        logger.debug(f"Found by direct special folder + filename match: {direct_path}")
+                        return direct_path
                 
-                if lib_part and lib_file:
-                    # Try to find files in lib/ or utils/ directories
-                    lib_matches = []
-                    for file_path in file_map.keys():
-                        if f"/{lib_part}/" in file_path and posixpath.basename(file_path).startswith(lib_file):
-                            lib_matches.append(file_path)
+                # Then try matching specific folders in the import path
+                if folder in path_parts:
+                    idx = path_parts.index(folder)
+                    remaining = '/'.join(path_parts[idx:])
                     
-                    if lib_matches:
-                        best_match = sorted(lib_matches, 
-                                           key=lambda x: self._path_similarity(source_dir, x))[0]
-                        logger.debug(f"Found library path match: '{best_match}'")
-                        return best_match
+                    # Try to construct path using the known special folder location
+                    potential_path = posixpath.join(folder_path, remaining[len(folder):].lstrip('/'))
+                    logger.debug(f"Trying special folder resolution with: {potential_path}")
+                    
+                    # Try all strategies with this constructed path
+                    for strategy in resolution_strategies:
+                        resolved = strategy(potential_path)
+                        if resolved:
+                            logger.debug(f"Resolved deep import via special folder matching: {resolved}")
+                            return resolved
+            
+            # Look for the exact filename anywhere in the codebase as a last resort
+            matching_files = self._find_specific_files(file_map, filename)
+            if matching_files:
+                # Sort by similarity to source path to find closest match
+                best_match = sorted(matching_files, 
+                                   key=lambda x: self._path_similarity(source_dir, x))[-1]
+                logger.debug(f"Last resort match for {filename}: {best_match}")
+                return best_match
         
         # Step 5: If all else fails, try fuzzy matching as last resort
         similar_files = self._find_similar_files(root_name, file_map.keys())
@@ -653,7 +1487,7 @@ class JsCodebaseIndexer:
         logger.warning(f"Could not resolve import: '{import_path}' from '{source_file_path}'")
         synthetic_path = f"__UNRESOLVED__{source_file_path}__{import_path}"
         return synthetic_path
-            
+
     def _path_similarity(self, path1, path2):
         """Calculate similarity score between two paths to find closest match."""
         # Normalize paths
@@ -889,42 +1723,7 @@ class JsCodebaseIndexer:
         """Phase 2: Create EXPORTS edges and IMPORTS_FROM edges with transactions."""
         logger.info("Starting Phase 2: Creating exports and imports relationships...")
 
-        # Process exports in batches with transactions
-        export_count = 0
-        export_batch_size = 100
-        exports_to_process = []
-        
-        for file_path, exports in self.export_table.items():
-            file_symbol = self.symbol_table.get(self.get_module_name(file_path))
-            if not file_symbol:
-                logger.warning(f"Could not find file symbol for export: {file_path}")
-                continue
-
-            for export_info in exports:
-                export_type = export_info.get('type', 'named')
-                export_name = export_info.get('name', 'default')
-                
-                exports_to_process.append({
-                    'file_id': file_symbol.node_id,
-                    'symbol_name': export_name,
-                    'file_path': file_path,
-                    'export_type': export_type
-                })
-                
-                export_count += 1
-                
-                # Process in batches
-                if len(exports_to_process) >= export_batch_size:
-                    self._process_export_batch(exports_to_process)
-                    exports_to_process = []
-        
-        # Process any remaining exports
-        if exports_to_process:
-            self._process_export_batch(exports_to_process)
-        
-        logger.info(f"Processed {export_count} exports")
-        
-        # Process imports in batches with transactions
+        # Process imports in batches with transactions - do this FIRST
         import_count = 0
         resolved_count = 0
         unresolved_count = 0
@@ -976,9 +1775,129 @@ class JsCodebaseIndexer:
             self._process_import_batch(imports_to_process)
         
         logger.info(f"Processed {import_count} imports: {resolved_count} resolved, {unresolved_count} unresolved")
+        
+        # Create exports based on imports - this is now the PRIMARY method, not a fallback
+        logger.info("Creating exports based on import relationships...")
+        self._create_exports_from_imports()
+        
+        # Process parse-detected exports as supplemental information
+        export_count = 0
+        export_batch_size = 100
+        exports_to_process = []
+        
+        for file_path, exports in self.export_table.items():
+            file_symbol = self.symbol_table.get(self.get_module_name(file_path))
+            if not file_symbol:
+                logger.warning(f"Could not find file symbol for export: {file_path}")
+                continue
+
+            for export_info in exports:
+                export_type = export_info.get('type', 'named')
+                export_name = export_info.get('name', 'default')
+                
+                exports_to_process.append({
+                    'file_id': file_symbol.node_id,
+                    'symbol_name': export_name,
+                    'file_path': file_path,
+                    'export_type': export_type
+                })
+                
+                export_count += 1
+                
+                # Process in batches
+                if len(exports_to_process) >= export_batch_size:
+                    self._process_export_batch(exports_to_process)
+                    exports_to_process = []
+        
+        # Process any remaining exports
+        if exports_to_process:
+            self._process_export_batch(exports_to_process)
+        
+        logger.info(f"Processed {export_count} additional exports from parser")
+
+    def _create_exports_from_imports(self):
+        """
+        Create EXPORTS relationships based on IMPORTS_FROM relationships.
+        This is the primary method for establishing exports in the knowledge graph.
+        """
+        try:
+            with Neo4jSessionManager(self.driver) as session_manager:
+                # Find all modules that are imported from
+                query = """
+                MATCH (importer:MODULE)-[import:IMPORTS_FROM]->(module:MODULE)
+                WITH DISTINCT module, collect(import.symbols) as allSymbols
+                UNWIND allSymbols as symbolList
+                UNWIND symbolList as symbolName
+                WITH DISTINCT module, symbolName
+                WHERE symbolName IS NOT NULL AND symbolName <> "default"
+                
+                // Try to find corresponding named entities in the target module
+                OPTIONAL MATCH (module)-[:CONTAINS]->(entity)
+                WHERE entity.name = symbolName AND (entity:FUNCTION OR entity:CLASS)
+                
+                WITH module, symbolName, entity
+                
+                // Create the export relationship if the entity exists
+                FOREACH (_ IN CASE WHEN entity IS NOT NULL THEN [1] ELSE [] END |
+                    MERGE (module)-[:EXPORTS {export_type: 'named'}]->(entity)
+                )
+                
+                // For cases where we couldn't find the entity but know it's imported
+                // Create export relationships to the module itself
+                FOREACH (_ IN CASE WHEN entity IS NULL THEN [1] ELSE [] END |
+                    MERGE (module)-[:EXPORTS {name: symbolName, export_type: 'named'}]->(module)
+                )
+                
+                RETURN count(DISTINCT module) as moduleCount, count(DISTINCT symbolName) as symbolCount
+                """
+                
+                result = session_manager.run(query)
+                record = result.single()
+                
+                if record:
+                    logger.info(f"Created named exports for {record['moduleCount']} modules with {record['symbolCount']} symbols")
+                    
+                # Also handle default exports based on filename matches
+                default_query = """
+                MATCH (importer:MODULE)-[import:IMPORTS_FROM]->(module:MODULE)
+                WHERE ANY(symbol IN import.symbols WHERE symbol = 'default')
+                
+                WITH DISTINCT module
+                
+                // Extract module name from path for matching
+                WITH module, last(split(module.file_path, '/')) as fileName
+                WITH module, replace(replace(fileName, '.js', ''), '.ts', '') as baseName
+                
+                // Try to find a matching entity with the same name as the file
+                OPTIONAL MATCH (module)-[:CONTAINS]->(entity)
+                WHERE toLower(entity.name) = toLower(baseName) AND (entity:FUNCTION OR entity:CLASS)
+                
+                WITH module, baseName, entity
+                
+                // Create default export if entity found
+                FOREACH (_ IN CASE WHEN entity IS NOT NULL THEN [1] ELSE [] END |
+                    MERGE (module)-[:EXPORTS {export_type: 'default'}]->(entity)
+                )
+                
+                // Create default export to module if no matching entity
+                FOREACH (_ IN CASE WHEN entity IS NULL THEN [1] ELSE [] END |
+                    MERGE (module)-[:EXPORTS {name: baseName, export_type: 'default'}]->(module)
+                )
+                
+                RETURN count(DISTINCT module) as defaultExportCount
+                """
+                
+                default_result = session_manager.run(default_query)
+                default_record = default_result.single()
+                
+                if default_record:
+                    logger.info(f"Created default exports for {default_record['defaultExportCount']} modules")
+                
+        except Exception as e:
+            logger.error(f"Error creating exports from imports: {str(e)}")
 
     def _process_export_batch(self, exports):
-        """Process a batch of exports in a single transaction."""
+        """Process a batch of parser-detected exports in a single transaction."""
         with Neo4jSessionManager(self.driver) as session_manager:
             for export_data in exports:
                 try:
@@ -1193,7 +2112,7 @@ class GitHubJsRepoProcessor:
             # Create EXPORTS and IMPORTS_FROM edges
             self.indexer.phase2_complete_edges()
 
-            # Add repository metadata to the graph
+            # Add repository metadata to the graph - use JS_TS_SCHEMA_INFO
             self._add_repo_metadata()
             
             # Validate the graph
@@ -1343,7 +2262,9 @@ class GitHubJsRepoProcessor:
                     'name': self.github_repo,
                     'url': f"https://github.com/{self.github_repo}",
                     'branch': self.branch,
-                    'indexed_at': datetime.now().isoformat()
+                    'indexed_at': datetime.now().isoformat(),
+                    'language': 'javascript',  # Explicitly set language to ensure JS schema is used
+                    'schema': 'js_ts'  # Additional hint for schema selection
                 }
 
                 # Add additional metadata from GitHub API
@@ -1365,6 +2286,10 @@ class GitHubJsRepoProcessor:
                 session_manager.run(query, {'repo_name': self.github_repo})
 
                 logger.info("Added repository metadata to the graph")
+                
+                # Log the schema being used
+                logger.info(f"Using JavaScript/TypeScript schema for repository: {self.github_repo}")
+                logger.info(f"Schema details: {JS_TS_SCHEMA_INFO[:100]}...")
 
                 # Add some additional analytics information
                 stats_query = """

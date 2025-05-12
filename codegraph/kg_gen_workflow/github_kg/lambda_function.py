@@ -16,9 +16,9 @@ logger.setLevel(logging.INFO)
 # Report Python version
 logger.info(f"Lambda function starting with Python version: {sys.version}")
 
-# Import project modules - using GitHub API directly (no GitPython dependency)
-from .github_py_graph import GitHubRepoProcessor
-from .github_js_kg import GitHubJsRepoProcessor
+# Don't import these modules at the top level to avoid circular imports
+# from .github_py_graph import GitHubRepoProcessor
+# from .github_js_kg import GitHubJsRepoProcessor
 
 # GitHub App credentials from environment variables
 GITHUB_APP_ID = os.environ.get('GITHUB_APP_ID')
@@ -105,6 +105,10 @@ def update_user_tokens(cognito_user_id, new_token_data):
 
 def lambda_handler(event, context):
     start_time = time.time()
+    
+    # Import the necessary modules inside the handler to avoid circular imports
+    from .github_py_graph import GitHubRepoProcessor
+    from .github_js_kg import GitHubJsRepoProcessor
 
     # Extract user data directly from the event
     user_data = event  # The entire event is the user data
@@ -392,21 +396,31 @@ def lambda_handler(event, context):
             'validation': {}
         }
         
-        # Copy attributes from result_obj to dictionary safely
-        if hasattr(result_obj, 'success'):
-            result['success'] = result_obj.success
-            
-        if hasattr(result_obj, 'symbols_indexed'):
-            result['symbols_indexed'] = result_obj.symbols_indexed
-            
-        if hasattr(result_obj, 'execution_time_seconds'):
-            result['execution_time_seconds'] = result_obj.execution_time_seconds
-            
-        if hasattr(result_obj, 'error'):
-            result['error'] = result_obj.error
-            
-        if hasattr(result_obj, 'validation') and result_obj.validation is not None:
-            result['validation'] = result_obj.validation
+        # Handle both dictionary and object return types
+        if isinstance(result_obj, dict):
+            # If result_obj is a dictionary, directly copy relevant keys
+            result['success'] = result_obj.get('success', False)
+            result['symbols_indexed'] = result_obj.get('symbols_indexed', 0)
+            result['execution_time_seconds'] = result_obj.get('execution_time_seconds', 0)
+            result['error'] = result_obj.get('error', '')
+            if 'validation' in result_obj and result_obj['validation'] is not None:
+                result['validation'] = result_obj['validation']
+        else:
+            # Copy attributes from result_obj to dictionary safely as in original code
+            if hasattr(result_obj, 'success'):
+                result['success'] = result_obj.success
+                
+            if hasattr(result_obj, 'symbols_indexed'):
+                result['symbols_indexed'] = result_obj.symbols_indexed
+                
+            if hasattr(result_obj, 'execution_time_seconds'):
+                result['execution_time_seconds'] = result_obj.execution_time_seconds
+                
+            if hasattr(result_obj, 'error'):
+                result['error'] = result_obj.error
+                
+            if hasattr(result_obj, 'validation') and result_obj.validation is not None:
+                result['validation'] = result_obj.validation
         
         # Add Lambda execution info
         end_time = time.time()
@@ -543,11 +557,14 @@ def lambda_handler(event, context):
                     try:
                         status_table.update_item(
                             Key={'COGNITO_USER_ID': cognito_user_id},
-                            UpdateExpression="SET docGenJobStatus = :status, error = :error, updatedAt = :updatedAt",
+                            UpdateExpression="SET docGenJobStatus = :status, #error_field = :error, updatedAt = :updatedAt",
                             ExpressionAttributeValues={
                                 ':status': 'FAILED',
                                 ':error': result.get('error', 'Knowledge graph generation failed'),
                                 ':updatedAt': datetime.utcnow().isoformat() + 'Z'
+                            },
+                            ExpressionAttributeNames={
+                                '#error_field': 'error'
                             }
                         )
                         logger.info(f"Updated status to FAILED for COGNITO_USER_ID={cognito_user_id}")

@@ -732,6 +732,10 @@ def upload_summary_to_s3(state: DocumentationState) -> DocumentationState:
     try:
         s3_bucket = state.get("s3_bucket")
         
+        # Also check environment variable if not in state
+        if not s3_bucket:
+            s3_bucket = os.getenv("S3_BUCKET_NAME")
+        
         if not s3_bucket:
             logger.info("No S3 bucket configured, skipping upload")
             return state
@@ -791,4 +795,7 @@ def upload_summary_to_s3(state: DocumentationState) -> DocumentationState:
     except Exception as e:
         logger.error(f"Error uploading to S3: {e}")
         # Important - return the state even on error to ensure state is preserved
-        return state 
+        return state
+
+# Add to the state initialization code
+state["s3_bucket"] = os.getenv("S3_BUCKET_NAME") 

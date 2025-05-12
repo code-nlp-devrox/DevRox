@@ -158,6 +158,7 @@ def generate_topological_clusters(state: DocumentationState) -> DocumentationSta
 def summarize_code_clusters(state: DocumentationState) -> DocumentationState:
     """
     Summarize the code clusters and subclusters generated from the graph.
+    Uses reflection bot and filewise documentation for enhanced context.
     
     Args:
         state: Current documentation state with clusters
@@ -170,12 +171,36 @@ def summarize_code_clusters(state: DocumentationState) -> DocumentationState:
         repo_info = state.get("repo_info", {})
         clusters = state.get("clusters", [])
         language_info = state.get("language_info", {})
-        llm = state.get("llm")
+        
+        # Get large LLM for final summarization
+        large_llm = get_provider_llm(use_large_model=True)
+        
+        # Get the reflection bot
+        reflection_bot = get_bot()
+        
+        # Get repository information
+        repo_name = repo_info.get("name", os.getenv("REPO_NAME", ""))
+        repo_owner = os.getenv("REPO_OWNER", "")
         
         # Get repository description from state or environment
         repo_description = state.get("repo_description", os.getenv("REPO_DESCRIPTION", ""))
         if repo_description:
             logger.info(f"Using repository description for cluster summarization: {repo_description[:50]}...")
+        
+        # Initialize S3 client for fetching filewise documentation
+        try:
+            import boto3
+            s3_client = boto3.client('s3')
+            s3_bucket = os.getenv("S3_BUCKET_NAME", "")
+            cognito_user_id = os.getenv("COGNITO_USER_ID", "")
+            
+            if s3_bucket and cognito_user_id:
+                logger.info(f"S3 bucket {s3_bucket} will be used for fetching filewise documentation")
+            else:
+                logger.warning("S3 bucket or cognito_user_id not set, filewise documentation cannot be fetched")
+        except Exception as s3_error:
+            logger.error(f"Error setting up S3 client: {s3_error}")
+            s3_client = None
         
         if not clusters:
             logger.warning("No clusters found to summarize")
@@ -183,7 +208,7 @@ def summarize_code_clusters(state: DocumentationState) -> DocumentationState:
             state["identified_topics"] = []
             return state
         
-        logger.info(f"Starting summarization of {len(clusters)} clusters")
+        logger.info(f"Starting summarization of {len(clusters)} clusters using reflection bot and filewise documentation")
         
         # Extract language information
         language = language_info.get("language", repo_info.get("language", "unknown"))
@@ -204,36 +229,98 @@ def summarize_code_clusters(state: DocumentationState) -> DocumentationState:
                     elif isinstance(file_info, str):
                         file_paths.append(file_info)
                 
-                # Use the first 3-5 files for analysis (to avoid prompt length issues)
-                sample_files = file_paths[:min(5, len(file_paths))]
+                # Gather filewise documentation for all files in cluster
+                filewise_docs = []
+                if s3_client and s3_bucket and cognito_user_id:
+                    for file_path in file_paths:
+                        try:
+                            # Attempt to retrieve filewise documentation from S3
+                            s3_key = f"{cognito_user_id}/{repo_owner}/{repo_name}/.cursor/rules/module/{file_path}.mdc"
+                            response = s3_client.get_object(Bucket=s3_bucket, Key=s3_key)
+                            doc_content = response['Body'].read().decode('utf-8')
+                            filewise_docs.append(f"Documentation for {file_path}:\n{doc_content[:500]}...")  # Limit size
+                        except Exception as e:
+                            logger.debug(f"Filewise doc not found for {file_path}: {e}")
+                            # Continue without this file's documentation
                 
-                # Create a prompt for summarizing the cluster
-                repository_context = f"Repository Description: {repo_description}\n" if repo_description else ""
+                # Use the reflection bot to analyze the cluster files
+                bot_analysis = ""
+                try:
+                    # Create code content from the key files in the cluster
+                    code_content = []
+                    with state.get("driver") as driver:
+                        for file_path in file_paths[:5]:  # Limit to first 5 files to avoid token limits
+                            try:
+                                # Get file content from Neo4j
+                                with driver.session() as session:
+                                    result = session.run(
+                                        "MATCH (m:MODULE {file_path: $path}) RETURN m.code as code",
+                                        {"path": file_path}
+                                    )
+                                    record = result.single()
+                                    if record and record["code"]:
+                                        code_content.append(f"// File: {file_path}\n{record['code']}")
+                            except Exception as file_error:
+                                logger.error(f"Error getting content for file {file_path}: {file_error}")
+                    
+                    if code_content:
+                        # Use reflection bot to analyze the code
+                        combined_code = "\n\n".join(code_content)
+                        logger.info(f"Using reflection bot to analyze cluster {i+1} with {len(code_content)} files")
+                        
+                        bot_response = reflection_bot.analyze_code(
+                            code=combined_code,
+                            file_list=file_paths,
+                            repository=f"{repo_owner}/{repo_name}"
+                        )
+                        
+                        bot_analysis = bot_response.get("analysis", "")
+                        logger.info(f"Received reflection bot analysis for cluster {i+1}")
+                    else:
+                        logger.warning(f"No code content available for reflection bot analysis of cluster {i+1}")
+                except Exception as bot_error:
+                    logger.error(f"Error using reflection bot for cluster {i+1}: {bot_error}")
+                
+                # Generate file list context for the prompt
+                file_context = f"Files in this cluster:\n" + "\n".join(file_paths[:10])  # Limit to first 10 files
+                
+                # Combine all context for summarization
+                filewise_context = "\n\n".join(filewise_docs[:3]) if filewise_docs else "No filewise documentation available."
+                
+                combined_context = f"""
+                {file_context}
+                
+                Repository Type: {language} codebase
+                {repo_description}
+                
+                Bot Analysis:
+                {bot_analysis}
+                
+                Filewise Documentation:
+                {filewise_context}
+                """
+                
+                # Create summarization prompt with enhanced context
                 cluster_summary_prompt = f"""
-                {repository_context}You are analyzing a cluster of related files in a {language} codebase.
-
-                Based on the filenames and patterns below, provide a concise summary of what this code component likely does.
+                You are analyzing a cluster of related files in a {language} codebase.
+                
+                Based on the information below, provide a concise summary of what this code component does.
                 Focus on identifying:
                 1. The main purpose and functionality
                 2. How it fits into the larger system
                 3. An appropriate name for this component
-
-                Files in this cluster:
-                {', '.join(sample_files)}
-
-                Key files (likely most central):
-                {', '.join(sample_files[:3] if len(sample_files) >= 3 else sample_files)}
-
-                Total files in cluster: {len(file_paths)}
-
+                
+                Context Information:
+                {combined_context}
+                
                 Your response should be in this format:
                 [Component Name]: Brief summary of purpose and functionality.
-
+                
                 Keep the component name under 8 words and descriptive of functionality.
                 """
                 
-                # Generate summary for the cluster
-                cluster_response = llm.invoke(cluster_summary_prompt)
+                # Generate summary for the cluster using large LLM
+                cluster_response = large_llm.invoke(cluster_summary_prompt)
                 cluster_summary = cluster_response.content.strip()
                 
                 # Process the response format, extracting component name if possible
@@ -267,35 +354,97 @@ def summarize_code_clusters(state: DocumentationState) -> DocumentationState:
                             elif isinstance(file_info, str):
                                 sub_file_paths.append(file_info)
                         
-                        # Use the first 3-5 files for analysis
-                        sub_sample_files = sub_file_paths[:min(5, len(sub_file_paths))]
+                        # Gather filewise documentation for subcluster files
+                        sub_filewise_docs = []
+                        if s3_client and s3_bucket and cognito_user_id:
+                            for file_path in sub_file_paths:
+                                try:
+                                    # Attempt to retrieve filewise documentation from S3
+                                    s3_key = f"{cognito_user_id}/{repo_owner}/{repo_name}/.cursor/rules/module/{file_path}.mdc"
+                                    response = s3_client.get_object(Bucket=s3_bucket, Key=s3_key)
+                                    doc_content = response['Body'].read().decode('utf-8')
+                                    sub_filewise_docs.append(f"Documentation for {file_path}:\n{doc_content[:300]}...")  # Limit size
+                                except Exception as e:
+                                    logger.debug(f"Filewise doc not found for {file_path} in subcluster: {e}")
                         
-                        # Create a prompt for the subcluster
-                        repository_context = f"Repository Description: {repo_description}\n" if repo_description else ""
-                        component_context = f"This is a subcomponent of: {component_name} - {component_summary}\n"
+                        # Use reflection bot for subcluster analysis
+                        sub_bot_analysis = ""
+                        try:
+                            # Create code content from the key files in the subcluster
+                            sub_code_content = []
+                            with state.get("driver") as driver:
+                                for file_path in sub_file_paths[:3]:  # Limit to first 3 files for subclusters
+                                    try:
+                                        # Get file content from Neo4j
+                                        with driver.session() as session:
+                                            result = session.run(
+                                                "MATCH (m:MODULE {file_path: $path}) RETURN m.code as code",
+                                                {"path": file_path}
+                                            )
+                                            record = result.single()
+                                            if record and record["code"]:
+                                                sub_code_content.append(f"// File: {file_path}\n{record['code']}")
+                                    except Exception as file_error:
+                                        logger.error(f"Error getting content for file {file_path} in subcluster: {file_error}")
+                            
+                            if sub_code_content:
+                                # Use reflection bot to analyze the subcluster code
+                                sub_combined_code = "\n\n".join(sub_code_content)
+                                logger.info(f"Using reflection bot to analyze subcluster {i+1}.{j+1} with {len(sub_code_content)} files")
+                                
+                                sub_bot_response = reflection_bot.analyze_code(
+                                    code=sub_combined_code,
+                                    file_list=sub_file_paths,
+                                    repository=f"{repo_owner}/{repo_name}"
+                                )
+                                
+                                sub_bot_analysis = sub_bot_response.get("analysis", "")
+                                logger.info(f"Received reflection bot analysis for subcluster {i+1}.{j+1}")
+                            else:
+                                logger.warning(f"No code content available for reflection bot analysis of subcluster {i+1}.{j+1}")
+                        except Exception as bot_error:
+                            logger.error(f"Error using reflection bot for subcluster {i+1}.{j+1}: {bot_error}")
                         
+                        # Generate file list context for the subcluster prompt
+                        sub_file_context = f"Files in this subcluster:\n" + "\n".join(sub_file_paths[:10])
+                        
+                        # Combine all subcluster context for summarization
+                        sub_filewise_context = "\n\n".join(sub_filewise_docs[:2]) if sub_filewise_docs else "No filewise documentation available."
+                        
+                        sub_combined_context = f"""
+                        {sub_file_context}
+                        
+                        Parent Component: {component_name}
+                        Parent Component Summary: {component_summary}
+                        
+                        Bot Analysis:
+                        {sub_bot_analysis}
+                        
+                        Filewise Documentation:
+                        {sub_filewise_context}
+                        """
+                        
+                        # Create a prompt for the subcluster with enhanced context
                         subcluster_prompt = f"""
-                        {repository_context}{component_context}You are analyzing a subcluster of related files within the "{component_name}" component of a {language} codebase.
-
-                        Based on the filenames below, provide a concise summary of what this specific subcomponent does.
+                        You are analyzing a subcluster of related files within the "{component_name}" component of a {language} codebase.
+                        
+                        Based on the information below, provide a concise summary of what this specific subcomponent does.
                         Focus on identifying:
                         1. The specific functionality this subcomponent provides
                         2. How it relates to the parent component
                         3. An appropriate name for this subcomponent
-
-                        Files in this subcluster:
-                        {', '.join(sub_sample_files)}
-
-                        Total files in subcluster: {len(sub_file_paths)}
-
+                        
+                        Context Information:
+                        {sub_combined_context}
+                        
                         Your response should be in this format:
                         [Subcomponent Name]: Brief summary of purpose and functionality.
-
+                        
                         Keep the subcomponent name under 6 words and descriptive of functionality.
                         """
                         
-                        # Generate summary for the subcluster
-                        sub_response = llm.invoke(subcluster_prompt)
+                        # Generate summary for the subcluster using large LLM
+                        sub_response = large_llm.invoke(subcluster_prompt)
                         sub_summary = sub_response.content.strip()
                         
                         # Process the response format

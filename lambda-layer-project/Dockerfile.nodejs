@@ -8,18 +8,33 @@ RUN curl -fsSL https://deb.nodesource.com/setup_18.x | bash - && \
 # Set working directory
 WORKDIR /var/task
 
-# Install TypeScript for JS/TS parsing
-RUN npm install -g typescript@4.9.5
+# Create a temporary directory for the Lambda layer structure
+RUN mkdir -p /tmp/lambda-layer/bin
+RUN mkdir -p /tmp/lambda-layer/node_modules
 
-# Create bin directory for executables and copy Node.js binaries
-RUN mkdir -p bin/
-RUN cp $(which node) bin/
-RUN cp $(which npm) bin/
-RUN cp $(which npx) bin/
+# Copy Node.js binaries to the layer directory
+RUN cp $(which node) /tmp/lambda-layer/bin/
+RUN cp $(which npm) /tmp/lambda-layer/bin/
+RUN cp $(which npx) /tmp/lambda-layer/bin/
 
-# Create the zip file with binaries at root
-RUN cd /var/task && \
-    zip -r nodejs_runtime_layer.zip bin/
+# Install TypeScript in the correct location for Lambda layer
+WORKDIR /tmp/lambda-layer
+RUN npm install typescript@4.9.5
+
+# Verify the installation paths
+RUN ls -la /tmp/lambda-layer/node_modules
+RUN ls -la /tmp/lambda-layer/bin
+
+# Create the zip file with the correct Lambda layer structure
+# The directory structure in the ZIP will be: /bin, /node_modules, etc.
+# When deployed to Lambda, this becomes: /opt/bin, /opt/node_modules, etc.
+RUN cd /tmp/lambda-layer && \
+    zip -r /var/task/nodejs_runtime_layer.zip bin/ node_modules/ package.json package-lock.json
+
+# Test unzipping to verify structure
+RUN mkdir -p /tmp/test-extract && \
+    unzip -l /var/task/nodejs_runtime_layer.zip && \
+    echo "ZIP structure looks correct"
 
 # Default command
-CMD echo "Node.js runtime layer created successfully" 
+CMD echo "Node.js runtime layer with TypeScript created successfully" 

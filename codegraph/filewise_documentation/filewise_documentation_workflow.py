@@ -128,11 +128,17 @@ def get_relevant_files(driver, max_total_files=40):
         if language_type == 'javascript':
             valid_extensions = JAVASCRIPT_EXTENSIONS
             min_files = JS_MIN_FILES
-            logger.info(f"Using JavaScript extensions: {valid_extensions}")
+            max_files = JS_MAX_FILES  # Add explicit max files for JavaScript
+            logger.info(f"Using JavaScript extensions: {valid_extensions}, min={min_files}, max={max_files}")
         else:
             valid_extensions = PYTHON_EXTENSIONS
             min_files = PYTHON_MIN_FILES
-            logger.info(f"Using Python extensions: {valid_extensions}")
+            max_files = PYTHON_MAX_FILES  # Add explicit max files for Python
+            logger.info(f"Using Python extensions: {valid_extensions}, min={min_files}, max={max_files}")
+        
+        # IMPORTANT: Enforce language-specific max limit regardless of passed parameter
+        max_total_files = min(max_total_files, max_files)
+        logger.info(f"Enforcing language-specific max limit: {max_total_files}")
         
         # Filter files by relevance and language extension
         scored_files = []
@@ -149,12 +155,27 @@ def get_relevant_files(driver, max_total_files=40):
         logger.info(f"Found {len(scored_files)} files with valid extensions for {language_type}")
         
         # Calculate how many files to select based on language type and max limit
-        percentage = 0.1  # 10% of files
+        # Use smaller percentage for larger codebases to avoid exceeding limits
+        if len(scored_files) > 150:
+            percentage = 0.05  # 5% for larger codebases
+        else:
+            percentage = 0.1   # 10% for smaller codebases
+        
         logger.info(f"Using {language_type}-specific parameters: selecting top {percentage*100}% of files "
                        f"(minimum {min_files} files, maximum {max_total_files} files)")
-            
-        # Calculate number of files to select, capped by max_total_files
-        top_n = min(max_total_files, max(min_files, int(len(scored_files) * percentage)))
+        
+        # Calculate number of files to select with hard cap at max_total_files
+        calculated_selection = max(min_files, int(len(scored_files) * percentage))
+        top_n = min(max_total_files, calculated_selection)
+        
+        # Log the calculation steps for transparency
+        logger.info(f"File selection calculation: min({max_total_files}, max({min_files}, {len(scored_files)}*{percentage}={calculated_selection})) = {top_n}")
+        
+        # Double-check we're not exceeding the language-specific limit
+        if top_n > max_files:
+            logger.warning(f"Calculated selection {top_n} exceeds {language_type} limit of {max_files}, capping at {max_files}")
+            top_n = max_files
+        
         top_files = [file_path for file_path, _ in scored_files[:top_n]]
         
         # Convert to (file_path, node_id) format
@@ -229,6 +250,8 @@ def calculate_max_files_limit(driver, language_type=None):
     
     # Round to nearest integer and enforce limits
     file_limit = int(round(file_limit))
+    
+    # IMPORTANT: Strictly enforce the language-specific max limit
     file_limit = max(min_limit, min(max_limit, file_limit))
     
     logger.info(f"Calculated file limit: {file_limit} files (based on {total_modules} total files and {language_type} language)")
@@ -481,9 +504,17 @@ def main():
     max_total_files = calculate_max_files_limit(driver, language_type)
     logger.info(f"Setting maximum number of files to document to {max_total_files}")
 
-    # Get files based on relevance score
+    # Get files based on relevance score with language-specific limit enforcement
     files_to_process = get_relevant_files(driver, max_total_files=max_total_files)
     logger.info(f"Selected {len(files_to_process)} most relevant files for documentation")
+    
+    # Final verification to ensure we don't exceed language-specific limits
+    if language_type == 'javascript' and len(files_to_process) > JS_MAX_FILES:
+        logger.warning(f"Final verification: trimming selection from {len(files_to_process)} to JS_MAX_FILES={JS_MAX_FILES}")
+        files_to_process = files_to_process[:JS_MAX_FILES]
+    elif language_type == 'python' and len(files_to_process) > PYTHON_MAX_FILES:
+        logger.warning(f"Final verification: trimming selection from {len(files_to_process)} to PYTHON_MAX_FILES={PYTHON_MAX_FILES}")
+        files_to_process = files_to_process[:PYTHON_MAX_FILES]
 
     # Count the total number of files to be processed and update status if available
     total_files_to_process = len(files_to_process)
