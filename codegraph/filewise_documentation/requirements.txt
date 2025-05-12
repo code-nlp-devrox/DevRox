@@ -19,3 +19,4 @@ numpy
 scikit-learn
 langchain_openai
 langchain-google-genai
+psutil>=5.9.0

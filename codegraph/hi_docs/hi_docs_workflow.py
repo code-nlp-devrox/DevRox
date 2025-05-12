@@ -5,6 +5,9 @@ import os
 import json
 import time
 import concurrent.futures
+import gc
+import sys
+import psutil
 from langgraph.graph import StateGraph, START, END
 from codegraph.codegraph.config import get_openai_llm, get_llm, get_provider_llm
 from dotenv import load_dotenv
@@ -38,6 +41,75 @@ logging.basicConfig(
     datefmt="%Y-%m-%d %H:%M:%S"
 )
 logger = logging.getLogger(__name__)
+
+# Memory monitoring utilities
+def get_memory_usage():
+    """Get current memory usage in MB"""
+    process = psutil.Process(os.getpid())
+    memory_info = process.memory_info()
+    return memory_info.rss / (1024 * 1024)  # Convert to MB
+
+def log_memory_usage(label="Current"):
+    """Log current memory usage"""
+    memory_mb = get_memory_usage()
+    logger.info(f"MEMORY: {label} - {memory_mb:.2f} MB")
+
+def memory_monitored(func):
+    """Decorator to monitor memory before and after a function execution"""
+    def wrapper(state, *args, **kwargs):
+        function_name = func.__name__
+        logger.info(f"Starting {function_name}...")
+        log_memory_usage(f"Before {function_name}")
+        
+        # Force garbage collection before execution
+        gc.collect()
+        
+        # Execute the function
+        result = func(state, *args, **kwargs)
+        
+        # Force garbage collection after execution
+        gc.collect()
+        log_memory_usage(f"After {function_name}")
+        logger.info(f"Completed {function_name}")
+        
+        return result
+    return wrapper
+
+# Content trimming utilities
+def trim_large_content(state, max_length=100000):
+    """Trim large text content in state to reduce memory usage"""
+    if not isinstance(state, dict):
+        return state
+    
+    # Keys that might contain large text that can be trimmed after use
+    large_text_keys = [
+        "code_content", "raw_code", "cluster_code", "module_code",
+        "interview_transcript", "raw_cluster_data"
+    ]
+    
+    # Create a new dict to avoid modifying the original
+    trimmed_state = {}
+    
+    # Process the state dictionary
+    for key, value in state.items():
+        if key in large_text_keys and isinstance(value, str) and len(value) > max_length:
+            # Trim large text after it's been processed
+            trimmed_state[key] = f"[TRIMMED] Content was {len(value)} characters"
+            logger.info(f"Trimmed large content in key: {key}")
+        elif isinstance(value, dict):
+            # Recursively process nested dictionaries
+            trimmed_state[key] = trim_large_content(value, max_length)
+        elif isinstance(value, list):
+            # Recursively process items in lists
+            trimmed_state[key] = [
+                trim_large_content(item, max_length) if isinstance(item, dict) else item
+                for item in value
+            ]
+        else:
+            # Keep other values unchanged
+            trimmed_state[key] = value
+    
+    return trimmed_state
 
 # Custom function to clean Neo4j drivers from state
 def clean_neo4j_drivers(state):
@@ -91,11 +163,16 @@ class DriverSafeMemorySaver(MemorySaver):
             # Convert to dict to manipulate
             if isinstance(value.checkpoint, dict) and "channel_values" in value.checkpoint:
                 channel_values = value.checkpoint["channel_values"]
-                # Clean Neo4j drivers
+                # Clean Neo4j drivers and trim large content
                 clean_values = clean_neo4j_drivers(channel_values)
+                # Trim large content to reduce memory usage
+                clean_values = trim_large_content(clean_values)
                 # Update the checkpoint
                 value.checkpoint["channel_values"] = clean_values
-                
+        
+        # Force garbage collection before saving
+        gc.collect()       
+        
         # Call parent implementation with same arguments
         return super().put(*args, **kwargs)
 
@@ -213,7 +290,7 @@ def load_language_info():
 
 
 class DocumentationWorkflow:
-    def __init__(self, repo_description: str = "", batch_token_limit: int = 100000, language_info: dict = None, provider: str = None):
+    def __init__(self, repo_description: str = "", batch_token_limit: int = 50000, language_info: dict = None, provider: str = None):
         """
         Initialize the high-level documentation workflow.
         
@@ -231,7 +308,7 @@ class DocumentationWorkflow:
         
         Args:
             repo_description: Description of the repository
-            batch_token_limit: Token limit for processing batches
+            batch_token_limit: Token limit for processing batches (reduced to improve memory usage)
             language_info: Optional language information dict. If None, will be loaded from environment
             provider: LLM provider to use (anthropic, openai, google, or None to use default)
         """
@@ -245,6 +322,10 @@ class DocumentationWorkflow:
             NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD)
         )
 
+        # Log memory usage at startup
+        log_memory_usage("Workflow initialization")
+
+        # Reduced default batch token limit to prevent memory issues
         self.batch_token_limit = batch_token_limit
         self.repo_description = repo_description
         self.timestamp = None
@@ -281,13 +362,17 @@ class DocumentationWorkflow:
         if self.language_info.get("language_category") == "javascript":
             # JavaScript often has more modular files, so we might need smaller batches
             logger.info("Adjusting batch token limit for JavaScript")
-            self.batch_token_limit = int(batch_token_limit * 0.8)
+            self.batch_token_limit = int(batch_token_limit * 0.7)
             
         # Initialize the main documentation generation graph
         self.graph = self._build_graph()
         
         # Initialize the interview graph
         self.interview_graph = self._build_interview_graph()
+        
+        # Final GC after initialization
+        gc.collect()
+        log_memory_usage("After workflow initialization")
 
     def _build_graph(self) -> StateGraph:
         """
@@ -301,19 +386,19 @@ class DocumentationWorkflow:
         builder = StateGraph(DocumentationState)
         
         # Add all the nodes with proper typing
-        builder.add_node("load_repository_info", load_repository_info)
-        builder.add_node("load_modules", load_modules)
+        builder.add_node("load_repository_info", memory_monitored(load_repository_info))
+        builder.add_node("load_modules", memory_monitored(load_modules))
         
         # Replace batch processing with topological clustering and summarization
-        builder.add_node("generate_topological_clusters", generate_topological_clusters)
-        builder.add_node("summarize_code_clusters", summarize_code_clusters)
+        builder.add_node("generate_topological_clusters", memory_monitored(generate_topological_clusters))
+        builder.add_node("summarize_code_clusters", memory_monitored(summarize_code_clusters))
         
         # Keep existing nodes for final summary generation and storage
-        builder.add_node("generate_final_summary", generate_final_summary)
-        builder.add_node("generate_component_relationships", generate_component_relationships)
-        builder.add_node("enhance_markdown_with_relationships", enhance_markdown_with_relationships)
-        builder.add_node("store_summary", store_summary)
-        builder.add_node("upload_summary_to_s3", upload_summary_to_s3)
+        builder.add_node("generate_final_summary", memory_monitored(generate_final_summary))
+        builder.add_node("generate_component_relationships", memory_monitored(generate_component_relationships))
+        builder.add_node("enhance_markdown_with_relationships", memory_monitored(enhance_markdown_with_relationships))
+        builder.add_node("store_summary", memory_monitored(store_summary))
+        builder.add_node("upload_summary_to_s3", memory_monitored(upload_summary_to_s3))
 
         # Set up edges for the new workflow
         builder.add_edge(START, "load_repository_info")
@@ -341,11 +426,11 @@ class DocumentationWorkflow:
         
         builder = StateGraph(DocumentationState)
         
-        # Add nodes
-        builder.add_node("generate_question", self._generate_question)
-        builder.add_node("answer_question", self._answer_question)
-        builder.add_node("generate_report", self._generate_interview_report)
-        builder.add_node("generate_enhanced_report", self._generate_enhanced_report)
+        # Add nodes with memory monitoring
+        builder.add_node("generate_question", memory_monitored(self._generate_question))
+        builder.add_node("answer_question", memory_monitored(self._answer_question))
+        builder.add_node("generate_report", memory_monitored(self._generate_interview_report))
+        builder.add_node("generate_enhanced_report", memory_monitored(self._generate_enhanced_report))
         
         # Set up edges
         builder.add_edge(START, "generate_question")
@@ -365,556 +450,6 @@ class DocumentationWorkflow:
         
         # Compile with checkpoint configuration
         return builder.compile(checkpointer=memory_saver)
-    
-    def _generate_question(self, state: DocumentationState) -> DocumentationState:
-        """
-        Generate a question from the technical writer to the codebase expert.
-        Uses clarification questions from the final summary when available.
-        """
-        try:
-            # Get the interview messages
-            messages = state.get("interview_messages", [])
-            
-            # Get codebase overview
-            final_summary = state.get("final_summary", "")
-            identified_topics = state.get("identified_topics", [])
-            topic_connections = state.get("topic_connections", [])
-            repo_description = state.get("repo_description", "")
-            
-            # Get the clarification questions if available
-            clarification_questions = state.get("clarification_questions", [])
-            current_question_index = state.get("current_question_index", 0)
-            
-            # Prepare the initial system prompt for the technical writer
-            if not messages:
-                system_content = f"""You are a technical writer interviewing a codebase expert to gather information for a comprehensive documentation report.
-
-CONTEXT ABOUT THE CODEBASE:
-Repository description: {repo_description}
-
-You have access to a preliminary analysis of the codebase which identified the following:
-
-TOPICS:
-{', '.join([t.get('topic', 'Unknown') for t in identified_topics[:10]])}
-
-Your goal is to gather detailed information about the codebase to create a comprehensive documentation report. You should ask questions that help understand the overall architecture and structure of the codebase. Clarify the purpose and functionality of key components.
-
-"""
-                # Add clarification questions context if available
-                if clarification_questions:
-                    system_content += "The initial documentation identified these specific questions needing clarification:\n"
-                    for i, question in enumerate(clarification_questions):
-                        system_content += f"{i+1}. {question}\n"
-                    system_content += "\nYou should use these questions as a guide for your interview, addressing them one by one, but also feel free to ask follow-up questions to gain deeper insight."
-                else:
-                    system_content += "Ask one question at a time. Start with a high-level question to understand the overall structure, then drill down into specific areas."
-                
-                messages = [
-                    {"role": "system", "content": system_content},
-                    {"role": "user", "content": "Hello! I'm writing documentation for this codebase. Could you help me understand it better by answering some questions?"}
-                ]
-                state["interview_messages"] = messages
-                return state
-            
-            # If we have clarification questions, use them when possible
-            if clarification_questions and current_question_index < len(clarification_questions):
-                # Use the next clarification question
-                next_question = clarification_questions[current_question_index]
-                
-                # Increment the question index for next time
-                state["current_question_index"] = current_question_index + 1
-                
-                # Add a bit of context to make it sound more natural
-                formatted_question = f"I'd like to understand better: {next_question}"
-                
-                # Add the question to the messages
-                messages.append({"role": "assistant", "content": formatted_question})
-                
-                logger.info(f"Technical writer asked clarification question #{current_question_index+1}: {next_question[:100]}...")
-                
-                # Update state with new messages
-                state["interview_messages"] = messages
-                return state
-            
-            # If there are no clarification questions or we've used them all,
-            # generate a question dynamically as before
-            llm_messages = []
-            for message in messages:
-                if message["role"] == "system":
-                    llm_messages.append(SystemMessage(content=message["content"]))
-                elif message["role"] == "user":
-                    llm_messages.append(HumanMessage(content=message["content"]))
-                elif message["role"] == "assistant":
-                    llm_messages.append(AIMessage(content=message["content"]))
-            
-            # Add prompt to generate next question
-            llm_messages.append(HumanMessage(content="Based on what we've discussed, what's your next question?"))
-            
-            # Generate the next question
-            question_response = self.small_llm.invoke(llm_messages)
-            
-            # Add the new question to the messages
-            messages.append({"role": "assistant", "content": question_response.content})
-            
-            logger.info(f"Technical writer generated question: {question_response.content[:100]}...")
-            
-            # Update state with new messages
-            state["interview_messages"] = messages
-            return state
-            
-        except Exception as e:
-            logger.error(f"Error generating question: {e}")
-            # Add a fallback question
-            messages = state.get("interview_messages", [])
-            messages.append({
-                "role": "assistant", 
-                "content": "Could you explain the main components of this codebase and how they interact with each other?"
-            })
-            state["interview_messages"] = messages
-            return state
-    
-    def _answer_question(self, state: DocumentationState) -> DocumentationState:
-        """
-        Use the reflection bot to answer the technical writer's question.
-        """
-        try:
-            # Get the question from the last message
-            messages = state.get("interview_messages", [])
-            if not messages:
-                logger.error("No interview messages found")
-                return state
-                
-            # Get the last question from the technical writer
-            last_question = messages[-1]["content"]
-            
-            # Use the reflection bot to answer the question
-            reflection_bot = get_bot()
-            answer = reflection_bot.analyze(query=last_question)
-            
-            logger.info(f"Codebase expert answered: {str(answer)[:100]}...")
-            
-            # Add the answer to the interview messages
-            messages.append({"role": "user", "content": str(answer)})
-            state["interview_messages"] = messages
-            
-            # Increment the question count
-            state["interview_question_count"] = state.get("interview_question_count", 0) + 1
-            
-            return state
-            
-        except Exception as e:
-            logger.error(f"Error answering question: {e}")
-            # Add a fallback answer
-            messages = state.get("interview_messages", [])
-            messages.append({
-                "role": "user", 
-                "content": "I don't have enough information to answer that question comprehensively. Could you ask something more specific about the codebase structure or functionality?"
-            })
-            state["interview_messages"] = messages
-            state["interview_question_count"] = state.get("interview_question_count", 0) + 1
-            return state
-    
-    def _should_continue_interview(self, state: DocumentationState) -> str:
-        """
-        Decide whether to continue the interview or generate the report.
-        """
-        # First check remaining steps to prevent recursion errors
-        if "remaining_steps" in state and state["remaining_steps"] <= 3:
-            logger.info(f"Approaching recursion limit, ending interview early")
-            return "complete"
-            
-        # Check question count (limit to 9 questions)
-        question_count = state.get("interview_question_count", 0)
-        
-        if question_count >= 9:
-            logger.info(f"Reached maximum question count ({question_count}), ending interview")
-            return "complete"
-        
-        # Check if the technical writer has indicated they have enough information
-        messages = state.get("interview_messages", [])
-        if messages:
-            last_answer = messages[-1]["content"].lower()
-            
-            completion_phrases = [
-                "thank you for your help",
-                "that's all i needed",
-                "i have enough information",
-                "this is very helpful",
-                "i think i understand now"
-            ]
-            
-            if any(phrase in last_answer for phrase in completion_phrases):
-                logger.info("Technical writer indicated interview completion")
-                return "complete"
-        
-        # Continue the interview
-        return "continue"
-    
-    def _generate_interview_report(self, state: DocumentationState) -> DocumentationState:
-        """
-        Generate a report based on the interview between the technical writer and codebase expert.
-        """
-        try:
-            # Get the interview messages
-            messages = state.get("interview_messages", [])
-            
-            # Get file information from identified topics
-            identified_topics = state.get("identified_topics", [])
-            topic_files_info = ""
-            
-            # Add file information for each topic
-            if identified_topics:
-                topic_files_info = "TOPICS AND ASSOCIATED FILES:\n\n"
-                for topic in identified_topics:
-                    topic_name = topic.get("topic", "Unknown")
-                    files = topic.get("files", [])
-                    if files:
-                        topic_files_info += f"- {topic_name}:\n"
-                        for file in files[:10]:  # Limit to 10 files to avoid too much text
-                            topic_files_info += f"  - {file}\n"
-                        if len(files) > 10:
-                            topic_files_info += f"  - ...and {len(files) - 10} more files\n"
-                    
-                    # Include subtopics if available
-                    sub_topics = topic.get("sub_topics", [])
-                    for sub in sub_topics:
-                        sub_name = sub.get("sub_topic", "")
-                        sub_files = sub.get("files", [])
-                        if sub_name and sub_files:
-                            topic_files_info += f"  - Subtopic: {sub_name}:\n"
-                            for file in sub_files[:5]:  # Limit to 5 files per subtopic
-                                topic_files_info += f"    - {file}\n"
-                            if len(sub_files) > 5:
-                                topic_files_info += f"    - ...and {len(sub_files) - 5} more files\n"
-                
-                topic_files_info += "\n"
-            
-            # Format the interview transcript
-            transcript = ""
-            for message in messages:
-                role = "Technical Writer" if message["role"] == "assistant" else "Codebase Expert"
-                transcript += f"{role}: {message['content']}\n\n"
-            
-            # Create prompt for generating the report
-            report_prompt = f"""You are a senior technical writer tasked with creating a detailed documentation report based on an interview transcript.
-
-The transcript contains a conversation between a technical writer and a codebase expert discussing the architecture, components, and functionality of a software project.
-
-Your task is to create a comprehensive report that:
-1. Summarizes the key architectural components and their relationships
-2. Explains the main functionality and purpose of the codebase
-3. Highlights important implementation details and patterns
-4. Provides guidance for developers working with this codebase
-5. IMPORTANT: Include the specific files associated with each key component you identify
-
-{topic_files_info}
-Focus on extracting and organizing the technical knowledge from the interview in a clear, structured format.
-
-INTERVIEW TRANSCRIPT:
-{transcript}
-
-Now, write a detailed technical documentation report based on this interview. Structure it with clear headings and sections.
-For each component or module you document, include a list of the associated files to help developers locate the relevant code.
-"""
-            
-            # Generate the report
-            report_response = self.large_llm.invoke(report_prompt)
-            
-            # Store the report in the state
-            state["interview_report"] = report_response.content
-            
-            logger.info("Generated interview report")
-            return state
-            
-        except Exception as e:
-            logger.error(f"Error generating interview report: {e}")
-            # Create a fallback report
-            state["interview_report"] = "Unable to generate interview report due to an error."
-            return state
-    
-    def _generate_open_questions(self, topics_data, documentation_content):
-        """
-        Generate a set of open questions about the codebase that would benefit from human developer input.
-        These questions address aspects that are difficult for AI tools to infer from code alone.
-        
-        Args:
-            topics_data: Information about the identified topics in the codebase
-            documentation_content: Existing documentation content to avoid duplicate questions
-            
-        Returns:
-            str: Markdown section containing open questions for human clarification
-        """
-        # Create prompt for generating high-level questions
-        system_prompt = """You are analyzing a codebase to identify aspects that would benefit from human developer insight.
-
-Your task: Generate 5-8 specific questions about this codebase that:
-1. Address information AI coding tools can't easily infer from reading the code alone
-2. Focus on architectural decisions, business context, design principles, and future roadmaps
-3. Are not already answered in the existing documentation
-4. Would genuinely help an AI coding tool understand the system better
-
-THE QUESTIONS SHOULD:
-- Cover high-level architectural decisions and rationale
-- Address cross-cutting concerns that span multiple components
-- Focus on "why" decisions more than "what" functionality
-- Inquire about system constraints, requirements, or business goals
-- Cover non-obvious trade-offs, domain-specific knowledge, or historical context
-
-IMPORTANT:
-- Generate questions that developers with contextual knowledge could answer to help AI tools
-- Do not ask about code patterns or implementation details visible in the source
-- Focus on business context, historical decisions, and intent that's not captured in comments
-- Group questions into 2-3 categories based on aspect (architecture, business rules, roadmap, etc.)
-"""
-
-        user_prompt = f"""Generate 5-8 high-value questions that human developers should answer to provide context that AI tools can't discover from the code alone.
-
-The codebase has the following major components/topics:
-{str(topics_data)[:2000]}
-
-Here is part of the existing documentation (to avoid duplicate questions):
-{documentation_content[:3000] if documentation_content else "No existing documentation"}
-
-Format your response as a Markdown section titled "## Questions for Human Clarification" with 2-3 category headings for related questions.
-"""
-        
-        try:
-            # Use the large LLM for better question quality
-            large_llm = get_provider_llm(use_large_model=True)
-            
-            messages = [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
-            ]
-            
-            response = large_llm.invoke(messages)
-            questions_content = response.content.strip()
-            
-            # Make sure the response has the right section title
-            if not questions_content.startswith("## Questions for Human Clarification"):
-                questions_content = "## Questions for Human Clarification\n\n" + questions_content
-            
-            # Add a note about the purpose of these questions
-            note = ("\n\n> Note: These questions are designed to capture contextual information that "
-                   "AI coding tools cannot infer from the code alone. Human developers should provide answers "
-                   "to improve the documentation and help AI coding tools better understand the system architecture, "
-                   "design decisions, and business context.")
-            
-            questions_content += note
-            
-            return questions_content
-        except Exception as e:
-            logger.error(f"Error generating open questions: {e}")
-            # Return a fallback set of questions
-            return """## Questions for Human Clarification
-
-### Architecture and Design Decisions
-
-1. What were the primary architectural constraints or requirements that shaped the overall design of this system?
-2. Are there any non-obvious dependencies or integration points with external systems that aren't clear from the code?
-3. What were the key trade-offs made in the architectural design and why were they chosen?
-
-### Business Context and Domain Knowledge
-
-4. What domain-specific terminology or concepts are critical to understanding the business logic but might not be explicitly defined in the code?
-5. Are there any business rules or regulatory requirements that influenced the implementation in non-obvious ways?
-6. How do the system's components map to real-world business processes or user journeys?
-
-### Evolution and Future Plans
-
-7. What parts of the codebase are considered legacy or technical debt that might be refactored in the future?
-8. Are there any planned major architectural changes or feature additions that developers should be aware of?
-
-> Note: These questions are designed to capture contextual information that AI coding tools cannot infer from the code alone. Human developers should provide answers to improve the documentation and help AI coding tools better understand the system architecture, design decisions, and business context.
-"""
-
-    def _generate_enhanced_report(self, state: DocumentationState) -> DocumentationState:
-        """
-        Generate an enhanced final report combining the initial documentation, the interview report,
-        and creating a final overall documentation with all topics and subtopics.
-        """
-        try:
-            # Get the initial documentation and interview report
-            final_summary = state.get("final_summary", "")
-            enhanced_markdown = state.get("enhanced_markdown", "")
-            interview_report = state.get("interview_report", "")
-            component_relationships = state.get("component_relationships_text", "")
-            clarification_questions = state.get("clarification_questions", [])
-            
-            # Get file information from identified topics
-            identified_topics = state.get("identified_topics", [])
-            topic_files_info = ""
-            
-            # Add file information for each topic
-            if identified_topics:
-                topic_files_info = "TOPICS AND ASSOCIATED FILES:\n\n"
-                for topic in identified_topics:
-                    topic_name = topic.get("topic", "Unknown")
-                    topic_summary = topic.get("summary", "")
-                    files = topic.get("files", [])
-                    if files:
-                        topic_files_info += f"- {topic_name} (Summary: {topic_summary}):\n"
-                        for file in files[:10]:  # Limit to 10 files to avoid too much text
-                            topic_files_info += f"  - {file}\n"
-                        if len(files) > 10:
-                            topic_files_info += f"  - ...and {len(files) - 10} more files\n"
-                    
-                    # Include subtopics if available
-                    sub_topics = topic.get("sub_topics", [])
-                    if sub_topics:
-                        topic_files_info += f"  SUBTOPICS OF {topic_name}:\n"
-                        for sub in sub_topics:
-                            sub_name = sub.get("sub_topic", "")
-                            sub_summary = sub.get("summary", "")
-                            sub_files = sub.get("files", [])
-                            if sub_name and sub_files:
-                                topic_files_info += f"  - Subtopic: {sub_name} (Summary: {sub_summary}):\n"
-                                for file in sub_files[:5]:  # Limit to 5 files per subtopic
-                                    topic_files_info += f"    - {file}\n"
-                                if len(sub_files) > 5:
-                                    topic_files_info += f"    - ...and {len(sub_files) - 5} more files\n"
-                
-                topic_files_info += "\n"
-            
-            # Use the initial documentation if it exists, otherwise use the final summary
-            initial_doc = enhanced_markdown if enhanced_markdown else final_summary
-            
-            # Add clarification questions section if it exists
-            clarification_questions_text = ""
-            if clarification_questions:
-                clarification_questions_text = "CLARIFICATION QUESTIONS:\n"
-                for i, question in enumerate(clarification_questions):
-                    clarification_questions_text += f"{i+1}. {question}\n"
-            
-            # Create prompt for generating the enhanced report
-            enhanced_prompt = f"""You are tasked with creating a comprehensive documentation for a codebase. You have three sources of information:
-
-1. INITIAL DOCUMENTATION: This was generated from an automated analysis of the codebase structure, topics, and relationships.
-
-2. INTERVIEW REPORT: This was created from an interview between a technical writer and a codebase expert, containing detailed insights about the architecture, functionality, and best practices.
-
-3. CLARIFICATION QUESTIONS: These were identified during the initial analysis as areas needing more clarity.
-
-{topic_files_info}
-
-Your task is to merge these sources into a cohesive, comprehensive documentation that provides a complete understanding of the codebase for AI coding agents. The final documentation should:
-
-1. Be organized around product capabilities and features rather than code structure
-2. Group topics by what the software DOES, not how it's organized
-3. Present main topics as product features (e.g., "Personalized Recommendations", "Content Discovery", "User Profiling")
-4. **CRITICAL: Organize information hierarchically with MAIN TOPICS and their SUBTOPICS clearly indicated**
-5. For each main topic, include its subtopics indented or numbered underneath it (e.g., Topic 1 followed by Subtopics 1.1, 1.2, etc.)
-6. Ensure each feature-focused topic clearly explains:
-   - What problem it solves for users/customers
-   - How it integrates with other capabilities
-   - What technical components implement this capability
-7. Include a "Files" subsection for each feature and technical aspect
-
-IMPORTANT CONSTRAINTS:
-- Limit to a MAXIMUM of 10-12 main topics. Ideally fewer than this MAXIMUM range.
-- Each main topic should have MAXIMUM 1-3 sub-topics 
-- The TOTAL number of topics and sub-topics combined should NOT exceed 25
-- Group and consolidate similar capabilities into broader topics
-- Ensure comprehensive coverage of ALL major functionality
-- Prioritize by importance - focus on core product capabilities
-
-Create a structure like:
-
-## Key Projects in the Codebase
-1. Topic: [Product Feature/Capability] – [Description of what it does for users/customers]. Files: [file list]
-   1.1 Sub-Topic: [Technical aspect] – [How this aspect works technically]. Files: [file list]
-   1.2 Sub-Topic: [Technical aspect] – [How this aspect works technically]. Files: [file list]
-
-2. Topic: [Another Product Feature/Capability] – [Description...]. Files: [file list]
-   2.1 Sub-Topic: [Technical aspect] – [Description]. Files: [file list]
-   ...
-
-## Topic Connections
-- [How features interconnect and depend on each other]
-- [Data flows between capabilities]
-- [Integration points between features]
-
-INITIAL DOCUMENTATION:
-{initial_doc}
-
-COMPONENT RELATIONSHIPS:
-{component_relationships}
-
-CLARIFICATION QUESTIONS:
-{clarification_questions_text}
-
-INTERVIEW REPORT:
-{interview_report}
-
-Create a complete, enhanced documentation that merges these sources, organizing around product capabilities and ensuring each includes its associated files. Maintain a clear, hierarchical structure that shows BOTH main topics AND their subtopics to help developers and AI tools quickly understand the system.
-"""
-            
-            # Generate the enhanced report using the provider-specific LLM
-            enhanced_llm = get_provider_llm(use_large_model=True)
-            enhanced_response = enhanced_llm.invoke(enhanced_prompt)
-            
-            # Generate the enhanced report
-            enhanced_content = enhanced_response.content
-            
-            # Generate open questions for human clarification
-            open_questions = self._generate_open_questions(identified_topics, enhanced_content)
-            
-            # Append open questions to the enhanced report
-            final_enhanced_content = enhanced_content + "\n\n" + open_questions
-            
-            # Store the enhanced report in the state
-            state["enhanced_report"] = final_enhanced_content
-            
-            # Update the enhanced_markdown to use the new enhanced report
-            state["enhanced_markdown"] = final_enhanced_content
-            
-            # Generate topics/subtopics JSON
-            try:
-                # Import helper function
-                from codegraph.hi_docs.helpers import parse_final_summary
-                
-                # Parse the enhanced report to extract topics and subtopics
-                structured_summary = parse_final_summary(final_enhanced_content)
-                
-                # Before adding fields to structured_summary
-                if not isinstance(structured_summary, dict):
-                    structured_summary = {"codebase_documentation": {"topics": [], "topic_connections": []}}
-                
-                # Then add additional fields
-                structured_summary["interview_report"] = interview_report
-                structured_summary["source_documentation"] = initial_doc
-                structured_summary["enhanced_documentation"] = final_enhanced_content
-                
-                # Add metadata
-                metadata = {
-                    "repository": {
-                        "name": os.getenv("REPO_NAME", ""),
-                        "owner": os.getenv("REPO_OWNER", ""),
-                        "description": state.get("repo_description", "")
-                    },
-                    "generated_at": datetime.now().isoformat(),
-                    "interview_completed_at": datetime.now().isoformat(),
-                    "has_interview": True,
-                    "has_clarification_questions": len(clarification_questions) > 0
-                }
-                structured_summary["metadata"] = metadata
-                
-                # Store the structured summary in the state
-                state["structured_summary"] = structured_summary
-                state["topics_subtopics_json"] = copy.deepcopy(structured_summary)
-                
-                logger.info("Generated structured topics/subtopics JSON from enhanced report")
-                
-            except Exception as e:
-                logger.error(f"Error generating topics/subtopics JSON: {e}")
-            
-            logger.info("Generated enhanced final report with human clarification questions")
-            return state
-            
-        except Exception as e:
-            logger.error(f"Error generating enhanced report: {e}")
-            # Keep the original enhanced_markdown if there was an error
-            return state
 
     def run(self) -> dict:
         """
@@ -925,6 +460,10 @@ Create a complete, enhanced documentation that merges these sources, organizing 
         Returns:
             The final state containing all documentation products
         """
+        # Log starting memory usage
+        log_memory_usage("At workflow start")
+        gc.collect()
+        
         self.timestamp = datetime.now().isoformat()
         
         # Create a thread ID for this specific run
@@ -996,24 +535,28 @@ Create a complete, enhanced documentation that merges these sources, organizing 
             logger.info("Running main documentation workflow...")
             
             try:
+                # Force garbage collection before major operation
+                gc.collect()
+                log_memory_usage("Before main workflow")
+                
                 # Use MemorySaver for reliable checkpointing
                 memory_saver = DriverSafeMemorySaver()
                 self.graph = StateGraph(DocumentationState)
                 
                 # Add all the nodes with proper typing
-                self.graph.add_node("load_repository_info", load_repository_info)
-                self.graph.add_node("load_modules", load_modules)
+                self.graph.add_node("load_repository_info", memory_monitored(load_repository_info))
+                self.graph.add_node("load_modules", memory_monitored(load_modules))
                 
                 # Replace batch processing with topological clustering and summarization
-                self.graph.add_node("generate_topological_clusters", generate_topological_clusters)
-                self.graph.add_node("summarize_code_clusters", summarize_code_clusters)
+                self.graph.add_node("generate_topological_clusters", memory_monitored(generate_topological_clusters))
+                self.graph.add_node("summarize_code_clusters", memory_monitored(summarize_code_clusters))
                 
                 # Keep existing nodes for final summary generation and storage
-                self.graph.add_node("generate_final_summary", generate_final_summary)
-                self.graph.add_node("generate_component_relationships", generate_component_relationships)
-                self.graph.add_node("enhance_markdown_with_relationships", enhance_markdown_with_relationships)
-                self.graph.add_node("store_summary", store_summary)
-                self.graph.add_node("upload_summary_to_s3", upload_summary_to_s3)
+                self.graph.add_node("generate_final_summary", memory_monitored(generate_final_summary))
+                self.graph.add_node("generate_component_relationships", memory_monitored(generate_component_relationships))
+                self.graph.add_node("enhance_markdown_with_relationships", memory_monitored(enhance_markdown_with_relationships))
+                self.graph.add_node("store_summary", memory_monitored(store_summary))
+                self.graph.add_node("upload_summary_to_s3", memory_monitored(upload_summary_to_s3))
 
                 # Set up edges for the new workflow
                 self.graph.add_edge(START, "load_repository_info")
@@ -1034,6 +577,11 @@ Create a complete, enhanced documentation that merges these sources, organizing 
                 final_state = compiled_graph.invoke(initial_state, config)
                 logger.info("Main documentation workflow completed successfully!")
                 
+                # Trim large content fields that are no longer needed
+                final_state = trim_large_content(final_state)
+                gc.collect()
+                log_memory_usage("After main workflow")
+                
             except Exception as e:
                 logger.error(f"Error during main documentation workflow: {e}", exc_info=True)
                 
@@ -1045,6 +593,8 @@ Create a complete, enhanced documentation that merges these sources, organizing 
                     if last_state and last_state.values:
                         logger.info("Recovered last valid state from checkpoint")
                         final_state = last_state.values
+                        # Trim large content fields that are no longer needed
+                        final_state = trim_large_content(final_state)
                     else:
                         logger.error("Could not recover state from checkpoint")
                         final_state = initial_state
@@ -1072,15 +622,19 @@ Create a complete, enhanced documentation that merges these sources, organizing 
             logger.info("Starting interview process...")
             
             try:
+                # Force garbage collection before interview stage
+                gc.collect()
+                log_memory_usage("Before interview process")
+                
                 # Setup interview graph with memory saver
                 memory_saver = DriverSafeMemorySaver()
                 self.interview_graph = StateGraph(DocumentationState)
                 
-                # Add nodes
-                self.interview_graph.add_node("generate_question", self._generate_question)
-                self.interview_graph.add_node("answer_question", self._answer_question)
-                self.interview_graph.add_node("generate_report", self._generate_interview_report)
-                self.interview_graph.add_node("generate_enhanced_report", self._generate_enhanced_report)
+                # Add nodes with memory monitoring
+                self.interview_graph.add_node("generate_question", memory_monitored(self._generate_question))
+                self.interview_graph.add_node("answer_question", memory_monitored(self._answer_question))
+                self.interview_graph.add_node("generate_report", memory_monitored(self._generate_interview_report))
+                self.interview_graph.add_node("generate_enhanced_report", memory_monitored(self._generate_enhanced_report))
                 
                 # Set up edges
                 self.interview_graph.add_edge(START, "generate_question")
@@ -1101,12 +655,14 @@ Create a complete, enhanced documentation that merges these sources, organizing 
                 # Compile with checkpoint configuration
                 compiled_interview_graph = self.interview_graph.compile(checkpointer=memory_saver)
                 
-                # Clean the final state before interview
-                clean_final_state = clean_neo4j_drivers(final_state)
+                # Clean the final state before interview, removing large text fields no longer needed
+                clean_final_state = trim_large_content(clean_neo4j_drivers(final_state))
+                gc.collect()
                 
                 # Run interview process
                 interview_state = compiled_interview_graph.invoke(clean_final_state, interview_config)
                 logger.info("Interview process completed successfully!")
+                log_memory_usage("After interview process")
                 
                 final_state = interview_state
                 
@@ -1126,6 +682,10 @@ Create a complete, enhanced documentation that merges these sources, organizing 
                                 final_state[key] = last_interview_state.values[key]
                 except Exception as recovery_error:
                     logger.error(f"Error recovering interview state: {recovery_error}")
+            
+            # Free up memory
+            gc.collect()
+            log_memory_usage("Before saving enhanced report")
             
             # Save the enhanced report
             try:
@@ -1180,6 +740,10 @@ Please refer to the repository code for more details.
                 })
                 logger.info("Updated overall documentation status to COMPLETED")
             
+            # Free memory before triggering next stage
+            gc.collect()
+            log_memory_usage("Before triggering topicwise documentation")
+            
             # Trigger topicwise documentation workflow after overall is complete
             try:
                 trigger_topicwise_documentation(
@@ -1197,8 +761,13 @@ Please refer to the repository code for more details.
                         'error_message': f"Error triggering topicwise documentation: {str(e)}"
                     })
             
-            # Make sure the state is clean before returning
-            final_clean_state = clean_neo4j_drivers(final_state)
+            # Make sure the state is clean before returning and trim any remaining large content
+            final_clean_state = trim_large_content(clean_neo4j_drivers(final_state))
+            
+            # Final garbage collection
+            gc.collect()
+            log_memory_usage("At workflow completion")
+            
             return final_clean_state
             
         except Exception as e:
@@ -1221,7 +790,15 @@ Please refer to the repository code for more details.
 
     def close(self):
         """Close the Neo4j driver connection."""
-        self.driver.close()
+        if hasattr(self, 'driver') and self.driver:
+            try:
+                self.driver.close()
+                logger.info("Neo4j driver connection closed successfully")
+            except Exception as e:
+                logger.error(f"Error closing Neo4j driver: {e}")
+        
+        # Force garbage collection when closing
+        gc.collect()
 
 
 def trigger_topicwise_documentation(repo_name, repo_owner, provider=None):
