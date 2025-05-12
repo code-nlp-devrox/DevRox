@@ -534,6 +534,35 @@ def lambda_handler(event, context):
                     {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET_NAME", "")},
                 ]
             
+            # Check if knowledge graph generation was successful before triggering next task
+            if not result.get('success', False):
+                logger.error("Knowledge graph generation failed. Not triggering filewise documentation Fargate task.")
+                
+                # Update status to FAILED
+                if status_table and cognito_user_id:
+                    try:
+                        status_table.update_item(
+                            Key={'COGNITO_USER_ID': cognito_user_id},
+                            UpdateExpression="SET docGenJobStatus = :status, error = :error, updatedAt = :updatedAt",
+                            ExpressionAttributeValues={
+                                ':status': 'FAILED',
+                                ':error': result.get('error', 'Knowledge graph generation failed'),
+                                ':updatedAt': datetime.utcnow().isoformat() + 'Z'
+                            }
+                        )
+                        logger.info(f"Updated status to FAILED for COGNITO_USER_ID={cognito_user_id}")
+                    except Exception as update_error:
+                        logger.error(f"Error updating status to FAILED: {update_error}")
+                
+                return {
+                    'statusCode': 500,
+                    'repository': repository,
+                    'branch': branch,
+                    'language': language,
+                    'success': False,
+                    'error': result.get('error', 'Knowledge graph generation failed')
+                }
+            
             # Continue with existing Fargate task trigger
             ecs_client.run_task(
                 cluster='devrox-codegraph-cluster',
@@ -560,7 +589,7 @@ def lambda_handler(event, context):
         except Exception as task_error:
             logger.error("Error triggering Fargate task: %s", task_error, exc_info=True)
 
-        # Include JS-specific validation results if applicable
+        # Javascript-specific validation results if applicable
         if language == 'javascript' and 'validation' in result:
             return {
                 'statusCode': 200 if result.get('success', False) else 500,

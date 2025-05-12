@@ -1,6 +1,7 @@
 import os
 import logging
 import json
+import re
 from typing import Dict, Any, List
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from codegraph.codegraph.topological_order import CodeEmbeddingClusterer, FileRelevanceScorer

@@ -884,12 +884,33 @@ Please refer to the repository code for more details.
             
             # Trigger topicwise documentation workflow after overall is complete
             try:
-                trigger_topicwise_documentation(
-                    repo_name=os.getenv("REPO_NAME", ""),
-                    repo_owner=os.getenv("REPO_OWNER", ""),
-                    provider=self.provider
-                )
-                logger.info("Triggered topicwise documentation workflow")
+                # Check if high-level documentation completed successfully
+                high_level_docs_successful = False
+                
+                # Determine success based on documentation generation
+                if final_state.get("final_summary") and final_state.get("enhanced_markdown"):
+                    logger.info("High-level documentation generated successfully")
+                    high_level_docs_successful = True
+                else:
+                    logger.warning("High-level documentation generation did not complete successfully")
+                    high_level_docs_successful = False
+                    
+                    # Update error status but don't change overall status
+                    if self.status_table and self.cognito_user_id:
+                        update_doc_status(self.status_table, self.cognito_user_id, {
+                            'error_message': "High-level documentation generation did not produce required outputs"
+                        })
+                
+                # Only trigger the next task if high-level documentation was successful
+                if high_level_docs_successful:
+                    trigger_topicwise_documentation(
+                        repo_name=os.getenv("REPO_NAME", ""),
+                        repo_owner=os.getenv("REPO_OWNER", ""),
+                        provider=self.provider
+                    )
+                    logger.info("Triggered topicwise documentation workflow")
+                else:
+                    logger.warning("Not triggering topicwise documentation due to incomplete high-level documentation")
             except Exception as e:
                 logger.error(f"Error triggering topicwise documentation: {e}")
                 

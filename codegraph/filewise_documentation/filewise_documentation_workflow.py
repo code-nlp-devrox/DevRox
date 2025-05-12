@@ -577,22 +577,6 @@ def main():
     except Exception as e:
         logger.error(f"Error indexing module documentation: {e}", exc_info=True)
     
-    # Update status to COMPLETED for filewise stage
-    if status_table and cognito_user_id:
-        filewise_status = 'COMPLETED'
-        if len(processed_files) < total_files_to_process * 0.7:  # Less than 70% completed
-            filewise_status = 'PARTIAL'
-            logger.warning(f"Only {len(processed_files)}/{total_files_to_process} files were processed. Marking as PARTIAL.")
-            
-        update_doc_status(status_table, cognito_user_id, {
-            'docGenJobStatus': 'PROCESSING',
-            'filewiseStatus': filewise_status,
-            'overallDocsStatus': 'PENDING',
-            'topicAndSubtopicStatus': 'PENDING',
-            'zipSaved': 'PENDING'
-        })
-        logger.info(f"Updated all documentation workflow statuses - filewise documentation {filewise_status}")
-
     # Trigger Fargate Task for high-level documentation
     try:
         # Check if we should skip Fargate task
@@ -601,61 +585,89 @@ def main():
         if skip_fargate:
             logger.info("Skipping Fargate task as SKIP_FARGATE_TASK is set")
         else:
-            logger.info("Attempting to trigger Fargate task for high-level documentation")
+            # Check if filewise documentation completed successfully
+            filewise_successful = False
             
-            # Create ECS client
-            ecs_client = boto3.client('ecs')
-            cluster_name = 'overall_workflow_cluster'
-            
-            # Include the documentation status timestamp in environment variables
-            env_vars = [
-                {'name': 'REPO_NAME', 'value': repo_name},
-                {'name': 'REPO_OWNER', 'value': repo_owner},
-                {'name': 'REPO_DESCRIPTION', 'value': os.getenv("REPO_DESCRIPTION")},
-                {'name': 'PROVIDER', 'value': provider},
-                {'name': 'NEO4J_URI', 'value': os.getenv("NEO4J_URI", "")},
-                {'name': 'NEO4J_USER', 'value': os.getenv("NEO4J_USER", "")},
-                {'name': 'NEO4J_PASSWORD', 'value': os.getenv("NEO4J_PASSWORD", "")},
-                {'name': 'OPENAI_API_KEY', 'value': os.getenv("OPENAI_API_KEY", "")},
-                {'name': 'ANTHROPIC_API_KEY', 'value': os.getenv("ANTHROPIC_API_KEY", "")},
-                {'name': 'GOOGLE_API_KEY', 'value': os.getenv("GOOGLE_API_KEY", "")},
-                {'name': 'PINECONE_API_KEY', 'value': os.getenv("PINECONE_API_KEY", "")},
-                {'name': 'PINECONE_ENV', 'value': os.getenv("PINECONE_ENV", "")},
-                {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
-                {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET_NAME", "")},
-                {'name': 'COGNITO_USER_ID', 'value': cognito_user_id}
-            ]
-            
-            # Add timestamp for status tracking if available
-            if cognito_user_id:
-                env_vars.append({'name': 'COGNITO_USER_ID', 'value': cognito_user_id})
+            # Determine success status based on completion percentage
+            if len(processed_files) >= total_files_to_process * 0.7:  # At least 70% completed
+                logger.info(f"Filewise documentation completed at {len(processed_files)}/{total_files_to_process} files (70+% completion)")
+                filewise_successful = True
+            else:
+                logger.warning(f"Filewise documentation failed to process at least 70% of files: {len(processed_files)}/{total_files_to_process}")
+                filewise_successful = False
                 
-            # Add provider if it's specified
-            if provider:
-                env_vars.append({'name': 'PROVIDER', 'value': provider})
+                # Update status to PARTIAL or FAILED based on completion percentage
+                if status_table and cognito_user_id:
+                    filewise_status = 'PARTIAL' if len(processed_files) > 0 else 'FAILED'
+                    update_doc_status(status_table, cognito_user_id, {
+                        'docGenJobStatus': 'PROCESSING',
+                        'filewiseStatus': filewise_status,
+                        'overallDocsStatus': 'PENDING',
+                        'topicAndSubtopicStatus': 'PENDING',
+                        'zipSaved': 'PENDING',
+                        'error': f"Filewise documentation only processed {len(processed_files)}/{total_files_to_process} files"
+                    })
+                    logger.info(f"Updated status to {filewise_status} for COGNITO_USER_ID={cognito_user_id}")
+            
+            # Only trigger the next task if filewise documentation was successful
+            if filewise_successful:
+                logger.info("Attempting to trigger Fargate task for high-level documentation")
                 
-            ecs_client.run_task(
-                cluster=cluster_name,
-                launchType='FARGATE',
-                taskDefinition='overall_workflow:7',
-                count=1,
-                overrides={
-                    'containerOverrides': [
-                        {
-                            'name': 'overall_workflow',
-                            'environment': env_vars
+                # Create ECS client
+                ecs_client = boto3.client('ecs')
+                cluster_name = 'overall_workflow_cluster'
+                
+                # Include the documentation status timestamp in environment variables
+                env_vars = [
+                    {'name': 'REPO_NAME', 'value': repo_name},
+                    {'name': 'REPO_OWNER', 'value': repo_owner},
+                    {'name': 'REPO_DESCRIPTION', 'value': os.getenv("REPO_DESCRIPTION")},
+                    {'name': 'PROVIDER', 'value': provider},
+                    {'name': 'NEO4J_URI', 'value': os.getenv("NEO4J_URI", "")},
+                    {'name': 'NEO4J_USER', 'value': os.getenv("NEO4J_USER", "")},
+                    {'name': 'NEO4J_PASSWORD', 'value': os.getenv("NEO4J_PASSWORD", "")},
+                    {'name': 'OPENAI_API_KEY', 'value': os.getenv("OPENAI_API_KEY", "")},
+                    {'name': 'ANTHROPIC_API_KEY', 'value': os.getenv("ANTHROPIC_API_KEY", "")},
+                    {'name': 'GOOGLE_API_KEY', 'value': os.getenv("GOOGLE_API_KEY", "")},
+                    {'name': 'PINECONE_API_KEY', 'value': os.getenv("PINECONE_API_KEY", "")},
+                    {'name': 'PINECONE_ENV', 'value': os.getenv("PINECONE_ENV", "")},
+                    {'name': 'PINECONE_INDEX', 'value': os.getenv("PINECONE_INDEX", "")},
+                    {'name': 'S3_BUCKET_NAME', 'value': os.getenv("S3_BUCKET_NAME", "")},
+                    {'name': 'COGNITO_USER_ID', 'value': cognito_user_id}
+                ]
+                
+                # Add timestamp for status tracking if available
+                if cognito_user_id:
+                    env_vars.append({'name': 'COGNITO_USER_ID', 'value': cognito_user_id})
+                    
+                # Add provider if it's specified
+                if provider:
+                    env_vars.append({'name': 'PROVIDER', 'value': provider})
+                    
+                ecs_client.run_task(
+                    cluster=cluster_name,
+                    launchType='FARGATE',
+                    taskDefinition='overall_workflow:7',
+                    count=1,
+                    overrides={
+                        'containerOverrides': [
+                            {
+                                'name': 'overall_workflow',
+                                'environment': env_vars
+                            }
+                        ]
+                    },
+                    networkConfiguration={
+                        'awsvpcConfiguration': {
+                            'subnets': ['subnet-05cd1403c6634fc9b'],
+                            'securityGroups': ['sg-0a6053ef4e73fef20'],
+                            'assignPublicIp': 'ENABLED'
                         }
-                    ]
-                },
-                networkConfiguration={
-                    'awsvpcConfiguration': {
-                        'subnets': ['subnet-05cd1403c6634fc9b'],
-                        'securityGroups': ['sg-0a6053ef4e73fef20'],
-                        'assignPublicIp': 'ENABLED'
                     }
-                }
-            )
-            logger.info("Fargate task triggered successfully for high-level documentation generation")
+                )
+                logger.info("Fargate task triggered successfully for high-level documentation generation")
+            else:
+                logger.warning("Not triggering high-level documentation due to insufficient filewise documentation")
     except Exception as task_error:
         logger.error("Error triggering Fargate task for high-level documentation: %s", task_error, exc_info=True)
         logger.warning("Continuing without high-level documentation generation")

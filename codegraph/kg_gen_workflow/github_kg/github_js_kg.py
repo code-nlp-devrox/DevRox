@@ -410,8 +410,12 @@ class JsCodebaseIndexer:
         
         # Make sure Node.js and required packages are installed
         try:
+            # Check for Node.js in Lambda layer path first, otherwise use system path
+            node_path = '/opt/bin/node' if os.path.exists('/opt/bin/node') else 'node'
+            npm_path = '/opt/bin/npm' if os.path.exists('/opt/bin/npm') else 'npm'
+            
             # Check if node is installed
-            subprocess.run(['node', '--version'], check=True, capture_output=True)
+            subprocess.run([node_path, '--version'], check=True, capture_output=True)
             
             # Create a temporary package.json and install required packages
             package_json = {
@@ -428,7 +432,7 @@ class JsCodebaseIndexer:
                 json.dump(package_json, f)
             
             # Run npm install in the TEMP_DIR
-            subprocess.run(['npm', 'install'], check=True, cwd=TEMP_DIR, capture_output=True)
+            subprocess.run([npm_path, 'install'], check=True, cwd=TEMP_DIR, capture_output=True)
             
             logger.info("TypeScript parser environment prepared successfully")
         except Exception as e:
@@ -487,8 +491,11 @@ class JsCodebaseIndexer:
             
             output_file_path = input_file_path + '.result.json'
             
+            # Use the correct Node.js path (from Lambda layer if available)
+            node_path = '/opt/bin/node' if os.path.exists('/opt/bin/node') else 'node'
+            
             # Run the parser script
-            cmd = ['node', self.parser_script_path, input_file_path, output_file_path]
+            cmd = [node_path, self.parser_script_path, input_file_path, output_file_path]
             process = subprocess.run(cmd, check=True, capture_output=True)
             
             # Read the results

@@ -1,0 +1,25 @@
+FROM python:3.12-slim
+
+# Install zip utility and Node.js
+RUN apt-get update && apt-get install -y zip curl
+RUN curl -fsSL https://deb.nodesource.com/setup_18.x | bash - && \
+    apt-get install -y nodejs
+
+# Set working directory
+WORKDIR /var/task
+
+# Install TypeScript for JS/TS parsing
+RUN npm install -g typescript@4.9.5
+
+# Create bin directory for executables and copy Node.js binaries
+RUN mkdir -p bin/
+RUN cp $(which node) bin/
+RUN cp $(which npm) bin/
+RUN cp $(which npx) bin/
+
+# Create the zip file with binaries at root
+RUN cd /var/task && \
+    zip -r nodejs_runtime_layer.zip bin/
+
+# Default command
+CMD echo "Node.js runtime layer created successfully" 
