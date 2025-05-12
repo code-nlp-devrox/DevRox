@@ -3,6 +3,7 @@ from typing_extensions import TypedDict, Annotated
 from langchain_core.messages import AnyMessage
 from langchain_core.language_models import BaseChatModel, BaseLLM
 from neo4j import Driver, GraphDatabase
+from langgraph.managed.is_last_step import RemainingSteps
 import operator
 
 # A small helper for additive typed fields:
@@ -36,8 +37,14 @@ def dict_append_reducer(left: Dict, right: Dict) -> Dict:
 # DocumentationState definition with proper typing
 class DocumentationState(TypedDict):
     """State for the documentation workflow"""
+    # Neo4j connection
+    neo4j_uri: str
+    neo4j_username: str  
+    neo4j_password: str
+    driver_instance: Optional[GraphDatabase.driver]  # Stored between nodes but not serialized
+    driver: Optional[GraphDatabase.driver]  # Used within nodes but removed before serialization
+    
     # Core components
-    driver: Optional[GraphDatabase.driver]
     llm: Optional[BaseLLM]
     repo_description: str
     timestamp: str
@@ -91,3 +98,9 @@ class DocumentationState(TypedDict):
     s3_topics_key: str
     s3_summary_key: str
     s3_enhanced_key: str
+    
+    # Error tracking
+    error: Optional[str]
+    
+    # LangGraph managed values
+    remaining_steps: RemainingSteps

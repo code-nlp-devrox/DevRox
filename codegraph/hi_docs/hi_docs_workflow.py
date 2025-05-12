@@ -2,6 +2,7 @@ import logging
 from datetime import datetime
 import boto3
 import os
+import json
 import time
 import concurrent.futures
 from langgraph.graph import StateGraph, START, END
@@ -11,6 +12,7 @@ from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
 import re
 import copy
 from langgraph.checkpoint.memory import MemorySaver
+from neo4j import GraphDatabase
 
 # Import the node functions and the DocumentationState
 from .types import DocumentationState
@@ -36,6 +38,66 @@ logging.basicConfig(
     datefmt="%Y-%m-%d %H:%M:%S"
 )
 logger = logging.getLogger(__name__)
+
+# Custom function to clean Neo4j drivers from state
+def clean_neo4j_drivers(state):
+    """Remove Neo4j driver objects from state to prevent serialization errors."""
+    if not isinstance(state, dict):
+        return state
+        
+    clean_state = {}
+    for k, v in state.items():
+        # Skip Neo4j driver objects - check by key and by object type
+        if k == "driver" or k == "driver_instance" or (
+            isinstance(v, object) and 
+            getattr(v, "__class__", None) and 
+            "Neo4j" in str(v.__class__.__name__)
+        ):
+            continue
+            
+        # Recursively clean lists and dicts
+        if isinstance(v, dict):
+            clean_state[k] = clean_neo4j_drivers(v)
+        elif isinstance(v, list):
+            clean_state[k] = [
+                clean_neo4j_drivers(item) if isinstance(item, (dict, list)) else item
+                for item in v
+            ]
+        else:
+            clean_state[k] = v
+            
+    return clean_state
+
+# Custom checkpoint saver that automatically cleans Neo4j drivers
+class DriverSafeMemorySaver(MemorySaver):
+    """
+    A MemorySaver that automatically removes Neo4j driver objects before saving.
+    """
+    def __init__(self):
+        super().__init__()
+        
+    def put(self, *args, **kwargs):
+        """Override put to clean Neo4j drivers before saving.
+        
+        This method accepts variable arguments to match the parent class signature,
+        which might change across LangGraph versions.
+        """
+        # Extract the values from args or kwargs
+        # The checkpoint value is typically the second argument (args[1])
+        value = args[1] if len(args) > 1 else None
+        
+        # Clean Neo4j drivers from the checkpoint value if it exists
+        if value and hasattr(value, "checkpoint") and value.checkpoint:
+            # Convert to dict to manipulate
+            if isinstance(value.checkpoint, dict) and "channel_values" in value.checkpoint:
+                channel_values = value.checkpoint["channel_values"]
+                # Clean Neo4j drivers
+                clean_values = clean_neo4j_drivers(channel_values)
+                # Update the checkpoint
+                value.checkpoint["channel_values"] = clean_values
+                
+        # Call parent implementation with same arguments
+        return super().put(*args, **kwargs)
 
 
 def verify_state_transition(node_name, prev_state, curr_state):
@@ -80,27 +142,39 @@ def update_doc_status(status_table, cognito_user_id, update_dict):
         update_dict: Dictionary of attributes to update
     """
     try:
+        # Reserved keywords in DynamoDB
+        reserved_keywords = {
+            'error', 'status', 'condition', 'update', 'action', 'time', 
+            'attribute', 'name', 'type', 'values', 'key', 'size'
+        }
+        
+        # Process the update dictionary to handle reserved keywords
+        processed_update_dict = {}
+        for key, value in update_dict.items():
+            # If key is a reserved keyword, rename it to avoid conflicts
+            if key.lower() in reserved_keywords:
+                new_key = f"{key}_attr"
+                logger.info(f"Renamed reserved DynamoDB keyword '{key}' to '{new_key}'")
+                processed_update_dict[new_key] = value
+            else:
+                processed_update_dict[key] = value
+        
         # Build the update expression
         update_expression = "SET updatedAt = :updatedAt"
         expression_values = {
             ":updatedAt": datetime.utcnow().isoformat() + 'Z'
         }
         
-        # Define expression attribute names for special characters
+        # Define expression attribute names for special characters and reserved keywords
         expression_names = {}
         
         # Add each update item to the expression
-        for key, value in update_dict.items():
-            # Check if the key contains special characters
-            if any(c in key for c in ['.', '&', '-', '#']):
-                # Create a safe attribute name
-                safe_key = f"#{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"
-                update_expression += f", {safe_key} = :{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"
-                expression_names[safe_key] = key
-                expression_values[f":{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"] = value
-            else:
-                update_expression += f", {key} = :{key}"
-                expression_values[f":{key}"] = value
+        for key, value in processed_update_dict.items():
+            # Create a safe attribute name for all keys to be consistent
+            safe_key = f"#{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"
+            update_expression += f", {safe_key} = :{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"
+            expression_names[safe_key] = key
+            expression_values[f":{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"] = value
         
         # Update the record
         update_params = {
@@ -108,15 +182,12 @@ def update_doc_status(status_table, cognito_user_id, update_dict):
                 'COGNITO_USER_ID': cognito_user_id
             },
             "UpdateExpression": update_expression,
-            "ExpressionAttributeValues": expression_values
+            "ExpressionAttributeValues": expression_values,
+            "ExpressionAttributeNames": expression_names  # Always include expression names
         }
-        
-        # Add expression attribute names if any
-        if expression_names:
-            update_params["ExpressionAttributeNames"] = expression_names
             
         status_table.update_item(**update_params)
-        logger.info(f"Updated documentation status for {cognito_user_id}: {update_dict}")
+        logger.info(f"Updated documentation status for {cognito_user_id}: {processed_update_dict}")
     except Exception as e:
         logger.error(f"Error updating documentation status: {e}", exc_info=True)
 
@@ -222,14 +293,13 @@ class DocumentationWorkflow:
         """
         Build the main documentation generation graph.
         """
-        # Create a checkpoint saver for this graph
-        memory_saver = MemorySaver()
+        from langgraph.checkpoint.memory import MemorySaver
+
+        # Create a checkpoint saver that's safe for Neo4j driver
+        memory_saver = DriverSafeMemorySaver()
         
         builder = StateGraph(DocumentationState)
         
-        # Set up checkpoint configuration to enable persistence
-        builder.set_checkpoint(memory_saver)
-
         # Add all the nodes with proper typing
         builder.add_node("load_repository_info", load_repository_info)
         builder.add_node("load_modules", load_modules)
@@ -257,19 +327,19 @@ class DocumentationWorkflow:
         builder.add_edge("store_summary", "upload_summary_to_s3")
         builder.add_edge("upload_summary_to_s3", END)
 
-        return builder.compile()
+        # Compile with checkpoint configuration
+        return builder.compile(checkpointer=memory_saver)
 
     def _build_interview_graph(self) -> StateGraph:
         """
         Build the interview graph between technical writer and codebase expert.
         """
-        # Create a checkpoint saver for this graph
-        memory_saver = MemorySaver()
+        from langgraph.checkpoint.memory import MemorySaver
+
+        # Create a checkpoint saver that's safe for Neo4j driver
+        memory_saver = DriverSafeMemorySaver()
         
         builder = StateGraph(DocumentationState)
-        
-        # Set up checkpoint configuration to enable persistence
-        builder.set_checkpoint(memory_saver)
         
         # Add nodes
         builder.add_node("generate_question", self._generate_question)
@@ -293,7 +363,8 @@ class DocumentationWorkflow:
             }
         )
         
-        return builder.compile()
+        # Compile with checkpoint configuration
+        return builder.compile(checkpointer=memory_saver)
     
     def _generate_question(self, state: DocumentationState) -> DocumentationState:
         """
@@ -447,6 +518,11 @@ Your goal is to gather detailed information about the codebase to create a compr
         """
         Decide whether to continue the interview or generate the report.
         """
+        # First check remaining steps to prevent recursion errors
+        if "remaining_steps" in state and state["remaining_steps"] <= 3:
+            logger.info(f"Approaching recursion limit, ending interview early")
+            return "complete"
+            
         # Check question count (limit to 9 questions)
         question_count = state.get("interview_question_count", 0)
         
@@ -856,10 +932,12 @@ Create a complete, enhanced documentation that merges these sources, organizing 
         
         # Create a configurable object for checkpoint management
         config = {"configurable": {"thread_id": run_id}}
-
+        
         # Initialize the base state with required values
         initial_state: DocumentationState = {
-            "driver": self.driver,
+            "neo4j_uri": os.getenv("NEO4J_URI", ""),
+            "neo4j_username": os.getenv("NEO4J_USER", ""),
+            "neo4j_password": os.getenv("NEO4J_PASSWORD", ""),
             "llm": self.small_llm,
             "batch_token_limit": self.batch_token_limit,
             "repo_description": self.repo_description,
@@ -897,6 +975,8 @@ Create a complete, enhanced documentation that merges these sources, organizing 
             "s3_topics_key": "",
             "s3_summary_key": "",
             "s3_enhanced_key": "",
+            # LangGraph will automatically handle the RemainingSteps field
+            # when we use the @managed decorator or when it's in TypedDict
         }
 
         # Log language information
@@ -912,19 +992,56 @@ Create a complete, enhanced documentation that merges these sources, organizing 
             })
 
         try:
-            # Run the main documentation graph with proper error handling
+            # Run the main documentation workflow with proper error handling
             logger.info("Running main documentation workflow...")
             
             try:
-                # Use invoke instead of stream for more robust state handling
-                final_state = self.graph.invoke(initial_state, config)
+                # Use MemorySaver for reliable checkpointing
+                memory_saver = DriverSafeMemorySaver()
+                self.graph = StateGraph(DocumentationState)
+                
+                # Add all the nodes with proper typing
+                self.graph.add_node("load_repository_info", load_repository_info)
+                self.graph.add_node("load_modules", load_modules)
+                
+                # Replace batch processing with topological clustering and summarization
+                self.graph.add_node("generate_topological_clusters", generate_topological_clusters)
+                self.graph.add_node("summarize_code_clusters", summarize_code_clusters)
+                
+                # Keep existing nodes for final summary generation and storage
+                self.graph.add_node("generate_final_summary", generate_final_summary)
+                self.graph.add_node("generate_component_relationships", generate_component_relationships)
+                self.graph.add_node("enhance_markdown_with_relationships", enhance_markdown_with_relationships)
+                self.graph.add_node("store_summary", store_summary)
+                self.graph.add_node("upload_summary_to_s3", upload_summary_to_s3)
+
+                # Set up edges for the new workflow
+                self.graph.add_edge(START, "load_repository_info")
+                self.graph.add_edge("load_repository_info", "load_modules")
+                self.graph.add_edge("load_modules", "generate_topological_clusters")
+                self.graph.add_edge("generate_topological_clusters", "summarize_code_clusters")
+                self.graph.add_edge("summarize_code_clusters", "generate_final_summary")
+                self.graph.add_edge("generate_final_summary", "generate_component_relationships")
+                self.graph.add_edge("generate_component_relationships", "enhance_markdown_with_relationships")
+                self.graph.add_edge("enhance_markdown_with_relationships", "store_summary")
+                self.graph.add_edge("store_summary", "upload_summary_to_s3")
+                self.graph.add_edge("upload_summary_to_s3", END)
+                
+                # Compile with checkpoint configuration
+                compiled_graph = self.graph.compile(checkpointer=memory_saver)
+                
+                # Run the workflow
+                final_state = compiled_graph.invoke(initial_state, config)
                 logger.info("Main documentation workflow completed successfully!")
+                
             except Exception as e:
                 logger.error(f"Error during main documentation workflow: {e}", exc_info=True)
                 
                 # Try to recover the last valid state
                 try:
-                    last_state = self.graph.get_state(config)
+                    memory_saver = DriverSafeMemorySaver()
+                    compiled_graph = self.graph.compile(checkpointer=memory_saver)
+                    last_state = compiled_graph.get_state(config)
                     if last_state and last_state.values:
                         logger.info("Recovered last valid state from checkpoint")
                         final_state = last_state.values
@@ -933,18 +1050,19 @@ Create a complete, enhanced documentation that merges these sources, organizing 
                         final_state = initial_state
                 except Exception as recovery_error:
                     logger.error(f"Error recovering state: {recovery_error}")
-                    final_state = initial_state
                 
                 # Update status to FAILED
                 if self.status_table and self.cognito_user_id:
                     update_doc_status(self.status_table, self.cognito_user_id, {
                         'overallDocsStatus': 'FAILED',
-                        'error': f'Error during documentation workflow: {str(e)}'
+                        'error_message': f'Error during documentation workflow: {str(e)}'
                     })
                     
                 # If we couldn't generate documentation, return early
                 if not final_state.get("final_summary"):
-                    return final_state
+                    # Make sure no drivers are in the state
+                    final_clean_state = clean_neo4j_drivers(final_state)
+                    return final_clean_state
             
             # Create a separate thread ID for the interview process
             interview_id = f"{run_id}_interview"
@@ -954,15 +1072,52 @@ Create a complete, enhanced documentation that merges these sources, organizing 
             logger.info("Starting interview process...")
             
             try:
-                interview_state = self.interview_graph.invoke(final_state, interview_config)
+                # Setup interview graph with memory saver
+                memory_saver = DriverSafeMemorySaver()
+                self.interview_graph = StateGraph(DocumentationState)
+                
+                # Add nodes
+                self.interview_graph.add_node("generate_question", self._generate_question)
+                self.interview_graph.add_node("answer_question", self._answer_question)
+                self.interview_graph.add_node("generate_report", self._generate_interview_report)
+                self.interview_graph.add_node("generate_enhanced_report", self._generate_enhanced_report)
+                
+                # Set up edges
+                self.interview_graph.add_edge(START, "generate_question")
+                self.interview_graph.add_edge("generate_question", "answer_question")
+                self.interview_graph.add_edge("generate_report", "generate_enhanced_report")
+                self.interview_graph.add_edge("generate_enhanced_report", END)
+                
+                # Add conditional edge for interview loop
+                self.interview_graph.add_conditional_edges(
+                    "answer_question",
+                    self._should_continue_interview,
+                    {
+                        "continue": "generate_question",
+                        "complete": "generate_report"
+                    }
+                )
+                
+                # Compile with checkpoint configuration
+                compiled_interview_graph = self.interview_graph.compile(checkpointer=memory_saver)
+                
+                # Clean the final state before interview
+                clean_final_state = clean_neo4j_drivers(final_state)
+                
+                # Run interview process
+                interview_state = compiled_interview_graph.invoke(clean_final_state, interview_config)
                 logger.info("Interview process completed successfully!")
+                
                 final_state = interview_state
+                
             except Exception as e:
                 logger.error(f"Error during interview process: {e}", exc_info=True)
                 
                 # Try to recover the last valid interview state
                 try:
-                    last_interview_state = self.interview_graph.get_state(interview_config)
+                    memory_saver = DriverSafeMemorySaver()
+                    compiled_interview_graph = self.interview_graph.compile(checkpointer=memory_saver)
+                    last_interview_state = compiled_interview_graph.get_state(interview_config)
                     if last_interview_state and last_interview_state.values:
                         logger.info("Recovered last valid interview state from checkpoint")
                         # Only update specific interview-related fields to preserve main documentation
@@ -981,6 +1136,40 @@ Create a complete, enhanced documentation that merges these sources, organizing 
                     # Call save_overall_documentation with the updated state
                     save_overall_documentation(final_state)
                     logger.info("Saved enhanced report as overall documentation")
+                elif final_state and "final_summary" in final_state and final_state["final_summary"]:
+                    # Fallback to final_summary if enhanced_report is not available
+                    final_state["enhanced_markdown"] = final_state["final_summary"]
+                    
+                    # Call save_overall_documentation with the updated state
+                    save_overall_documentation(final_state)
+                    logger.info("Saved final summary as overall documentation (fallback)")
+                else:
+                    # Create a minimal fallback documentation if nothing else is available
+                    repo_info = final_state.get("repo_info", {})
+                    repo_name = repo_info.get("name", "Unknown Repository")
+                    repo_desc = final_state.get("repo_description", "")
+                    
+                    fallback_doc = f"""# {repo_name} Documentation
+                    
+This is an automatically generated documentation for the {repo_name} codebase.
+
+## Overview
+{repo_desc}
+
+## Repository Information
+{json.dumps(repo_info, indent=2)}
+
+## Documentation Note
+The automated documentation process encountered issues and could only generate limited information.
+Please refer to the repository code for more details.
+"""
+                    
+                    final_state["enhanced_markdown"] = fallback_doc
+                    final_state["final_summary"] = fallback_doc
+                    
+                    # Call save_overall_documentation with the fallback
+                    save_overall_documentation(final_state)
+                    logger.info("Saved fallback documentation")
             except Exception as e:
                 logger.error(f"Error saving enhanced report: {e}")
             
@@ -1005,10 +1194,13 @@ Create a complete, enhanced documentation that merges these sources, organizing 
                 # Update error status but don't change overall status (it was still completed)
                 if self.status_table and self.cognito_user_id:
                     update_doc_status(self.status_table, self.cognito_user_id, {
-                        'error': f"Error triggering topicwise documentation: {str(e)}"
+                        'error_message': f"Error triggering topicwise documentation: {str(e)}"
                     })
             
-            return final_state
+            # Make sure the state is clean before returning
+            final_clean_state = clean_neo4j_drivers(final_state)
+            return final_clean_state
+            
         except Exception as e:
             import traceback
             logger.error(f"Critical error during documentation workflow: {str(e)}")
@@ -1019,12 +1211,13 @@ Create a complete, enhanced documentation that merges these sources, organizing 
             if self.status_table and self.cognito_user_id:
                 update_doc_status(self.status_table, self.cognito_user_id, {
                     'overallDocsStatus': 'FAILED',
-                    'error': f"Critical error during documentation workflow: {str(e)}"
+                    'error_message': f"Critical error during documentation workflow: {str(e)}"
                 })
                 logger.info("Updated overall documentation status to FAILED")
             
-            # Return initial state if we have no better alternative
-            return initial_state
+            # Make sure initial state is clean before returning
+            clean_initial_state = clean_neo4j_drivers(initial_state)
+            return clean_initial_state
 
     def close(self):
         """Close the Neo4j driver connection."""

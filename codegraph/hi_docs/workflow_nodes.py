@@ -1,7 +1,7 @@
 import os
 import logging
 import json
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional, Callable
 from neo4j import GraphDatabase
 from langchain_core.language_models import BaseLLM
 
@@ -9,6 +9,123 @@ from .types import DocumentationState
 from .retrieval_helpers import get_repository_info, get_module_info
 
 logger = logging.getLogger(__name__)
+
+# Helper function for state validation
+def validate_state_transitions(state_before: DocumentationState, state_after: DocumentationState) -> DocumentationState:
+    """
+    Validates that critical state keys are preserved between state transitions.
+    This ensures important data like clusters and counts don't get lost.
+    
+    Args:
+        state_before: State before operation
+        state_after: State after operation
+        
+    Returns:
+        Corrected state with preserved key values
+    """
+    if not isinstance(state_before, dict) or not isinstance(state_after, dict):
+        return state_after
+        
+    # Critical keys that must be preserved
+    critical_keys = ["clusters", "total_clusters", "total_subclusters", "identified_topics"]
+    
+    for key in critical_keys:
+        if key in state_before and key not in state_after:
+            logger.warning(f"STATE TRANSITION ERROR: Key '{key}' was lost during state transition")
+            # Copy the key to the current state to ensure continuity
+            state_after[key] = state_before[key]
+            logger.info(f"Auto-fixed by copying '{key}' from previous state")
+        elif key in state_before and key in state_after:
+            # For collection types, check if they're empty in current state but not in previous
+            if isinstance(state_before[key], (list, dict)) and isinstance(state_after[key], (list, dict)):
+                if state_before[key] and not state_after[key]:
+                    logger.warning(f"STATE TRANSITION ERROR: Key '{key}' became empty during state transition")
+                    # Copy the key to the current state to ensure continuity
+                    state_after[key] = state_before[key]
+                    logger.info(f"Auto-fixed by copying non-empty '{key}' from previous state")
+            
+            # Check for counts that may have been reset
+            if key in ["total_clusters", "total_subclusters"] and state_before[key] > 0 and state_after[key] == 0:
+                logger.warning(f"STATE TRANSITION ERROR: Count '{key}' was reset to zero")
+                state_after[key] = state_before[key]
+                logger.info(f"Auto-fixed by restoring '{key}' count to {state_before[key]}")
+    
+    return state_after
+
+# Driver management functions
+def with_neo4j_driver(state: DocumentationState, func: Callable, *args, **kwargs) -> DocumentationState:
+    """
+    Wrapper function to safely add Neo4j driver to state before function execution
+    and remove it after execution to prevent serialization issues.
+    
+    Args:
+        state: The current documentation state
+        func: The function to execute with the driver
+        *args, **kwargs: Additional arguments to pass to the function
+        
+    Returns:
+        Updated state with driver removed
+    """
+    # Store Neo4j connection info
+    neo4j_uri = state.get("neo4j_uri")
+    neo4j_user = state.get("neo4j_username")
+    neo4j_password = state.get("neo4j_password")
+    
+    # Create a driver for this function call
+    driver = None
+    try:
+        logger.info("Creating Neo4j driver for function execution")
+        driver = GraphDatabase.driver(
+            neo4j_uri, auth=(neo4j_user, neo4j_password)
+        )
+    except Exception as e:
+        logger.error(f"Failed to create Neo4j driver: {e}")
+        raise ValueError(f"Could not create Neo4j driver: {e}")
+    
+    # Skip if no driver available
+    if not driver:
+        error_msg = "Neo4j driver could not be created"
+        logger.error(error_msg)
+        raise ValueError(error_msg)
+        
+    try:
+        # Create a new state dictionary without modifying the original
+        updated_state = dict(state)
+        updated_state["driver"] = driver
+        
+        # Execute the function with the driver
+        result_state = func(updated_state, *args, **kwargs)
+        
+        # Process the result state
+        if isinstance(result_state, dict):
+            # Create a new dict to avoid modifying the original
+            final_state = dict(result_state)
+            
+            # Apply state transition validation
+            final_state = validate_state_transitions(updated_state, final_state)
+            
+            # Make sure the driver is removed
+            if "driver" in final_state:
+                del final_state["driver"]
+                
+            return final_state
+        else:
+            logger.warning(f"Function {func.__name__} returned non-dict state: {type(result_state)}")
+            return result_state
+    except Exception as e:
+        logger.error(f"Error executing {func.__name__} with Neo4j driver: {e}")
+        # Create a copy of state without the driver
+        error_state = dict(state)
+        error_state["error"] = f"Error in {func.__name__}: {str(e)}"
+        return error_state
+    finally:
+        # Always close the driver when done
+        if driver:
+            try:
+                driver.close()
+                logger.info("Closed Neo4j driver after function execution")
+            except Exception as e:
+                logger.error(f"Error closing Neo4j driver: {e}")
 
 def load_repository_info(state: DocumentationState) -> DocumentationState:
     """
@@ -19,38 +136,54 @@ def load_repository_info(state: DocumentationState) -> DocumentationState:
         
     Returns:
         Updated state with repository information
-    """
-    logger.info("Loading repository information")
     
-    try:
-        driver = state["driver"]
+    Raises:
+        ValueError: If Neo4j driver is not available
+    """
+    def _load_repository_info(state_with_driver: DocumentationState) -> DocumentationState:
+        logger.info("Loading repository information")
         
-        # Get repository info
-        repo_info = get_repository_info(driver)
+        # Get driver from state
+        driver = state_with_driver.get("driver")
         
-        if not repo_info:
-            logger.warning("No repository information found")
-            repo_info = {}
+        # Ensure driver is available - no fallbacks
+        if not driver:
+            error_msg = "Neo4j driver not available in state. Cannot proceed without Neo4j."
+            logger.error(error_msg)
+            raise ValueError(error_msg)
         
-        # Set language information
-        language = repo_info.get("language", "")
-        language_category = "javascript" if language.lower() in ["javascript", "typescript"] else "python"
-        
-        # Update state
-        state["repo_info"] = repo_info
-        state["language_info"] = {
-            "language": language,
-            "language_category": language_category
-        }
-        
-        logger.info(f"Loaded repository info: {repo_info.get('name', 'unknown')} ({language})")
-        
-        return state
-    except Exception as e:
-        logger.error(f"Error loading repository information: {e}")
-        state["repo_info"] = {}
-        state["language_info"] = {"language": "", "language_category": "python"}
-        return state
+        try:
+            # Get repository info
+            repo_info = get_repository_info(driver)
+            
+            if not repo_info:
+                logger.warning("No repository information found in Neo4j")
+                raise ValueError("Required repository information not found in Neo4j database")
+            
+            # Set language information
+            language = repo_info.get("language", "")
+            if not language:
+                raise ValueError("Language information not found in Neo4j repository data")
+                
+            language_category = "javascript" if language.lower() in ["javascript", "typescript"] else "python"
+            
+            # Update state
+            state_with_driver["repo_info"] = repo_info
+            state_with_driver["language_info"] = {
+                "language": language,
+                "language_category": language_category
+            }
+            
+            logger.info(f"Loaded repository info from Neo4j: {repo_info.get('name', 'unknown')} ({language})")
+            
+            return state_with_driver
+        except Exception as e:
+            error_msg = f"Error loading repository information from Neo4j: {e}"
+            logger.error(error_msg)
+            raise ValueError(error_msg)
+    
+    # Execute with Neo4j driver
+    return with_neo4j_driver(state, _load_repository_info)
 
 def load_modules(state: DocumentationState) -> DocumentationState:
     """
@@ -61,39 +194,56 @@ def load_modules(state: DocumentationState) -> DocumentationState:
         
     Returns:
         Updated state with module information
-    """
-    logger.info("Loading modules")
     
-    try:
-        driver = state["driver"]
+    Raises:
+        ValueError: If Neo4j driver is not available
+    """
+    def _load_modules(state_with_driver: DocumentationState) -> DocumentationState:
+        logger.info("Loading modules from Neo4j")
         
-        # Get modules
-        with driver.session() as session:
-            query = """
-            MATCH (m:MODULE)
-            RETURN id(m) AS id, m.file_path AS file_path
-            """
-            result = session.run(query)
+        # Get driver from state
+        driver = state_with_driver.get("driver")
+        
+        # Ensure driver is available - no fallbacks
+        if not driver:
+            error_msg = "Neo4j driver not available in state. Cannot proceed without Neo4j."
+            logger.error(error_msg)
+            raise ValueError(error_msg)
+        
+        try:
+            # Get modules
+            with driver.session() as session:
+                query = """
+                MATCH (m:MODULE)
+                RETURN id(m) AS id, m.file_path AS file_path
+                """
+                result = session.run(query)
+                
+                modules = []
+                for record in result:
+                    modules.append({
+                        "id": record["id"],
+                        "file_path": record["file_path"]
+                    })
             
-            modules = []
-            for record in result:
-                modules.append({
-                    "id": record["id"],
-                    "file_path": record["file_path"]
-                })
-        
-        # Update state
-        state["modules"] = modules
-        state["total_modules"] = len(modules)
-        
-        logger.info(f"Loaded {len(modules)} modules")
-        
-        return state
-    except Exception as e:
-        logger.error(f"Error loading modules: {e}")
-        state["modules"] = []
-        state["total_modules"] = 0
-        return state
+            # Verify modules were found
+            if not modules:
+                raise ValueError("No modules found in Neo4j database")
+            
+            # Update state
+            state_with_driver["modules"] = modules
+            state_with_driver["total_modules"] = len(modules)
+            
+            logger.info(f"Loaded {len(modules)} modules from Neo4j")
+            
+            return state_with_driver
+        except Exception as e:
+            error_msg = f"Error loading modules from Neo4j: {e}"
+            logger.error(error_msg)
+            raise ValueError(error_msg)
+    
+    # Execute with Neo4j driver
+    return with_neo4j_driver(state, _load_modules)
 
 def generate_final_summary(state: DocumentationState) -> DocumentationState:
     """
@@ -288,120 +438,124 @@ def generate_component_relationships(state: DocumentationState) -> Documentation
     Returns:
         Updated state with component relationships
     """
-    logger.info("Generating component relationships")
-    
-    try:
-        driver = state["driver"]
-        identified_topics = state.get("identified_topics", [])
+    def _generate_component_relationships(state_with_driver: DocumentationState) -> DocumentationState:
+        logger.info("Generating component relationships")
         
-        if not identified_topics:
-            logger.warning("No identified topics for relationship generation")
-            state["component_relationships"] = []
-            return state
-        
-        # Build a mapping of files to topics and subtopics
-        file_to_topic = {}
-        topic_index = {}
-        
-        for i, topic in enumerate(identified_topics):
-            topic_name = topic.get("topic", f"Component {i+1}")
-            topic_files = topic.get("files", [])
+        try:
+            driver = state_with_driver["driver"]
+            identified_topics = state_with_driver.get("identified_topics", [])
             
-            topic_index[topic_name] = {
-                "index": i,
-                "subtopics": {}
-            }
+            if not identified_topics:
+                logger.warning("No identified topics for relationship generation")
+                state_with_driver["component_relationships"] = []
+                return state_with_driver
             
-            # Map files to this topic
-            for file_path in topic_files:
-                file_to_topic[file_path] = {
-                    "topic": topic_name,
-                    "subtopic": None
+            # Build a mapping of files to topics and subtopics
+            file_to_topic = {}
+            topic_index = {}
+            
+            for i, topic in enumerate(identified_topics):
+                topic_name = topic.get("topic", f"Component {i+1}")
+                topic_files = topic.get("files", [])
+                
+                topic_index[topic_name] = {
+                    "index": i,
+                    "subtopics": {}
                 }
-            
-            # Process subtopics
-            subtopics = topic.get("sub_topics", [])
-            for j, subtopic in enumerate(subtopics):
-                subtopic_name = subtopic.get("sub_topic", f"Subcomponent {i+1}.{j+1}")
-                subtopic_files = subtopic.get("files", [])
                 
-                topic_index[topic_name]["subtopics"][subtopic_name] = j
-                
-                # Map files to this subtopic
-                for file_path in subtopic_files:
+                # Map files to this topic
+                for file_path in topic_files:
                     file_to_topic[file_path] = {
                         "topic": topic_name,
-                        "subtopic": subtopic_name
+                        "subtopic": None
                     }
-        
-        # Query for file dependencies
-        with driver.session() as session:
-            query = """
-            MATCH (m1:MODULE)-[:DEPENDS_ON]->(m2:MODULE)
-            RETURN m1.file_path AS source, m2.file_path AS target
-            """
-            result = session.run(query)
-            
-            dependencies = []
-            for record in result:
-                dependencies.append({
-                    "source": record["source"],
-                    "target": record["target"]
-                })
-        
-        # Convert file dependencies to component relationships
-        component_relationships = []
-        
-        for dep in dependencies:
-            source_file = dep["source"]
-            target_file = dep["target"]
-            
-            source_mapping = file_to_topic.get(source_file)
-            target_mapping = file_to_topic.get(target_file)
-            
-            if source_mapping and target_mapping:
-                source_topic = source_mapping["topic"]
-                source_subtopic = source_mapping["subtopic"]
                 
-                target_topic = target_mapping["topic"]
-                target_subtopic = target_mapping["subtopic"]
+                # Process subtopics
+                subtopics = topic.get("sub_topics", [])
+                for j, subtopic in enumerate(subtopics):
+                    subtopic_name = subtopic.get("sub_topic", f"Subcomponent {i+1}.{j+1}")
+                    subtopic_files = subtopic.get("files", [])
+                    
+                    topic_index[topic_name]["subtopics"][subtopic_name] = j
+                    
+                    # Map files to this subtopic
+                    for file_path in subtopic_files:
+                        file_to_topic[file_path] = {
+                            "topic": topic_name,
+                            "subtopic": subtopic_name
+                        }
+            
+            # Query for file dependencies
+            with driver.session() as session:
+                query = """
+                MATCH (m1:MODULE)-[:DEPENDS_ON]->(m2:MODULE)
+                RETURN m1.file_path AS source, m2.file_path AS target
+                """
+                result = session.run(query)
                 
-                # Skip self-dependencies
-                if source_topic == target_topic and source_subtopic == target_subtopic:
-                    continue
+                dependencies = []
+                for record in result:
+                    dependencies.append({
+                        "source": record["source"],
+                        "target": record["target"]
+                    })
+            
+            # Convert file dependencies to component relationships
+            component_relationships = []
+            
+            for dep in dependencies:
+                source_file = dep["source"]
+                target_file = dep["target"]
                 
-                # Create relationship entry
-                relationship = {
-                    "source": {
-                        "topic": source_topic,
-                        "subtopic": source_subtopic,
-                        "topic_index": topic_index[source_topic]["index"]
-                    },
-                    "target": {
-                        "topic": target_topic,
-                        "subtopic": target_subtopic,
-                        "topic_index": topic_index[target_topic]["index"]
+                source_mapping = file_to_topic.get(source_file)
+                target_mapping = file_to_topic.get(target_file)
+                
+                if source_mapping and target_mapping:
+                    source_topic = source_mapping["topic"]
+                    source_subtopic = source_mapping["subtopic"]
+                    
+                    target_topic = target_mapping["topic"]
+                    target_subtopic = target_mapping["subtopic"]
+                    
+                    # Skip self-dependencies
+                    if source_topic == target_topic and source_subtopic == target_subtopic:
+                        continue
+                    
+                    # Create relationship entry
+                    relationship = {
+                        "source": {
+                            "topic": source_topic,
+                            "subtopic": source_subtopic,
+                            "topic_index": topic_index[source_topic]["index"]
+                        },
+                        "target": {
+                            "topic": target_topic,
+                            "subtopic": target_subtopic,
+                            "topic_index": topic_index[target_topic]["index"]
+                        }
                     }
-                }
-                
-                if source_subtopic:
-                    relationship["source"]["subtopic_index"] = topic_index[source_topic]["subtopics"][source_subtopic]
-                
-                if target_subtopic:
-                    relationship["target"]["subtopic_index"] = topic_index[target_topic]["subtopics"][target_subtopic]
-                
-                component_relationships.append(relationship)
-        
-        # Update state
-        state["component_relationships"] = component_relationships
-        
-        logger.info(f"Generated {len(component_relationships)} component relationships")
-        
-        return state
-    except Exception as e:
-        logger.error(f"Error generating component relationships: {e}")
-        state["component_relationships"] = []
-        return state
+                    
+                    if source_subtopic:
+                        relationship["source"]["subtopic_index"] = topic_index[source_topic]["subtopics"][source_subtopic]
+                    
+                    if target_subtopic:
+                        relationship["target"]["subtopic_index"] = topic_index[target_topic]["subtopics"][target_subtopic]
+                    
+                    component_relationships.append(relationship)
+            
+            # Update state
+            state_with_driver["component_relationships"] = component_relationships
+            
+            logger.info(f"Generated {len(component_relationships)} component relationships")
+            
+            return state_with_driver
+        except Exception as e:
+            logger.error(f"Error generating component relationships: {e}")
+            state_with_driver["component_relationships"] = []
+            return state_with_driver
+    
+    # Execute with Neo4j driver
+    return with_neo4j_driver(state, _generate_component_relationships)
 
 def enhance_markdown_with_relationships(state: DocumentationState) -> DocumentationState:
     """
