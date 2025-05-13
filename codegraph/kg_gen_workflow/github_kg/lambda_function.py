@@ -103,6 +103,68 @@ def update_user_tokens(cognito_user_id, new_token_data):
         # Continue with execution even if update fails
 
 
+def delete_existing_documentation(cognito_user_id):
+    """
+    Delete any existing documentation in S3 for the given user ID.
+    """
+    if not cognito_user_id:
+        logger.warning("Cannot delete documentation: Empty cognito_user_id")
+        return
+    
+    try:
+        s3_client = boto3.client('s3')
+        bucket_name = os.environ.get('S3_BUCKET_NAME', '')
+        
+        if not bucket_name:
+            logger.warning("S3_BUCKET_NAME environment variable not set. Cannot delete existing documentation.")
+            return
+            
+        # List objects with the user ID prefix in the bucket
+        logger.info(f"Checking for existing documentation for user {cognito_user_id} in bucket {bucket_name}")
+        prefix = f"{cognito_user_id}/"
+        response = s3_client.list_objects_v2(Bucket=bucket_name, Prefix=prefix)
+        
+        # If no objects are found, return early
+        if 'Contents' not in response:
+            logger.info(f"No existing documentation found for user {cognito_user_id}")
+            return
+            
+        # Create a list of objects to delete
+        objects_to_delete = [{'Key': obj['Key']} for obj in response['Contents']]
+        count = len(objects_to_delete)
+        
+        if count > 0:
+            logger.info(f"Deleting {count} existing documentation files for user {cognito_user_id}")
+            # Delete the objects
+            s3_client.delete_objects(
+                Bucket=bucket_name,
+                Delete={'Objects': objects_to_delete}
+            )
+            
+            # Check if there are more objects (pagination)
+            while response['IsTruncated']:
+                response = s3_client.list_objects_v2(
+                    Bucket=bucket_name,
+                    Prefix=prefix,
+                    ContinuationToken=response['NextContinuationToken']
+                )
+                if 'Contents' in response:
+                    objects_to_delete = [{'Key': obj['Key']} for obj in response['Contents']]
+                    count = len(objects_to_delete)
+                    logger.info(f"Deleting {count} more documentation files for user {cognito_user_id}")
+                    s3_client.delete_objects(
+                        Bucket=bucket_name,
+                        Delete={'Objects': objects_to_delete}
+                    )
+                    
+            logger.info(f"Successfully deleted all existing documentation for user {cognito_user_id}")
+        else:
+            logger.info(f"No documentation files to delete for user {cognito_user_id}")
+    except Exception as e:
+        logger.error(f"Error deleting existing documentation for user {cognito_user_id}: {str(e)}")
+        # Continue with execution even if deletion fails
+
+
 def lambda_handler(event, context):
     start_time = time.time()
     
@@ -579,6 +641,9 @@ def lambda_handler(event, context):
                     'success': False,
                     'error': result.get('error', 'Knowledge graph generation failed')
                 }
+            
+            # Delete any existing documentation for this user from S3
+            delete_existing_documentation(cognito_user_id)
             
             # Continue with existing Fargate task trigger
             ecs_client.run_task(

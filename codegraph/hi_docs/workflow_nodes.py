@@ -6,51 +6,9 @@ from neo4j import GraphDatabase
 from langchain_core.language_models import BaseLLM
 
 from .types import DocumentationState
-from .retrieval_helpers import get_repository_info, get_module_info
+from .retrieval_helpers import get_repository_info
 
 logger = logging.getLogger(__name__)
-
-# Helper function for state validation
-def validate_state_transitions(state_before: DocumentationState, state_after: DocumentationState) -> DocumentationState:
-    """
-    Validates that critical state keys are preserved between state transitions.
-    This ensures important data like clusters and counts don't get lost.
-    
-    Args:
-        state_before: State before operation
-        state_after: State after operation
-        
-    Returns:
-        Corrected state with preserved key values
-    """
-    if not isinstance(state_before, dict) or not isinstance(state_after, dict):
-        return state_after
-        
-    # Critical keys that must be preserved
-    critical_keys = ["clusters", "total_clusters", "total_subclusters", "identified_topics"]
-    
-    for key in critical_keys:
-        if key in state_before and key not in state_after:
-            logger.warning(f"STATE TRANSITION ERROR: Key '{key}' was lost during state transition")
-            # Copy the key to the current state to ensure continuity
-            state_after[key] = state_before[key]
-            logger.info(f"Auto-fixed by copying '{key}' from previous state")
-        elif key in state_before and key in state_after:
-            # For collection types, check if they're empty in current state but not in previous
-            if isinstance(state_before[key], (list, dict)) and isinstance(state_after[key], (list, dict)):
-                if state_before[key] and not state_after[key]:
-                    logger.warning(f"STATE TRANSITION ERROR: Key '{key}' became empty during state transition")
-                    # Copy the key to the current state to ensure continuity
-                    state_after[key] = state_before[key]
-                    logger.info(f"Auto-fixed by copying non-empty '{key}' from previous state")
-            
-            # Check for counts that may have been reset
-            if key in ["total_clusters", "total_subclusters"] and state_before[key] > 0 and state_after[key] == 0:
-                logger.warning(f"STATE TRANSITION ERROR: Count '{key}' was reset to zero")
-                state_after[key] = state_before[key]
-                logger.info(f"Auto-fixed by restoring '{key}' count to {state_before[key]}")
-    
-    return state_after
 
 # Driver management functions
 def with_neo4j_driver(state: DocumentationState, func: Callable, *args, **kwargs) -> DocumentationState:
@@ -82,11 +40,8 @@ def with_neo4j_driver(state: DocumentationState, func: Callable, *args, **kwargs
         logger.error(f"Failed to create Neo4j driver: {e}")
         raise ValueError(f"Could not create Neo4j driver: {e}")
     
-    # Skip if no driver available
     if not driver:
-        error_msg = "Neo4j driver could not be created"
-        logger.error(error_msg)
-        raise ValueError(error_msg)
+        raise ValueError("Neo4j driver could not be created")
         
     try:
         # Create a new state dictionary without modifying the original
@@ -100,9 +55,6 @@ def with_neo4j_driver(state: DocumentationState, func: Callable, *args, **kwargs
         if isinstance(result_state, dict):
             # Create a new dict to avoid modifying the original
             final_state = dict(result_state)
-            
-            # Apply state transition validation
-            final_state = validate_state_transitions(updated_state, final_state)
             
             # Make sure the driver is removed
             if "driver" in final_state:
@@ -136,9 +88,6 @@ def load_repository_info(state: DocumentationState) -> DocumentationState:
         
     Returns:
         Updated state with repository information
-    
-    Raises:
-        ValueError: If Neo4j driver is not available
     """
     def _load_repository_info(state_with_driver: DocumentationState) -> DocumentationState:
         logger.info("Loading repository information")
@@ -146,9 +95,9 @@ def load_repository_info(state: DocumentationState) -> DocumentationState:
         # Get driver from state
         driver = state_with_driver.get("driver")
         
-        # Ensure driver is available - no fallbacks
+        # Ensure driver is available
         if not driver:
-            error_msg = "Neo4j driver not available in state. Cannot proceed without Neo4j."
+            error_msg = "Neo4j driver not available in state"
             logger.error(error_msg)
             raise ValueError(error_msg)
         
@@ -194,9 +143,6 @@ def load_modules(state: DocumentationState) -> DocumentationState:
         
     Returns:
         Updated state with module information
-    
-    Raises:
-        ValueError: If Neo4j driver is not available
     """
     def _load_modules(state_with_driver: DocumentationState) -> DocumentationState:
         logger.info("Loading modules from Neo4j")
@@ -204,9 +150,9 @@ def load_modules(state: DocumentationState) -> DocumentationState:
         # Get driver from state
         driver = state_with_driver.get("driver")
         
-        # Ensure driver is available - no fallbacks
+        # Ensure driver is available
         if not driver:
-            error_msg = "Neo4j driver not available in state. Cannot proceed without Neo4j."
+            error_msg = "Neo4j driver not available in state"
             logger.error(error_msg)
             raise ValueError(error_msg)
         
@@ -232,7 +178,6 @@ def load_modules(state: DocumentationState) -> DocumentationState:
             
             # Update state
             state_with_driver["modules"] = modules
-            state_with_driver["total_modules"] = len(modules)
             
             logger.info(f"Loaded {len(modules)} modules from Neo4j")
             
@@ -248,7 +193,6 @@ def load_modules(state: DocumentationState) -> DocumentationState:
 def generate_final_summary(state: DocumentationState) -> DocumentationState:
     """
     Generate a comprehensive final summary of the codebase from the identified topics.
-    Includes a section for questions that need clarification.
     
     Args:
         state: The current documentation state
@@ -269,18 +213,10 @@ def generate_final_summary(state: DocumentationState) -> DocumentationState:
         # Get the LLM
         llm = state.get("llm")
         
-        # Create a prompt for final documentation
+        # Get repository information
         repo_name = repo_info.get("name", "")
         repo_language = repo_info.get("language", "")
-        
-        # Get REPO_DESCRIPTION from environment or state
         repo_description = state.get("repo_description", os.getenv("REPO_DESCRIPTION", ""))
-        if repo_description:
-            logger.info(f"Using repository description from environment: {repo_description[:50]}...")
-        
-        # Extract existing high-level documentation if available
-        existing_doc = repo_info.get("high_level_doc", "")
-        existing_doc_context = f"\nExisting Documentation:\n{existing_doc}" if existing_doc else ""
         
         # Build topic information for the prompt
         topics_context = ""
@@ -288,60 +224,53 @@ def generate_final_summary(state: DocumentationState) -> DocumentationState:
             topic_name = topic.get("topic", "")
             topic_summary = topic.get("summary", "")
             
-            topics_context += f"\n## {topic_name}\n{topic_summary}\n"
+            # For clusters with subclusters, we might have an empty summary due to our new approach
+            if topic_summary:
+                topics_context += f"\n## {topic_name}\n{topic_summary}\n"
+            else:
+                # Check if this topic has subclusters
+                subtopics = topic.get("sub_topics", [])
+                if subtopics:
+                    topics_context += f"\n## {topic_name}\nThis component has {len(subtopics)} subcomponents described below.\n"
+                else:
+                    # Fallback for topics with no summary and no subtopics
+                    topics_context += f"\n## {topic_name}\nA component of the system.\n"
             
-            # Add subtopics if any
+            # Add subtopics if any - always include all subcluster information
             subtopics = topic.get("sub_topics", [])
             for subtopic in subtopics:
                 subtopic_name = subtopic.get("sub_topic", "")
                 subtopic_summary = subtopic.get("summary", "")
                 
-                topics_context += f"\n### {subtopic_name}\n{subtopic_summary}\n"
+                # Only add if the subtopic has a summary
+                if subtopic_summary:
+                    topics_context += f"\n### {subtopic_name}\n{subtopic_summary}\n"
         
-        # Add repository description to the prompt context
-        repo_description_context = f"\nRepository Description:\n{repo_description}" if repo_description else ""
+        # Log warning if topics_context is empty
+        if not topics_context.strip():
+            logger.warning("No content available for overall documentation")
+            # Create a minimal fallback context
+            topics_context = "No detailed component information available. Please refer to the codebase directly."
         
-        # Update the prompt to include the repository description
+        # Create the prompt for final documentation
         prompt = f"""
         As a technical documentation expert, your task is to create comprehensive documentation for the {repo_name} codebase written in {repo_language}.
         
-        {repo_description_context}
+        Repository Description: {repo_description}
         
         Based on the following component summaries, create a well-structured technical documentation that:
         1. Provides a clear overview of the entire codebase and its purpose
-        2. Identifies 4-8 major high-level product capabilities or components (NOT more than 8)
-        3. Explains how each product capability solves specific user/customer needs
-        4. Describes relationships and interactions between these capabilities
+        2. Identifies the major high-level components (NOT more than 8)
+        3. Explains how each component serves specific user/customer needs
+        4. Describes relationships and interactions between these components
         5. Would help a new developer understand the value and architecture of the system
-        6. INCLUDES A SECTION TITLED "Questions Needing Clarification" with exactly 5 specific questions focused on how different components in the codebase tie together
-        
-        IMPORTANT GUIDELINES FOR IDENTIFYING TOPICS:
-        - Focus on PRODUCT CAPABILITIES rather than code organization
-        - Group related functionality into cohesive, value-oriented features
-        - Organize around what the software DOES for users, not how the code is structured
-        - Name topics based on their business purpose, not technical implementation
-        - Include 1-3 subtopics under each main topic to explain key technical components
-        - For each topic and subtopic, clearly list the relevant files
         
         DEDICATED COMPONENT INTERACTIONS SECTION:
-        You MUST include a prominent section titled "## Component Interactions and Integration Points" that provides:
+        Include a section titled "## Component Interactions and Integration Points" that provides:
         - A detailed explanation of how the major components work together
         - The data flow between different parts of the system
-        - API boundaries and interface points between components
         - Dependencies and coupling patterns between modules
         - Common integration patterns used throughout the codebase
-        - Sequence of operations for key processes that span multiple components
-        
-        For the "Questions Needing Clarification" section:
-        - FOCUS EXCLUSIVELY ON HOW COMPONENTS INTERACT AND INTEGRATE with each other
-        - Ask about data flow between components (how information passes between modules)
-        - Ask about coupling patterns and dependency management between components
-        - Ask about integration points and interfaces between major subsystems
-        - Ask about architectural boundaries and how they're enforced
-        - Ask about potential bottlenecks in component interactions
-        - These questions will be used for further interviews with codebase experts
-        
-        {existing_doc_context}
         
         Component Information:
         {topics_context}
@@ -350,9 +279,8 @@ def generate_final_summary(state: DocumentationState) -> DocumentationState:
         - A title
         - Introduction and overview
         - Architecture and design
-        - Component descriptions (as 4-8 main product capabilities with 1-3 subtopics each)
-        - Component Interactions and Integration Points (detailed section on how components work together)
-        - Questions Needing Clarification (with exactly 5 specific questions about component interactions and relationships)
+        - Component descriptions (as functional areas with their subtopics)
+        - Component Interactions and Integration Points section
         - Conclusion
         
         Use markdown formatting for better readability.
@@ -365,54 +293,7 @@ def generate_final_summary(state: DocumentationState) -> DocumentationState:
         # Update state
         state["final_summary"] = final_summary
         
-        # Extract questions for later use in the interview
-        try:
-            questions_section = extract_clarification_questions(final_summary)
-            if questions_section:
-                state["clarification_questions"] = questions_section
-                logger.info(f"Extracted clarification questions for interview: {len(questions_section)} questions")
-        except Exception as e:
-            logger.error(f"Error extracting clarification questions: {e}")
-            # Don't overwrite existing clarification questions if they exist
-            if "clarification_questions" not in state:
-                state["clarification_questions"] = []
-        
-        # Create topics structure for JSON export
-        topics_structure = []
-        
-        for topic in identified_topics:
-            topic_name = topic.get("topic", "")
-            topic_summary = topic.get("summary", "")
-            topic_files = topic.get("files", [])
-            
-            topic_entry = {
-                "name": topic_name,
-                "summary": topic_summary,
-                "files": topic_files,
-                "subtopics": []
-            }
-            
-            # Add subtopics if any
-            subtopics = topic.get("sub_topics", [])
-            for subtopic in subtopics:
-                subtopic_name = subtopic.get("sub_topic", "")
-                subtopic_summary = subtopic.get("summary", "")
-                subtopic_files = subtopic.get("files", [])
-                
-                subtopic_entry = {
-                    "name": subtopic_name,
-                    "summary": subtopic_summary,
-                    "files": subtopic_files
-                }
-                
-                topic_entry["subtopics"].append(subtopic_entry)
-            
-            topics_structure.append(topic_entry)
-        
-        # Update state with topics structure
-        state["topics_structure"] = topics_structure
-        
-        logger.info("Generated final summary with clarification questions")
+        logger.info("Generated final summary")
         
         return state
     except Exception as e:
@@ -421,43 +302,6 @@ def generate_final_summary(state: DocumentationState) -> DocumentationState:
         if "final_summary" not in state:
             state["final_summary"] = "Error generating summary."
         return state
-
-def extract_clarification_questions(final_summary):
-    """
-    Extract clarification questions from the final summary.
-    
-    Args:
-        final_summary: The final summary text
-        
-    Returns:
-        List of questions or empty list if none found
-    """
-    import re
-    
-    # Try different section title formats
-    patterns = [
-        r"#+\s*Questions\s+Needing\s+Clarification.*?\n(.*?)(?:#+|\Z)",
-        r"#+\s*Questions\s+for\s+Clarification.*?\n(.*?)(?:#+|\Z)",
-        r"#+\s*Questions.*?\n(.*?)(?:#+|\Z)",
-        r"Questions\s+Needing\s+Clarification:?.*?\n(.*?)(?:#+|\Z)"
-    ]
-    
-    for pattern in patterns:
-        match = re.search(pattern, final_summary, re.DOTALL)
-        if match:
-            questions_text = match.group(1).strip()
-            
-            # Extract numbered or bulleted questions
-            questions = []
-            for line in questions_text.split('\n'):
-                line = line.strip()
-                if re.match(r'^[\d\.\-\*]+\s+', line):  # Matches numbers, bullets, etc.
-                    questions.append(line)
-            
-            if questions:
-                return questions
-    
-    return []
 
 def generate_component_relationships(state: DocumentationState) -> DocumentationState:
     """
@@ -479,323 +323,377 @@ def generate_component_relationships(state: DocumentationState) -> Documentation
             if not identified_topics:
                 logger.warning("No identified topics for relationship generation")
                 state_with_driver["component_relationships"] = []
+                state_with_driver["component_relationships_text"] = ""
                 return state_with_driver
             
-            # Build a mapping of files to topics and subtopics
+            # Build a map of files to topics
             file_to_topic = {}
-            topic_index = {}
+            for topic in identified_topics:
+                topic_name = topic.get("topic", "")
+                files = topic.get("files", [])
+                
+                for file_path in files:
+                    file_to_topic[file_path] = topic_name
+                
+                # Also include files from subtopics
+                for subtopic in topic.get("sub_topics", []):
+                    subfiles = subtopic.get("files", [])
+                    for file_path in subfiles:
+                        file_to_topic[file_path] = topic_name
             
-            for i, topic in enumerate(identified_topics):
-                topic_name = topic.get("topic", f"Component {i+1}")
-                topic_files = topic.get("files", [])
-                
-                topic_index[topic_name] = {
-                    "index": i,
-                    "subtopics": {}
-                }
-                
-                # Map files to this topic
-                for file_path in topic_files:
-                    file_to_topic[file_path] = {
-                        "topic": topic_name,
-                        "subtopic": None
-                    }
-                
-                # Process subtopics
-                subtopics = topic.get("sub_topics", [])
-                for j, subtopic in enumerate(subtopics):
-                    subtopic_name = subtopic.get("sub_topic", f"Subcomponent {i+1}.{j+1}")
-                    subtopic_files = subtopic.get("files", [])
-                    
-                    topic_index[topic_name]["subtopics"][subtopic_name] = j
-                    
-                    # Map files to this subtopic
-                    for file_path in subtopic_files:
-                        file_to_topic[file_path] = {
-                            "topic": topic_name,
-                            "subtopic": subtopic_name
-                        }
-            
-            # Query for file dependencies
+            # Get file dependencies from Neo4j
             with driver.session() as session:
                 query = """
-                MATCH (m1:MODULE)-[:DEPENDS_ON]->(m2:MODULE)
-                RETURN m1.file_path AS source, m2.file_path AS target
+                MATCH (source:MODULE)-[r:DEPENDS_ON]->(target:MODULE)
+                RETURN source.file_path AS source_file, target.file_path AS target_file, 
+                       count(r) AS weight
                 """
                 result = session.run(query)
                 
-                dependencies = []
+                # Build component relationships
+                component_relationships = []
                 for record in result:
-                    dependencies.append({
-                        "source": record["source"],
-                        "target": record["target"]
-                    })
+                    source_file = record["source_file"]
+                    target_file = record["target_file"]
+                    weight = record["weight"]
+                    
+                    # Map files to topics
+                    source_topic = file_to_topic.get(source_file)
+                    target_topic = file_to_topic.get(target_file)
+                    
+                    # Only include relationships between different topics
+                    if source_topic and target_topic and source_topic != target_topic:
+                        component_relationships.append({
+                            "source": source_topic,
+                            "target": target_topic,
+                            "weight": weight
+                        })
             
-            # Convert file dependencies to component relationships
-            component_relationships = []
-            
-            for dep in dependencies:
-                source_file = dep["source"]
-                target_file = dep["target"]
+            # Aggregate relationships between the same topics
+            aggregated_relationships = {}
+            for rel in component_relationships:
+                source = rel["source"]
+                target = rel["target"]
+                weight = rel["weight"]
                 
-                source_mapping = file_to_topic.get(source_file)
-                target_mapping = file_to_topic.get(target_file)
-                
-                if source_mapping and target_mapping:
-                    source_topic = source_mapping["topic"]
-                    source_subtopic = source_mapping["subtopic"]
-                    
-                    target_topic = target_mapping["topic"]
-                    target_subtopic = target_mapping["subtopic"]
-                    
-                    # Skip self-dependencies
-                    if source_topic == target_topic and source_subtopic == target_subtopic:
-                        continue
-                    
-                    # Create relationship entry
-                    relationship = {
-                        "source": {
-                            "topic": source_topic,
-                            "subtopic": source_subtopic,
-                            "topic_index": topic_index[source_topic]["index"]
-                        },
-                        "target": {
-                            "topic": target_topic,
-                            "subtopic": target_subtopic,
-                            "topic_index": topic_index[target_topic]["index"]
-                        }
+                key = f"{source}:{target}"
+                if key in aggregated_relationships:
+                    aggregated_relationships[key]["weight"] += weight
+                else:
+                    aggregated_relationships[key] = {
+                        "source": source,
+                        "target": target,
+                        "weight": weight
                     }
-                    
-                    if source_subtopic:
-                        relationship["source"]["subtopic_index"] = topic_index[source_topic]["subtopics"][source_subtopic]
-                    
-                    if target_subtopic:
-                        relationship["target"]["subtopic_index"] = topic_index[target_topic]["subtopics"][target_subtopic]
-                    
-                    component_relationships.append(relationship)
+            
+            # Convert to list and sort by weight
+            final_relationships = list(aggregated_relationships.values())
+            final_relationships.sort(key=lambda x: x["weight"], reverse=True)
+            
+            # Generate text description of component relationships
+            relationships_text = ""
+            if final_relationships:
+                relationships_text = "## Component Relationships\n\n"
+                relationships_text += "The following component relationships have been identified based on code dependencies:\n\n"
+                
+                for rel in final_relationships[:10]:  # Limit to top 10 relationships
+                    source = rel["source"]
+                    target = rel["target"]
+                    weight = rel["weight"]
+                    relationships_text += f"- **{source}** depends on **{target}** (weight: {weight})\n"
             
             # Update state
-            state_with_driver["component_relationships"] = component_relationships
+            state_with_driver["component_relationships"] = final_relationships
+            state_with_driver["component_relationships_text"] = relationships_text
             
-            logger.info(f"Generated {len(component_relationships)} component relationships")
+            logger.info(f"Generated {len(final_relationships)} component relationships")
             
             return state_with_driver
         except Exception as e:
             logger.error(f"Error generating component relationships: {e}")
             state_with_driver["component_relationships"] = []
+            state_with_driver["component_relationships_text"] = ""
             return state_with_driver
     
-    # Execute with Neo4j driver
     return with_neo4j_driver(state, _generate_component_relationships)
 
 def enhance_markdown_with_relationships(state: DocumentationState) -> DocumentationState:
     """
-    Enhance the Markdown documentation with component relationship information.
+    Enhance the markdown with component relationships.
     
     Args:
         state: The current documentation state
         
     Returns:
-        Updated state with enhanced documentation
+        Updated state with enhanced markdown
     """
-    logger.info("Enhancing documentation with relationship information")
-    
     try:
+        # Get the final summary and component relationships
         final_summary = state.get("final_summary", "")
-        component_relationships = state.get("component_relationships", [])
+        component_relationships_text = state.get("component_relationships_text", "")
         
-        if not component_relationships:
-            logger.warning("No component relationships to enhance documentation with")
+        if not final_summary:
+            logger.warning("No final summary to enhance")
             return state
         
-        # Get the LLM
-        llm = state.get("llm")
-        
-        # Create a summary of component relationships
-        relationship_summary = "Component Relationships:\n"
-        
-        for rel in component_relationships:
-            source = rel["source"]
-            target = rel["target"]
+        # Determine if we should add relationships
+        if component_relationships_text:
+            # Check if a Component Interactions section already exists
+            interactions_section_present = "## Component Interactions" in final_summary
             
-            source_desc = source["topic"]
-            if source.get("subtopic"):
-                source_desc += f" / {source['subtopic']}"
-                
-            target_desc = target["topic"]
-            if target.get("subtopic"):
-                target_desc += f" / {target['subtopic']}"
-                
-            relationship_summary += f"- {source_desc} → {target_desc}\n"
-        
-        # Create the enhancement prompt
-        prompt = f"""
-        You have a codebase documentation and additional information about component relationships.
-        
-        Enhance the documentation to include these component relationships in a way that:
-        1. Maintains the existing structure and information
-        2. Adds a relationships section or enhances the architecture section
-        3. Describes how components interact with each other
-        4. Makes the documentation more useful for understanding the codebase
-        
-        Original Documentation:
-        {final_summary}
-        
-        {relationship_summary}
-        
-        Please provide the enhanced documentation in markdown format.
-        """
-        
-        # Generate the enhanced documentation
-        response = llm.invoke(prompt)
-        enhanced_summary = response.content
+            if interactions_section_present:
+                # Try to find where to insert the relationships
+                if "## Conclusion" in final_summary:
+                    # Insert before conclusion
+                    enhanced_markdown = final_summary.replace("## Conclusion", f"{component_relationships_text}\n\n## Conclusion")
+                else:
+                    # Append to the end
+                    enhanced_markdown = f"{final_summary}\n\n{component_relationships_text}"
+            else:
+                # Append to the end
+                enhanced_markdown = f"{final_summary}\n\n{component_relationships_text}"
+        else:
+            # No relationships to add
+            enhanced_markdown = final_summary
         
         # Update state
-        state["enhanced_summary"] = enhanced_summary
+        state["enhanced_markdown"] = enhanced_markdown
         
-        logger.info("Enhanced documentation with relationship information")
+        logger.info("Enhanced markdown with component relationships")
         
         return state
     except Exception as e:
-        logger.error(f"Error enhancing documentation: {e}")
-        state["enhanced_summary"] = state.get("final_summary", "")
+        logger.error(f"Error enhancing markdown with relationships: {e}")
+        # Use the final summary as a fallback
+        state["enhanced_markdown"] = state.get("final_summary", "")
         return state
 
 def store_summary(state: DocumentationState) -> DocumentationState:
     """
-    Store the final summary and generated data to the filesystem.
+    Store the summary in Neo4j and locally as JSON.
     
     Args:
         state: The current documentation state
         
     Returns:
-        Updated state with file paths
+        Updated state after storing the summary
     """
-    logger.info("Storing summary and generated data")
-    
     try:
-        output_dir = state.get("output_dir", "output")
-        repo_info = state.get("repo_info", {})
-        repo_name = repo_info.get("name", "unknown_repo")
+        # Create Neo4j driver
+        neo4j_uri = state.get("neo4j_uri")
+        neo4j_user = state.get("neo4j_username")
+        neo4j_password = state.get("neo4j_password")
         
-        # Create output directory if it doesn't exist
-        os.makedirs(output_dir, exist_ok=True)
+        driver = None
+        try:
+            driver = GraphDatabase.driver(neo4j_uri, auth=(neo4j_user, neo4j_password))
+        except Exception as e:
+            logger.error(f"Error creating Neo4j driver: {e}")
         
-        # Store topics structure as JSON
-        topics_structure = state.get("topics_structure", [])
-        topics_file_path = os.path.join(output_dir, f"{repo_name}_topics.json")
-        
-        with open(topics_file_path, "w") as f:
-            json.dump(topics_structure, f, indent=2)
-        
-        # Store final summary as Markdown
-        final_summary = state.get("final_summary", "")
-        summary_file_path = os.path.join(output_dir, f"{repo_name}_summary.md")
-        
-        with open(summary_file_path, "w") as f:
-            f.write(final_summary)
-        
-        # Store enhanced summary as Markdown if available
-        enhanced_summary = state.get("enhanced_summary")
-        if enhanced_summary:
-            enhanced_file_path = os.path.join(output_dir, f"{repo_name}_enhanced_summary.md")
+        if driver:
+            try:
+                # Get values from state
+                final_summary_text = state.get("final_summary", "")
+                enhanced_markdown = state.get("enhanced_markdown", "")
+                
+                # Store in Neo4j
+                with driver.session() as session:
+                    query = """
+                    MATCH (r:REPOSITORY)
+                    SET r.high_level_documentation = $doc
+                    RETURN r
+                    """
+                    session.run(query, {"doc": enhanced_markdown or final_summary_text})
+                    logger.info("Stored summary in Neo4j")
+            except Exception as e:
+                logger.error(f"Error storing summary in Neo4j: {e}")
+            finally:
+                driver.close()
+
+        # Store locally as JSON
+        try:
+            # Ensure output directory exists
+            os.makedirs("outputs", exist_ok=True)
             
-            with open(enhanced_file_path, "w") as f:
-                f.write(enhanced_summary)
-        
-        # Update state with file paths
-        state["topics_file_path"] = topics_file_path
-        state["summary_file_path"] = summary_file_path
-        
-        if enhanced_summary:
-            state["enhanced_file_path"] = enhanced_file_path
-        
-        logger.info(f"Stored summary to {summary_file_path} and topics to {topics_file_path}")
-        
-        return state
+            # Get values from state
+            markdown = state.get("enhanced_markdown", state.get("final_summary", ""))
+            timestamp = state.get("timestamp", "")
+            component_text = state.get("component_relationships_text", "")
+            repo_info = state.get("repo_info", {})
+            
+            with open("outputs/high_level_summary.json", "w") as f:
+                json.dump({
+                    "markdown": markdown,
+                    "timestamp": timestamp,
+                    "component_relationships_text": component_text,
+                    "repo_info": repo_info
+                }, f, indent=2)
+                logger.info("Stored summary locally as JSON")
+        except Exception as e:
+            logger.error(f"Error storing summary locally: {e}")
+    
     except Exception as e:
-        logger.error(f"Error storing summary: {e}")
-        return state
+        logger.error(f"Unexpected error in store_summary: {e}", exc_info=True)
+        
+    # Always return the state, even if there were errors
+    return state
 
 def upload_summary_to_s3(state: DocumentationState) -> DocumentationState:
     """
-    Upload summary files to S3 if S3 bucket is configured.
+    Upload the summary to S3.
     
     Args:
         state: The current documentation state
         
     Returns:
-        Updated state with upload information
+        Updated state after uploading the summary
     """
-    logger.info("Checking if upload to S3 is requested")
-    
     try:
-        s3_bucket = state.get("s3_bucket")
+        import boto3
         
-        # Also check environment variable if not in state
-        if not s3_bucket:
-            s3_bucket = os.getenv("S3_BUCKET_NAME")
+        # Get documentation markdown content
+        markdown = state.get("enhanced_markdown", state.get("final_summary", ""))
         
-        if not s3_bucket:
-            logger.info("No S3 bucket configured, skipping upload")
+        if not markdown:
+            logger.warning("No markdown content to upload to S3")
             return state
         
-        logger.info(f"Uploading summary files to S3 bucket: {s3_bucket}")
+        # Get repository information
+        repo_owner = os.getenv("REPO_OWNER", "")
+        repo_name = os.getenv("REPO_NAME", "")
+        cognito_user_id = os.getenv("COGNITO_USER_ID", "")
         
-        # Import boto3 only when needed
-        try:
-            import boto3
-        except ImportError:
-            logger.error("boto3 not installed, cannot upload to S3")
+        if not all([repo_owner, repo_name, cognito_user_id]):
+            logger.warning("Missing repository information for S3 upload")
             return state
         
-        # Get file paths
-        topics_file_path = state.get("topics_file_path")
-        summary_file_path = state.get("summary_file_path")
-        enhanced_file_path = state.get("enhanced_file_path")
+        # Create S3 client
+        s3_client = boto3.client('s3')
+        bucket = os.getenv("S3_BUCKET_NAME", "")
         
-        # Get S3 key prefix
-        repo_info = state.get("repo_info", {})
-        repo_name = repo_info.get("name", "unknown_repo")
-        s3_key_prefix = f"{repo_name}/"
+        if not bucket:
+            logger.warning("S3_BUCKET_NAME not set, cannot upload documentation")
+            return state
         
-        # Initialize S3 client
-        s3_client = boto3.client("s3")
+        # Create MDC content with additional documentation info
+        mdc_content = f"""---
+description: High-level documentation for the codebase
+globs: 
+alwaysApply: true
+---
+
+{markdown}
+"""
         
-        # Upload topics JSON
-        if topics_file_path:
-            topics_key = s3_key_prefix + os.path.basename(topics_file_path)
-            s3_client.upload_file(topics_file_path, s3_bucket, topics_key)
-            logger.info(f"Uploaded topics JSON to s3://{s3_bucket}/{topics_key}")
+        # Paths for MDC and MD files
+        mdc_path = f"{cognito_user_id}/{repo_owner}/{repo_name}/.cursor/rules/overall/overall_documentation.mdc"
+        md_path = f"{cognito_user_id}/{repo_owner}/{repo_name}/.human/rules/overall/overall_documentation.md"
+        
+        # Upload MDC file
+        s3_client.put_object(
+            Bucket=bucket,
+            Key=mdc_path,
+            Body=mdc_content.encode('utf-8'),
+            ContentType="text/markdown"
+        )
+        logger.info(f"Uploaded overall documentation in MDC format to S3: {mdc_path}")
+        
+        # Upload MD file for humans
+        s3_client.put_object(
+            Bucket=bucket,
+            Key=md_path,
+            Body=markdown.encode('utf-8'),
+            ContentType="text/markdown"
+        )
+        logger.info(f"Uploaded overall documentation in MD format to S3: {md_path}")
+        
+        # Save the component relationships separately if available
+        component_interactions = state.get("component_relationships_text", "")
+        if component_interactions and len(component_interactions) > 100:
+            interactions_path = f"{cognito_user_id}/{repo_owner}/{repo_name}/.cursor/rules/overall/component_interactions.mdc"
             
-            # Update state with S3 key
-            state["s3_topics_key"] = topics_key
-        
-        # Upload summary Markdown
-        if summary_file_path:
-            summary_key = s3_key_prefix + os.path.basename(summary_file_path)
-            s3_client.upload_file(summary_file_path, s3_bucket, summary_key)
-            logger.info(f"Uploaded summary Markdown to s3://{s3_bucket}/{summary_key}")
+            # Add a custom header for component interactions
+            interactions_content = f"""---
+description: Component interactions and integration details
+globs: 
+alwaysApply: true
+---
+
+# Component Interactions and Integration Points
+
+{component_interactions}
+"""
+            s3_client.put_object(
+                Bucket=bucket,
+                Key=interactions_path,
+                Body=interactions_content.encode('utf-8'),
+                ContentType="text/markdown"
+            )
+            logger.info(f"Uploaded component interactions to S3: {interactions_path}")
             
-            # Update state with S3 key
-            state["s3_summary_key"] = summary_key
-        
-        # Upload enhanced summary Markdown if available
-        if enhanced_file_path:
-            enhanced_key = s3_key_prefix + os.path.basename(enhanced_file_path)
-            s3_client.upload_file(enhanced_file_path, s3_bucket, enhanced_key)
-            logger.info(f"Uploaded enhanced summary Markdown to s3://{s3_bucket}/{enhanced_key}")
+        # Create structured summary for JSON
+        topics_structure = []
+        for topic in state.get("identified_topics", []):
+            topic_name = topic.get("topic", "")
+            topic_summary = topic.get("summary", "")
+            topic_files = topic.get("files", [])
             
-            # Update state with S3 key
-            state["s3_enhanced_key"] = enhanced_key
+            topic_entry = {
+                "name": topic_name,
+                "summary": topic_summary,
+                "files": topic_files,
+                "subtopics": []
+            }
+            
+            # Add subtopics
+            subtopics = topic.get("sub_topics", [])
+            for subtopic in subtopics:
+                subtopic_name = subtopic.get("sub_topic", "")
+                subtopic_summary = subtopic.get("summary", "")
+                subtopic_files = subtopic.get("files", [])
+                
+                subtopic_entry = {
+                    "name": subtopic_name,
+                    "summary": subtopic_summary,
+                    "files": subtopic_files
+                }
+                
+                topic_entry["subtopics"].append(subtopic_entry)
+            
+            topics_structure.append(topic_entry)
+            
+        # Create structured summary
+        repo_description = state.get("repo_description", os.getenv("REPO_DESCRIPTION", ""))
+        structured_summary = {
+            "codebase_documentation": {
+                "overall_summary": markdown,
+                "topics": state.get("identified_topics", []),
+                "component_interactions": component_interactions
+            },
+            "metadata": {
+                "repository": {
+                    "name": repo_name,
+                    "owner": repo_owner,
+                    "description": repo_description
+                },
+                "generated_at": state.get("timestamp", "")
+            }
+        }
         
-        logger.info("S3 upload complete")
+        # Save structured summary to state
+        state["structured_summary"] = structured_summary
+        
+        # Upload structured summary as JSON
+        json_path = f"{cognito_user_id}/{repo_owner}/{repo_name}/overall/nested_topics_summary.json"
+        s3_client.put_object(
+            Bucket=bucket,
+            Key=json_path,
+            Body=json.dumps(structured_summary, indent=2).encode("utf-8"),
+            ContentType="application/json"
+        )
+        logger.info(f"Uploaded structured summary to S3: {json_path}")
         
         return state
     except Exception as e:
-        logger.error(f"Error uploading to S3: {e}")
-        # Important - return the state even on error to ensure state is preserved
-        return state
-
-# Add to the state initialization code
-state["s3_bucket"] = os.getenv("S3_BUCKET_NAME") 
+        logger.error(f"Error uploading summary to S3: {e}")
+        return state 
