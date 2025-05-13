@@ -667,7 +667,7 @@ alwaysApply: true
         structured_summary = {
             "codebase_documentation": {
                 "overall_summary": markdown,
-                "topics": state.get("identified_topics", []),
+                "topics": topics_structure,
                 "component_interactions": component_interactions
             },
             "metadata": {
