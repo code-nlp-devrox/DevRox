@@ -21,6 +21,8 @@ from github import Github
 from github.GithubException import GithubException
 from github.ContentFile import ContentFile
 from neo4j import GraphDatabase
+# Consolidated helper for robust connection handling
+from codegraph.kg_gen_workflow.neo4j_utils import get_neo4j_driver
 
 # Import schema from config - use direct import to avoid potential circular imports
 JS_TS_SCHEMA_INFO = """
@@ -606,7 +608,10 @@ class JsCodebaseIndexer:
                  user: str = "neo4j",
                  password: str = "password",
                  project_root: Optional[str] = None):
-        self.driver = GraphDatabase.driver(uri, auth=(user, password))
+        # Establish Neo4j connection via shared helper (routing → bolt → bolt+ssc fallback)
+        self.driver = get_neo4j_driver(uri, user, password)
+        if self.driver is None:
+            raise RuntimeError("Unable to establish Neo4j connection – check credentials and network reachability.")
         self.project_root = project_root if project_root else ""
         
         # Set up TypeScript parser

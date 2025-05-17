@@ -1,0 +1,249 @@
+---
+description: High-level documentation for the codebase
+globs: 
+alwaysApply: true
+---
+
+## Documentation Resources Guide
+
+This codebase has documentation at multiple levels. You should proactively use this documentation whenever working with code in this repository:
+
+### File-Level Documentation
+Whenever working with or explaining specific files, ALWAYS check the file documentation at:
+`.cursor/rules/module/{file_path}.mdc`
+
+Use this documentation for:
+- Understanding any file you're modifying or explaining
+- Implementing changes to existing files
+- Creating new files that interact with existing ones
+- Answering questions about implementation details
+- Checking code patterns and conventions
+
+### Component-Level Documentation
+Whenever working with features or functional areas, ALWAYS check the component documentation at:
+`.cursor/rules/component/{topic_name}/{subtopic_name}.mdc`
+
+Use this documentation for:
+- Understanding how components work together
+- Implementing features that span multiple files
+- Ensuring architectural consistency
+- Preserving existing patterns and requirements
+- Answering questions about functionality or features
+
+Do not wait for users to specifically ask about documentation. Proactively use these resources for ANY task involving code in this repository to ensure accurate and consistent responses.
+
+### Component Relationships
+Refer to the Component Relationships section in this documentation to understand how different parts of the codebase interact with each other. This textual representation shows dependencies, data flow, and functional relationships between components.
+
+### Documentation Maintenance
+When you make significant changes to code, you MUST suggest updating the corresponding documentation:
+
+1. If you modify a file's purpose, structure, or API, suggest updates to its file-level documentation
+2. If you change component behavior, architecture, or interactions, suggest updates to component-level documentation
+3. When suggesting documentation updates, identify:
+   - Which documentation file needs updating
+   - What specific sections need to be changed
+   - What information should be added or modified
+
+Keeping documentation synchronized with code is critical for maintaining long-term code quality and developer understanding.
+
+---
+
+
+# DevRox Codebase Documentation
+
+## Introduction and Overview
+
+**DevRox** is an advanced, Python-based platform designed to automate, analyze, and document codebases using state-of-the-art AI, knowledge graphs, and serverless infrastructure. Its core mission is to transform raw source code into actionable knowledge, enabling natural language interaction, intelligent search, and automated documentation. DevRox empowers developers, architects, and stakeholders to understand, navigate, and maintain complex codebases with unprecedented efficiency.
+
+The platform combines an AI-powered chatbot and query engine, automated multi-stage documentation workflows, semantic codebase indexing, and robust infrastructure management. By leveraging large language models (LLMs), graph databases, and containerized/serverless deployment, DevRox accelerates developer onboarding, improves code quality, and supports scalable, secure operations across diverse environments.
+
+---
+
+## Product Architecture
+
+DevRox is architected as a modular, extensible system with the following high-level components:
+
+- **AI-Powered Chatbot & Query Engine:** Provides natural language access to codebase knowledge via multi-modal search and LLM reasoning.
+- **Automated Documentation Workflows:** Orchestrates multi-stage, topicwise documentation generation using knowledge graphs and LLMs.
+- **Knowledge Graph Generation & Retrieval:** Extracts, models, and queries codebase structure and dependencies in Neo4j.
+- **Semantic Indexing & Organization:** Embeds and clusters code/documents for intelligent search and navigation.
+- **LLM Utility Layer:** Abstracts access to multiple LLM providers for translation, code analysis, and summarization.
+- **Serverless & Container Infrastructure:** Automates Lambda Layer builds, dependency management, and containerized workflow execution.
+- **Configuration & Observability:** Centralizes environment settings and provides unified logging for operational transparency.
+
+Each component is designed for interoperability, scalability, and ease of integration, supporting both cloud-native and on-premise deployments.
+
+---
+
+## Product Feature Descriptions
+
+### 1. AI-Powered Codebase Chatbot and Query Engine
+
+**Purpose:**  
+Enables users to interact with codebases using natural language, providing context-aware answers about code structure, dependencies, and documentation.
+
+**Key Sub-Features:**
+- **Chatbot Backend Job Processing:**  
+  Handles asynchronous chatbot queries, manages job lifecycle, error handling, and persists results in DynamoDB for reliability and scalability.
+- **Chatbot Interactive CLI Interface:**  
+  Offers a user-friendly command-line interface for direct interaction, exploration, and testing of the chatbot.
+- **Multi-Modal Search and LLM Reasoning Engine:**  
+  Combines graph, vector, and keyword search with LLM-based synthesis to deliver precise, context-rich responses.
+
+**Value:**  
+Accelerates codebase understanding, supports onboarding, and democratizes access to code knowledge for both technical and non-technical users.
+
+---
+
+### 2. Automated Multi-Stage Codebase Documentation
+
+**Purpose:**  
+Transforms raw code into comprehensive, multi-layered documentation artifacts using knowledge graphs, LLMs, and modular workflows.
+
+**Key Sub-Features:**
+- **High-Level and Topicwise Documentation Workflows:**  
+  Orchestrates modular workflows to generate architectural summaries, cluster code components, and conduct in-depth topic interviews.
+- **Workflow Reliability and Neo4j Driver Management:**  
+  Ensures safe, fault-tolerant handling of Neo4j drivers and workflow state.
+- **Containerized Documentation Workflow Execution:**  
+  Provides reproducible, isolated environments for consistent workflow execution across platforms.
+
+**Value:**  
+Reduces manual documentation effort, keeps documentation up-to-date, and improves codebase comprehension for teams and stakeholders.
+
+---
+
+### 3. Codebase Knowledge Graph Generation and Retrieval
+
+**Purpose:**  
+Builds and queries detailed knowledge graphs representing code structure, dependencies, and metadata for advanced analysis and visualization.
+
+**Key Sub-Features:**
+- **Configuration and LLM Integration for Code Analysis:**  
+  Centralizes environment and schema configuration, and abstracts LLM client integration for multi-language analysis.
+- **JavaScript/TypeScript Knowledge Graph Generation:**  
+  Extracts and models JS/TS codebase entities from GitHub into Neo4j, enabling semantic analysis without local cloning.
+
+**Value:**  
+Enables deep, cross-language code analysis, supports advanced search, and underpins documentation and chatbot features.
+
+---
+
+### 4. Semantic Codebase Indexing and Organization
+
+**Purpose:**  
+Transforms code and documentation into semantic vector embeddings and organizes files using graph-based clustering for intelligent search and navigation.
+
+**Value:**  
+Supports high-quality, context-aware search, summarization, and navigation, making large codebases more accessible and manageable.
+
+---
+
+### 5. Large Language Model (LLM) Utility and Demonstration
+
+**Purpose:**  
+Provides a provider-agnostic interface for leveraging multiple LLMs for translation, code analysis, and rapid AI prototyping.
+
+**Value:**  
+Enables flexible, extensible AI integration, reduces vendor lock-in, and accelerates the adoption of AI-powered features.
+
+---
+
+### 6. Serverless Infrastructure and Dependency Management
+
+**Purpose:**  
+Automates the packaging, validation, and deployment of AWS Lambda Layers, supporting multi-runtime environments and consistent serverless development.
+
+**Key Sub-Features:**
+- **Lambda Layer Build Automation:**  
+  Automates creation of Lambda Layers with Python and Node.js/TypeScript dependencies.
+- **Lambda Layer Validation and Testing:**  
+  Provides automated diagnostics to verify runtime environments before production use.
+- **Centralized Python Dependency Management:**  
+  Manages third-party Python packages for scalable, consistent Lambda deployments.
+
+**Value:**  
+Reduces deployment times, ensures runtime consistency, and supports rapid, reliable serverless development.
+
+---
+
+### 7. Configuration and Operational Management
+
+**Purpose:**  
+Centralizes environment-specific settings, credentials, and operational flags for secure, flexible, and environment-agnostic deployment.
+
+**Value:**  
+Enables secure, modular, and scalable operation across multiple environments, supporting best practices in configuration management.
+
+---
+
+### 8. Logging and Observability
+
+**Purpose:**  
+Provides a unified, configurable logging utility for consistent, structured log output across the system.
+
+**Value:**  
+Supports effective monitoring, debugging, and operational transparency, enhancing system reliability and maintainability.
+
+---
+
+## Feature Interactions
+
+The following outlines how DevRox’s features work together, the data flow between them, and key integration points:
+
+- **AI-Powered Chatbot & Query Engine ↔ Knowledge Graph Generation & Retrieval**
+  • The chatbot queries the knowledge graph to retrieve code structure, dependencies, and metadata, enabling context-aware responses.
+  • Updates or insights generated by the chatbot can be persisted back to the knowledge graph for future reference.
+
+- **AI-Powered Chatbot & Query Engine ↔ Semantic Codebase Indexing**
+  • The chatbot leverages semantic vector indexes to perform similarity search and retrieve relevant code/documentation snippets.
+  • Vector embeddings are used to enhance the chatbot’s ability to answer nuanced, context-rich questions.
+
+- **Automated Documentation Workflows ↔ Knowledge Graph Generation & Retrieval**
+  • Documentation workflows extract architectural and dependency information from the knowledge graph to generate accurate, up-to-date documentation.
+  • New documentation artifacts and summaries can be linked back into the knowledge graph for holistic codebase understanding.
+
+- **Automated Documentation Workflows ↔ LLM Utility Layer**
+  • Workflows invoke LLMs for code summarization, topic interviews, and natural language generation, using the LLM utility layer for provider-agnostic access.
+  • LLM outputs are integrated into documentation artifacts and chatbot responses.
+
+- **Serverless Infrastructure & Dependency Management ↔ All AI/Workflow Features**
+  • Lambda Layers provide the runtime environment and dependencies for chatbot processing, documentation workflows, and knowledge graph operations.
+  • Automated validation ensures that all serverless features have the required Python/Node.js/TypeScript environments.
+
+- **Configuration & Operational Management ↔ All Features**
+  • Centralized `.env` configuration is loaded by all major components (chatbot, workflows, knowledge graph, LLMs) to manage credentials, endpoints, and operational flags.
+  • Enables secure, environment-agnostic deployment and operation.
+
+- **Logging & Observability ↔ All Features**
+  • Unified logger is imported and used across all modules, ensuring consistent, structured logging for monitoring, debugging, and auditability.
+
+- **Containerized Documentation Workflow Execution ↔ Automated Documentation Workflows**
+  • Documentation workflows are executed in containerized environments for reproducibility and consistent deployment across local and cloud platforms.
+
+- **Container Build Optimization & Security ↔ All Containerized Features**
+  • `.dockerignore` ensures that only necessary files are included in Docker images, improving build efficiency and security for all containerized workflows.
+
+---
+
+## Open Questions
+
+• What are the primary user personas and their most common use cases for the AI-powered chatbot and documentation features?  
+• How frequently are codebases expected to change, and what is the desired latency for documentation and knowledge graph updates?  
+• What are the scalability requirements for chatbot query throughput and documentation workflow execution in production environments?  
+• Are there specific compliance, security, or data residency requirements for storing codebase metadata and documentation artifacts?  
+• How are LLM provider costs and rate limits managed, especially when running large-scale documentation or chatbot workloads?  
+• What is the expected integration path with CI/CD pipelines or external developer tools (e.g., GitHub, IDE plugins)?  
+• How is user authentication and authorization handled for accessing chatbot, documentation, and knowledge graph features?  
+• What are the fallback or error-handling strategies if an LLM provider or Neo4j instance becomes unavailable?  
+• How are custom codebase schemas, languages, or frameworks supported and extended within the knowledge graph and documentation workflows?  
+• What are the performance and accuracy benchmarks for semantic search and LLM-generated documentation, and how are they validated?
+
+---
+
+## Conclusion
+
+DevRox delivers a comprehensive, AI-driven solution for codebase analysis, documentation, and interaction. By integrating advanced chatbot capabilities, automated documentation workflows, semantic indexing, and robust infrastructure management, it transforms the way teams understand and maintain complex software systems. Its modular architecture, provider-agnostic AI integration, and focus on operational excellence make it a powerful platform for organizations seeking to accelerate development, improve code quality, and foster knowledge sharing at scale.
+
+For new developers, understanding the interplay between the chatbot, documentation workflows, knowledge graph, and infrastructure components is key to leveraging and extending the platform. This documentation provides a roadmap for navigating the codebase, understanding its business value, and identifying areas for further exploration and enhancement.

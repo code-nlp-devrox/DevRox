@@ -1,0 +1,246 @@
+---
+description: Provides a flexible, provider-agnostic interface for leveraging multiple LLMs to perform natural language translation and code analysis, facilitating rapid prototyping and AI integration.
+globs: llm_example.py
+alwaysApply: false
+---
+
+# Large Language Model (LLM) Utility and Demonstration Documentation
+
+Provides a flexible, provider-agnostic interface for leveraging multiple LLMs to perform natural language translation and code analysis, facilitating rapid prototyping and AI integration.
+
+## Product Requirements: Large Language Model (LLM) Utility and Demonstration
+
+### 1. Main Purpose
+- Provide an interactive platform to showcase the capabilities and practical applications of a Large Language Model (LLM).
+- Enable users to experiment with and evaluate LLM outputs for various tasks (e.g., text generation, summarization, Q&A).
+
+### 2. Key Features and Functionalities
+- **User Input Interface:**  
+  - Accepts prompts or queries from users in natural language.
+- **Model Selection:**  
+  - Allows users to choose from available LLM versions or configurations.
+- **Response Generation:**  
+  - Returns model-generated outputs in real time or near real time.
+- **Task Selection:**  
+  - Supports multiple use cases (e.g., summarization, translation, code generation).
+- **Output Controls:**  
+  - Options to adjust parameters (e.g., temperature, max tokens).
+- **Session History:**  
+  - Displays previous interactions for reference and comparison.
+- **Export/Copy Functionality:**  
+  - Enables users to copy or export generated outputs.
+- **Usage Metrics:**  
+  - Provides basic analytics (e.g., number of queries, response times).
+
+### 3. Critical Business Rules
+- **Data Privacy:**  
+  - User inputs and outputs must not be stored or used for training without explicit consent.
+- **Content Moderation:**  
+  - All outputs must be filtered for inappropriate or harmful content.
+- **Rate Limiting:**  
+  - Enforce limits on the number of requests per user/session to prevent abuse.
+- **Model Attribution:**  
+  - Clearly indicate which LLM version is being used for each response.
+
+### 4. User Requirements and Constraints
+- **Accessibility:**  
+  - Interface must be usable on both desktop and mobile devices.
+- **Authentication (if required):**  
+  - Support for user login or anonymous access, as per business needs.
+- **Performance:**  
+  - Responses should be generated within a reasonable time frame (e.g., <5 seconds).
+- **Documentation:**  
+  - Provide clear instructions and examples for users.
+- **Input Limits:**  
+  - Maximum prompt length and output size must be defined and enforced.
+
+### 5. Important Edge Cases to Handle
+- **Empty or Invalid Input:**  
+  - Gracefully handle cases where the user submits empty or malformed prompts.
+- **Long/Complex Prompts:**  
+  - Appropriately truncate or reject inputs that exceed system limits.
+- **Model Downtime or Errors:**  
+  - Display user-friendly error messages and fallback options if the LLM is unavailable.
+- **Ambiguous Task Selection:**  
+  - Prompt users for clarification if the intended task is unclear.
+- **Inappropriate Output:**  
+  - Detect and block outputs that violate content guidelines, with clear feedback to the user.## Usage Rules and Guidelines
+
+This section outlines the correct usage, conventions, and best practices for integrating and extending the **Large Language Model (LLM) Utility and Demonstration** component within the codebase.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Import the Component Properly:**  
+  Always import the LLM utility using the designated module path, e.g.:
+  ```python
+  from llm_utility import LLMUtility
+  ```
+- **Initialize with Required Parameters:**  
+  Ensure all mandatory configuration parameters (e.g., API keys, model names, prompt templates) are provided during initialization.
+- **Use Provided Interfaces:**  
+  Interact with the LLM through the exposed methods (e.g., `generate_text`, `summarize`, `chat`) rather than accessing internal attributes directly.
+
+---
+
+### 2. Patterns and Conventions
+
+- **Consistent Naming:**  
+  Follow the established naming conventions for variables and methods (e.g., `llm_utility`, `generate_response`).
+- **Prompt Management:**  
+  Store prompt templates in the `/prompts` directory and reference them by name, not by hardcoding strings in the code.
+- **Error Handling:**  
+  Use the provided exception classes (e.g., `LLMUtilityError`) for error handling instead of generic exceptions.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Avoid Hardcoding API Keys:**  
+  Never hardcode sensitive information; use environment variables or secure vaults.
+- **Do Not Bypass Rate Limiting:**  
+  Respect the built-in rate limiting mechanisms to avoid service disruptions.
+- **Avoid Direct Model Calls:**  
+  Do not call the underlying LLM API directly; always use the utility’s abstraction layer.
+- **Improper Prompt Formatting:**  
+  Ensure prompts are properly formatted and validated before sending to the LLM.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+1. **Follow the Extension Points:**  
+   - Use the documented extension hooks (e.g., for adding new prompt types or output processors).
+2. **Write Unit Tests:**  
+   - Add or update tests for any new features or modifications in the `/tests` directory.
+3. **Document Changes:**  
+   - Update the component’s documentation and usage examples when making changes.
+4. **Maintain Backward Compatibility:**  
+   - Avoid breaking existing interfaces unless absolutely necessary; deprecate features with clear warnings.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Model Size and Latency:**  
+  Be aware of the response time and resource usage, especially with large models.
+- **Input/Output Length:**  
+  The LLM may have token limits; ensure inputs and expected outputs fit within these constraints.
+- **Security and Privacy:**  
+  Do not send sensitive or personally identifiable information to the LLM.
+- **Demonstration Mode:**  
+  If using demonstration or mock mode, outputs may not reflect actual model behavior.
+- **Dependency Management:**  
+  Ensure all required dependencies are installed and compatible with the current codebase version.
+
+---
+
+For further details or updates, refer to the official documentation or contact the component maintainers.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `llm_example.py` | Sure! Please provide the columns or the content of **llm_example.py** so I can summarize accordingly. | Core functionality |
+
+# Functional Requirements & Features
+
+## Large Language Model (LLM) Utility and Demonstration
+
+This section defines the functional requirements and features for the **LLM Utility and Demonstration** component as implemented in `llm_example.py`. These requirements are intended for AI coding agents and must be preserved in any code modifications.
+
+---
+
+## 1. Core Functionality
+
+### 1.1 Unified LLM Provider Abstraction
+
+- The component must use a unified factory method (`get_llm(provider=None)`) to instantiate an LLM client for either Anthropic or OpenAI, based on a specified provider or environment default.
+- The abstraction must allow seamless switching between supported LLM providers without code changes to downstream logic.
+
+### 1.2 Demonstration Tasks
+
+#### 1.2.1 Text Translation
+
+- Provide a function `translate_text(text, target_language="French", provider=None)` that:
+  - Translates the input `text` into the specified `target_language` using the selected LLM provider.
+  - Constructs a conversation with system and human messages to instruct the LLM to perform translation.
+  - Returns the translated text as a string.
+
+#### 1.2.2 Code Analysis
+
+- Provide a function `analyze_code(code, provider=None)` that:
+  - Analyzes the input `code` (as a string) using the selected LLM provider.
+  - Constructs a conversation with system and human messages to instruct the LLM to provide a brief analysis.
+  - Returns the analysis as a string.
+
+### 1.3 Command-Line Interface (CLI)
+
+- Implement a `main()` function that:
+  - Uses `argparse` to accept `--provider` (Anthropic or OpenAI) and `--task` (translate or analyze) arguments.
+  - Executes the appropriate demonstration task with hardcoded example inputs.
+  - Prints the result of the LLM invocation to stdout.
+
+### 1.4 Model Metadata Transparency
+
+- For each LLM invocation, print the following metadata to stdout:
+  - The LLM class/type and model name.
+  - The temperature setting used.
+
+---
+
+## 2. User Problems Solved
+
+- **Provider Agnosticism:** Enables users to experiment with or switch between Anthropic and OpenAI LLMs without code changes.
+- **Practical Demonstrations:** Provides concrete examples of LLM use for translation and code analysis, aiding understanding and adoption.
+- **Developer Accessibility:** Offers a CLI for rapid experimentation and validation of LLM capabilities.
+- **Transparency:** Exposes model configuration details to help users interpret results and tune performance.
+
+---
+
+## 3. Acceptance Criteria
+
+1. **Provider Selection**
+   - [ ] The system must instantiate the correct LLM client based on the `--provider` argument or environment default.
+   - [ ] Switching providers must not require changes to the translation or analysis logic.
+
+2. **Translation Functionality**
+   - [ ] `translate_text` must accept a string and return its translation in the specified language.
+   - [ ] The function must use system and human messages to instruct the LLM.
+   - [ ] The function must print model name and temperature before returning the result.
+
+3. **Code Analysis Functionality**
+   - [ ] `analyze_code` must accept a code string and return a brief analysis.
+   - [ ] The function must use system and human messages to instruct the LLM.
+   - [ ] The function must print model name and temperature before returning the result.
+
+4. **CLI Operation**
+   - [ ] The CLI must accept `--provider` and `--task` arguments.
+   - [ ] For `--task translate`, the CLI must translate a hardcoded English sentence to French and print the result.
+   - [ ] For `--task analyze`, the CLI must analyze a hardcoded Python code snippet and print the result.
+
+5. **Metadata Output**
+   - [ ] Each LLM invocation must print the LLM class/type, model name, and temperature to stdout.
+
+---
+
+## 4. Feature Dependencies
+
+- **LLM Factory:** Depends on `get_llm(provider=None)` from `codegraph.codegraph.config` for provider abstraction.
+- **Message Classes:** Requires `SystemMessage` and `HumanMessage` for constructing LLM conversations.
+- **Model Metadata:** Requires `get_model_name(llm)` and `get_llm_attribute(llm, "temperature")` for metadata extraction.
+- **CLI:** Depends on Python’s `argparse` for command-line argument parsing.
+
+---
+
+## 5. Edge Cases
+
+- **Invalid Provider:** If an unsupported provider is specified, the system must raise a clear error or exit gracefully.
+- **Missing Provider:** If no provider is specified, the system must default to a valid provider (from environment or default).
+- **Empty Input:** If the input text or code is empty, the functions must handle gracefully (e.g., return an informative message or error).
+- **LLM Invocation Failure:** If the LLM invocation fails (e.g., network error, API error), the system must catch the exception and print an error message.
+- **Unsupported Task:** If an unsupported task is specified via CLI, the system must print usage information and exit.
+- **Non-String Input:** If non-string types are passed to `translate_text` or `analyze_code`, the functions must raise a `TypeError` or handle appropriately.
+
+---
+
+**Note:** All requirements above must be preserved in any code modifications to ensure consistent functionality, user experience, and provider flexibility.

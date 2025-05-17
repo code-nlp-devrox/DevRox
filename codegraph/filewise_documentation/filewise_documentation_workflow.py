@@ -14,6 +14,7 @@ from codegraph.codegraph.storm_workflow import STORMWorkflow
 from codegraph.codegraph.config import get_language_type
 from neo4j import GraphDatabase
 from codegraph.chatbot.vector_index import index_module_documentation, index_module_code
+from codegraph.kg_gen_workflow.neo4j_utils import get_neo4j_driver
 
 # Define file extension sets for different language categories
 PYTHON_EXTENSIONS = {'.py', '.pyx', '.pyi', '.ipynb'}
@@ -486,7 +487,10 @@ def main():
     
     # Initialize S3 client
     s3_client = boto3.client('s3')
-    driver = GraphDatabase.driver(neo4j_uri, auth=(neo4j_user, neo4j_pass), max_connection_lifetime=200)
+    driver = get_neo4j_driver(neo4j_uri, neo4j_user, neo4j_pass)
+    if driver is None:
+        logger.error("Unable to establish Neo4j connection – aborting filewise documentation workflow")
+        return
 
     # Generate vector index for code
     try:

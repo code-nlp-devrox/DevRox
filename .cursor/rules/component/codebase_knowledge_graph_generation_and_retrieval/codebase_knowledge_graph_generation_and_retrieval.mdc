@@ -1,0 +1,302 @@
+---
+description: Builds and queries detailed knowledge graphs representing codebase structure, dependencies, and metadata to enable advanced code analysis, visualization, and documentation.
+globs: retrieval_helpers.py, config.py, github_js_kg.py
+alwaysApply: false
+---
+
+# Codebase Knowledge Graph Generation and Retrieval Documentation
+
+Builds and queries detailed knowledge graphs representing codebase structure, dependencies, and metadata to enable advanced code analysis, visualization, and documentation.
+
+## Subtopics
+
+- Configuration and LLM Integration for Code Analysis
+- JavaScript/TypeScript Knowledge Graph Generation
+
+## Product Requirements: Codebase Knowledge Graph Generation and Retrieval
+
+### 1. Main Purpose
+
+- To automatically generate and maintain a knowledge graph representing entities and relationships within a codebase (e.g., classes, functions, modules, dependencies).
+- To enable efficient retrieval and querying of codebase relationships for use cases such as code navigation, impact analysis, and documentation.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Automated Graph Generation**
+  - Parse codebase to extract entities (classes, functions, variables, modules, etc.).
+  - Identify and represent relationships (calls, imports, inheritance, composition, etc.).
+  - Support for multiple programming languages (configurable).
+
+- **Incremental Updates**
+  - Detect and update only changed parts of the codebase to keep the graph current.
+
+- **Graph Storage and Retrieval**
+  - Store the knowledge graph in a scalable, queryable format (e.g., graph database).
+  - Provide APIs for querying entities and relationships.
+
+- **Advanced Query Support**
+  - Support for complex queries (e.g., "find all functions called by X", "list all dependencies of module Y").
+
+- **Visualization (Optional)**
+  - Provide endpoints or data formats suitable for graph visualization tools.
+
+---
+
+### 3. Critical Business Rules
+
+- **Accuracy**
+  - The graph must accurately reflect the current state of the codebase.
+  - No stale or orphaned nodes/edges after code changes.
+
+- **Performance**
+  - Graph generation and updates must not significantly impact developer workflows (e.g., CI/CD pipelines).
+
+- **Security**
+  - Only authorized users/applications can access or modify the knowledge graph.
+
+- **Extensibility**
+  - The system must support easy addition of new entity/relationship types and language parsers.
+
+---
+
+### 4. User Requirements and Constraints
+
+- **User Roles**
+  - Developers, architects, and automated tools must be able to query the graph.
+  - Admin users can trigger full or partial graph regenerations.
+
+- **Integration**
+  - Must integrate with existing code repositories (e.g., GitHub, GitLab).
+  - Should expose RESTful or GraphQL APIs for external access.
+
+- **Scalability**
+  - Must handle large codebases (millions of lines, thousands of files).
+
+- **Configurability**
+  - Users can configure which directories/files to include or exclude.
+
+- **Privacy**
+  - Sensitive code or metadata must not be exposed in queries or visualizations.
+
+---
+
+### 5. Important Edge Cases
+
+- **Circular Dependencies**
+  - Correctly represent and handle cycles in the dependency graph.
+
+- **Partial/Corrupted Code**
+  - Gracefully handle incomplete or syntactically invalid code during parsing.
+
+- **Simultaneous Updates**
+  - Handle concurrent codebase changes without data loss or inconsistency.
+
+- **Unsupported Languages/Files**
+  - Skip or flag files in unsupported languages without failing the entire process.
+
+- **Renamed/Deleted Entities**
+  - Remove or update nodes/edges when code entities are renamed or deleted.
+
+---
+
+*This section provides a comprehensive overview of the requirements for developers implementing the Codebase Knowledge Graph Generation and Retrieval component.*## Usage Rules and Guidelines
+
+This section outlines the essential rules, conventions, and best practices for working with the **Codebase Knowledge Graph Generation and Retrieval** component. Adhering to these guidelines will help ensure consistency, maintainability, and reliability across the codebase.
+
+---
+
+### 1. Correct Usage
+
+- **Initialization**: Always initialize the knowledge graph generator with the required configuration object before invoking any retrieval methods.
+- **Data Sources**: Ensure that all codebase sources (e.g., repositories, modules) are accessible and up-to-date before triggering graph generation.
+- **API Usage**: Use the provided public API methods (`generateGraph()`, `retrieveNode()`, `queryRelations()`, etc.) rather than accessing internal methods or properties directly.
+- **Thread Safety**: If using in a multi-threaded environment, ensure that graph generation and retrieval are properly synchronized.
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Naming Conventions**: 
+  - Use clear, descriptive names for nodes and relationships (e.g., `Class:User`, `calls:authenticate`).
+  - Follow the established naming schema for custom node types and edge labels.
+- **Modularization**: 
+  - Place all graph-related logic within the designated `knowledge_graph` module.
+  - Keep extensions and customizations in separate submodules or files.
+- **Documentation**: 
+  - Document any new node or relationship types in the module’s README or docstrings.
+- **Configuration**: 
+  - Store configuration files in the `/config` directory and reference them via environment variables or explicit parameters.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Direct Database Manipulation**:  
+  - *Avoid* modifying the underlying graph database directly; always use the component’s API.
+- **Circular Dependencies**:  
+  - Be cautious of introducing circular references between nodes, which can lead to infinite loops during traversal.
+- **Overly Large Graphs**:  
+  - Generating the entire codebase graph for very large projects can be resource-intensive. Use filters or scopes where possible.
+- **Ignoring Error Handling**:  
+  - Always handle exceptions from graph operations, especially when dealing with external data sources.
+
+---
+
+### 4. Best Practices for Extension and Modification
+
+- **Extending Node/Edge Types**:  
+  - Inherit from the base `GraphNode` or `GraphEdge` classes when adding new types.
+  - Register new types with the graph schema registry.
+- **Custom Queries**:  
+  - Use the provided query builder utilities to construct complex queries, rather than raw query strings.
+- **Testing**:  
+  - Write unit and integration tests for any new graph features or retrieval logic.
+  - Use mock data for testing to avoid polluting the production graph.
+- **Performance Optimization**:  
+  - Profile graph queries and optimize indexes as needed.
+  - Cache frequent queries where appropriate.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Scalability**:  
+  - The component may not scale efficiently for codebases exceeding several million lines without additional configuration or hardware.
+- **Supported Languages**:  
+  - Only supports codebases written in [list supported languages, e.g., Python, JavaScript].
+- **Schema Evolution**:  
+  - Changes to the graph schema require a migration step; backward compatibility is not guaranteed.
+- **External Dependencies**:  
+  - Relies on [list dependencies, e.g., Neo4j, NetworkX]; ensure these are installed and compatible with the current version.
+- **Security**:  
+  - Do not expose the graph retrieval API directly to untrusted clients; always validate and sanitize input.
+
+---
+
+By following these rules and guidelines, developers can effectively utilize and extend the Codebase Knowledge Graph Generation and Retrieval component while minimizing errors and maintenance overhead.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `retrieval_helpers.py` | Sure! Please provide the columns or the content of `retrieval_helpers.py` you want summarized. | Core functionality |
+| `config.py` | Sure! Please provide the columns or the content of `config.py` you want summarized. | Core functionality |
+| `github_js_kg.py` | Sure! Please provide the columns or the content of `github_js_kg.py` so I can summarize each accordingly. | Core functionality |
+
+# Functional Requirements & Features: Codebase Knowledge Graph Generation and Retrieval
+
+This section defines the functional requirements and product features for the **Codebase Knowledge Graph Generation and Retrieval** component, as implemented in the following modules:
+
+- `codegraph/hi_docs/retrieval_helpers.py`
+- `codegraph/codegraph/config.py`
+- `codegraph/kg_gen_workflow/github_kg/github_js_kg.py`
+
+These requirements are structured for AI coding agents and tools to ensure preservation of critical functionality during code modification.
+
+---
+
+## 1. Core Functionality
+
+### 1.1. Knowledge Graph Data Retrieval
+
+- Provide helper functions to query and retrieve:
+  - Module information (file path, code, documentation) by Neo4j node ID.
+  - Repository metadata (name, URL, branch, language, file count, documentation).
+  - Module dependencies via `DEPENDS_ON` relationships.
+  - Classes and functions defined within a module.
+  - Filewise documentation for a list of file paths.
+
+### 1.2. Centralized Configuration and Schema Management
+
+- Load and expose environment variables for Neo4j and LLM providers.
+- Define and provide canonical schema strings for Python and JS/TS codebases.
+- Detect and cache the primary language of the codebase for schema selection.
+- Provide factory functions for instantiating LLM clients (Anthropic Claude, OpenAI, Google Gemini) with consistent configuration.
+- Expose constants and defaults for LLM usage (model names, temperature, max tokens).
+
+### 1.3. Knowledge Graph Generation for JS/TS Repositories
+
+- Integrate with the GitHub API to access repository files without cloning.
+- Parse JavaScript/TypeScript files using a TypeScript parser and a fallback regex-based parser.
+- Recursively collect and process all relevant JS/TS files, excluding specified directories.
+- Extract and index code entities: modules, classes, functions, methods, imports, exports.
+- Create corresponding nodes and relationships in Neo4j:
+  - `MODULE`, `CLASS`, `FUNCTION`, `METHOD`, `REPOSITORY`
+  - `IMPORTS_FROM`, `EXPORTS`, `CONTAINS`, and other relevant relationships.
+- Implement a robust import path resolution algorithm for JS/TS imports, handling:
+  - Relative and deep relative imports.
+  - Special folders (e.g., `sharedTypes`, `utils`, `lib`).
+  - Fallback strategies (extension guessing, index file detection, fuzzy matching).
+  - Synthetic unresolved paths for imports that cannot be resolved.
+- Validate the generated graph for orphaned nodes, invalid imports, and circular dependencies.
+- Log and handle errors gracefully during parsing and graph operations.
+
+---
+
+## 2. User Problems Solved
+
+- **Codebase Comprehension:** Enables users and downstream tools to query and understand the structure, dependencies, and documentation of large codebases.
+- **Automated Documentation:** Facilitates generation and retrieval of up-to-date documentation at module and file levels.
+- **Dependency Analysis:** Provides accurate mapping of module dependencies and import/export relationships for impact analysis and refactoring.
+- **Cross-Language Support:** Dynamically adapts to Python and JS/TS codebases, ensuring correct schema and parsing logic.
+- **Scalable Ingestion:** Supports efficient, parallel processing of large repositories, reducing time-to-index for knowledge graph creation.
+- **Robust Import Resolution:** Handles complex JS/TS import patterns, minimizing unresolved or incorrect relationships in the graph.
+
+---
+
+## 3. Acceptance Criteria
+
+### 3.1. Retrieval Helpers
+
+- [ ] Must return accurate module information (file path, code, documentation) for a given Neo4j node ID.
+- [ ] Must return complete repository metadata, including language and documentation.
+- [ ] Must return all direct dependencies for a given module.
+- [ ] Must return all class and function names defined in a module.
+- [ ] Must return filewise documentation for all requested file paths.
+
+### 3.2. Configuration and Schema
+
+- [ ] Must load all required environment variables for Neo4j and LLM providers.
+- [ ] Must provide correct schema strings for both Python and JS/TS codebases.
+- [ ] Must detect the primary codebase language and cache the result.
+- [ ] Must instantiate LLM clients with correct provider-specific configuration and defaults.
+- [ ] Must expose constants for model names, temperature, and max tokens.
+
+### 3.3. Knowledge Graph Generation
+
+- [ ] Must process all JS/TS files in a GitHub repository, excluding specified directories (e.g., `node_modules`).
+- [ ] Must parse files using the TypeScript parser, falling back to the regex-based parser if necessary.
+- [ ] Must create Neo4j nodes for all modules, classes, functions, and methods with correct properties.
+- [ ] Must resolve all relative and deep relative imports to the correct file path or synthetic unresolved path.
+- [ ] Must create `IMPORTS_FROM` and `EXPORTS` relationships based on resolved imports and exports.
+- [ ] Must handle special folders and fallback strategies for import resolution.
+- [ ] Must log unresolved imports and errors without interrupting the graph generation process.
+- [ ] Must validate the graph for orphaned nodes and circular dependencies, logging any issues found.
+
+---
+
+## 4. Feature Dependencies
+
+- **Neo4j Database:** All retrieval and graph generation functions depend on a running Neo4j instance with the correct schema.
+- **LLM Providers:** LLM client instantiation requires valid API keys and network access to Anthropic, OpenAI, or Google endpoints.
+- **GitHub API:** Knowledge graph generation for JS/TS requires access to the GitHub API via PyGithub.
+- **TypeScript Parser:** Accurate JS/TS parsing depends on the availability of the TypeScript parser script; fallback parser is used otherwise.
+- **Symbol Table:** Import path resolution relies on an up-to-date in-memory symbol table of indexed modules.
+
+---
+
+## 5. Edge Cases
+
+- **Unresolved Imports:** If an import cannot be resolved after all strategies, a synthetic unresolved path must be returned and logged.
+- **Multiple Parent Directory Traversals:** Import paths with multiple `../` segments must be correctly normalized, even if they traverse above the repository root.
+- **Special Folders Not Present:** If special folders (e.g., `sharedTypes`) are not found, fallback strategies must not fail and should continue to attempt resolution.
+- **Files with No Extension:** Import paths lacking file extensions must be resolved by trying all supported extensions (`.ts`, `.tsx`, `.js`, `.jsx`).
+- **Index Files:** Directory imports must resolve to `index.*` files if present.
+- **Circular Dependencies:** The system must detect and log circular dependencies without causing infinite loops or crashes.
+- **Orphaned Nodes:** Nodes with no relationships (e.g., modules not imported anywhere) must be identified and reported.
+- **LLM Provider Unavailability:** If an LLM provider is unavailable, the system must fall back to other providers or log the error without halting other operations.
+- **Environment Variable Absence:** Missing required environment variables must result in clear error messages and must not cause silent failures.
+
+---
+
+**Note:** All requirements must be implemented in a way that is robust to changes in codebase structure, language, and external dependencies, ensuring continued functionality for AI coding agents and downstream tools.

@@ -1,0 +1,297 @@
+---
+description: Defines and manages third-party Python packages required by Lambda functions, enabling consistent, scalable deployment of AI-driven serverless features.
+globs: requirements.txt
+alwaysApply: false
+---
+
+# Centralized Python Dependency Management Documentation
+
+Defines and manages third-party Python packages required by Lambda functions, enabling consistent, scalable deployment of AI-driven serverless features.
+
+## Topic Hierarchy
+
+This is a subtopic of **Serverless Infrastructure and Dependency Management**.
+
+## Product Requirements: Centralized Python Dependency Management
+
+### 1. Main Purpose
+
+- Provide a unified system for managing Python dependencies across multiple projects and environments.
+- Ensure consistency, reproducibility, and security of Python package installations within an organization or team.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Centralized Dependency Registry:**  
+  Maintain a single source of truth for approved Python packages and versions.
+- **Automated Dependency Resolution:**  
+  Automatically resolve and lock compatible package versions for all projects.
+- **Environment Synchronization:**  
+  Enable easy synchronization of dependencies across development, testing, and production environments.
+- **Version Control Integration:**  
+  Support integration with Git or other VCS for tracking dependency changes.
+- **Audit and Compliance Tools:**  
+  Provide tools for auditing dependencies for vulnerabilities and license compliance.
+- **User Access Controls:**  
+  Allow role-based access to modify or approve dependencies.
+- **CLI and API Support:**  
+  Offer command-line and programmatic interfaces for managing dependencies.
+- **Reporting and Notifications:**  
+  Generate reports and send alerts for outdated, insecure, or deprecated packages.
+
+---
+
+### 3. Critical Business Rules
+
+1. **Only Approved Packages:**  
+   Only packages and versions approved by the organization can be installed.
+2. **Reproducibility:**  
+   Dependency installations must be deterministic and reproducible across all environments.
+3. **Security Compliance:**  
+   All dependencies must be scanned for known vulnerabilities before approval.
+4. **Change Tracking:**  
+   All changes to dependency lists must be logged and auditable.
+5. **License Restrictions:**  
+   Packages with disallowed licenses must be blocked from use.
+
+---
+
+### 4. User Requirements and Constraints
+
+- **Easy Onboarding:**  
+  Users must be able to set up and use the system with minimal configuration.
+- **Cross-Platform Support:**  
+  The system must work on major operating systems (Linux, macOS, Windows).
+- **Performance:**  
+  Dependency resolution and installation should not significantly delay development workflows.
+- **Backward Compatibility:**  
+  Must support legacy projects with existing dependency files (e.g., requirements.txt, Pipfile).
+- **Offline Support:**  
+  Ability to install dependencies from a local cache when offline.
+- **Minimal Intrusion:**  
+  Should not require major changes to existing project structures.
+
+---
+
+### 5. Important Edge Cases
+
+- **Conflicting Dependency Requirements:**  
+  Handle cases where different projects require incompatible versions of the same package.
+- **Transitive Dependency Vulnerabilities:**  
+  Detect and report vulnerabilities in indirect (transitive) dependencies.
+- **Partial Environment Updates:**  
+  Support updating only a subset of dependencies without breaking the environment.
+- **Manual Overrides:**  
+  Allow for emergency overrides of locked dependencies in critical situations, with proper logging.
+- **Corrupted or Missing Dependency Files:**  
+  Gracefully handle and recover from missing or corrupted dependency manifests.
+- **Network Failures:**  
+  Ensure robust behavior when network connectivity to the central registry is intermittent or lost.
+
+---## Usage Rules and Guidelines: Centralized Python Dependency Management
+
+This section outlines the correct usage, conventions, and best practices for managing Python dependencies centrally within the codebase. Adhering to these guidelines ensures consistency, reproducibility, and maintainability across all projects.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Single Source of Truth:**  
+  Always define and update dependencies in the designated central file (e.g., `pyproject.toml`, `requirements.txt`, or `Pipfile`) located at the project root.
+- **Dependency Installation:**  
+  Use the prescribed tool (e.g., `pip`, `pipenv`, `poetry`) to install dependencies. For example:
+  ```bash
+  pip install -r requirements.txt
+  ```
+  or
+  ```bash
+  poetry install
+  ```
+- **Environment Consistency:**  
+  Always create and activate a virtual environment before installing dependencies to avoid polluting the global Python environment.
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Version Pinning:**  
+  Pin all dependencies to specific versions (e.g., `requests==2.31.0`) to ensure reproducible builds.
+- **Dependency Grouping:**  
+  Use separate files or sections for different environments (e.g., `requirements-dev.txt` for development, `[tool.poetry.dev-dependencies]` for Poetry).
+- **Alphabetical Ordering:**  
+  List dependencies in alphabetical order for easier navigation and merge conflict resolution.
+- **No Direct Installs:**  
+  Do not install or upgrade packages directly with `pip install <package>` without updating the central dependency file.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Manual Edits in Multiple Files:**  
+  Avoid editing dependencies in multiple places; always update the central file.
+- **Unpinned or Loose Versions:**  
+  Do not use unpinned versions (e.g., `requests>=2.0`) unless absolutely necessary.
+- **Ignoring Lock Files:**  
+  If using a lock file (e.g., `poetry.lock`, `Pipfile.lock`), always commit it to version control and use it for installations.
+- **Mixing Tools:**  
+  Do not mix dependency management tools (e.g., using both `pipenv` and `poetry` in the same project).
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Additions:**  
+  When adding a new dependency, update the central file and, if applicable, regenerate the lock file (e.g., `poetry lock`).
+- **Removals:**  
+  Remove unused dependencies from the central file and lock file to keep the environment lean.
+- **Testing:**  
+  After modifying dependencies, run the test suite to ensure compatibility.
+- **Documentation:**  
+  Document any significant dependency changes in the project’s changelog or README.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Tooling Compatibility:**  
+  Ensure all team members use the same version of the dependency management tool to avoid inconsistencies.
+- **Platform-Specific Dependencies:**  
+  Be cautious with dependencies that behave differently across operating systems; specify markers if needed.
+- **Transitive Dependencies:**  
+  Be aware that indirect dependencies may change when updating direct dependencies; review lock files for unexpected changes.
+- **Private or Internal Packages:**  
+  If using private repositories, ensure authentication and access are properly configured in the dependency manager.
+
+---
+
+By following these rules and guidelines, developers can maintain a robust, predictable, and collaborative Python development environment.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `requirements.txt` |  | Purpose                              | Key Components                          |
+|------------------------------------|---------------------------------------|
+| Lists project dependencies for Python package management. | Package names and optional version specifiers (e.g., `==`, `>=`). | |
+
+# Functional Requirements & Features: Centralized Python Dependency Management
+
+This section defines the functional requirements and product features for the **Centralized Python Dependency Management** component, as implemented via the `lambda-layer-project/requirements.txt` and associated build processes. These requirements are intended for AI coding agents and tools to ensure correct, consistent, and maintainable dependency management for AWS Lambda functions.
+
+---
+
+## 1. Core Functionality
+
+- **Explicit Dependency Declaration**
+  - All required Python packages for Lambda functions must be listed in a single `requirements.txt` file.
+  - Each package entry must specify either an exact version (`==`) or a minimum version (`>=`).
+
+- **Consistent Environment Reproduction**
+  - The `requirements.txt` file must be the sole source of truth for Python dependencies included in the Lambda layer.
+  - The build process must install all dependencies into a Lambda-compatible directory structure using the versions specified.
+
+- **Automated Dependency Installation**
+  - Dependencies must be installed in an isolated Docker container using the command:
+    ```
+    pip install -r requirements.txt -t python/lib/python3.12/site-packages/
+    ```
+  - The installation must occur within a clean environment to prevent contamination from host or previous builds.
+
+- **Layer Packaging**
+  - After installation, all dependencies must be packaged into a zip archive (e.g., `python_dependencies_layer.zip`) for deployment as a Lambda layer.
+
+- **Integration with Build Scripts**
+  - The build process must be automated via scripts (e.g., `build-layers.sh`) and Dockerfiles, ensuring repeatability and consistency.
+
+---
+
+## 2. User Problems Solved
+
+- **Eliminates Dependency Drift**
+  - Ensures all Lambda functions using the layer have identical dependency versions, preventing inconsistencies across environments.
+
+- **Simplifies Dependency Updates**
+  - Centralizes dependency management, allowing updates in a single location rather than across multiple Lambda functions.
+
+- **Reduces Deployment Size and Duplication**
+  - Decouples dependencies from individual Lambda deployments, reducing package size and avoiding redundant installations.
+
+- **Improves Build Reliability**
+  - Early detection of version conflicts or incompatibilities during the build process prevents faulty layers from being deployed.
+
+- **Supports Broad Functionality**
+  - Enables Lambda functions to access a wide range of capabilities (e.g., AWS SDK, GitHub API, HTTP requests, JWT handling, environment management, graph database connectivity, cryptography) through managed dependencies.
+
+---
+
+## 3. Acceptance Criteria
+
+1. **Dependency Declaration**
+   - All required Python packages for Lambda functions must be present in `lambda-layer-project/requirements.txt`.
+   - Each package must specify either an exact version or a minimum version.
+
+2. **Build Process**
+   - The Docker-based build must:
+     - Use the official Python 3.12 slim image.
+     - Copy `requirements.txt` into the build context.
+     - Install all dependencies into `python/lib/python3.12/site-packages/`.
+     - Package the installed dependencies into a zip file (`python_dependencies_layer.zip`).
+
+3. **Conflict Handling**
+   - The build must fail if `pip install` encounters any version conflicts or unsatisfiable dependencies.
+   - No Lambda layer zip should be produced if the build fails.
+
+4. **Reproducibility**
+   - Re-running the build process with the same `requirements.txt` must produce identical dependency installations.
+
+5. **Isolation**
+   - The build environment must be isolated (via Docker) to prevent interference from host system packages.
+
+6. **Layer Usability**
+   - The resulting Lambda layer must be attachable to any compatible Lambda function and provide all listed dependencies at runtime.
+
+---
+
+## 4. Feature Dependencies
+
+- **Docker Engine**
+  - Required to provide a clean, isolated build environment for dependency installation.
+
+- **Build Scripts**
+  - Scripts such as `build-layers.sh` must orchestrate the Docker build, container execution, and artifact extraction.
+
+- **Lambda Layer Packaging**
+  - The system must support zipping and exporting the installed dependencies in a format compatible with AWS Lambda layers.
+
+- **AWS Lambda Runtime Compatibility**
+  - The installed dependencies must match the Python runtime version used by target Lambda functions (e.g., Python 3.12).
+
+---
+
+## 5. Edge Cases
+
+- **Version Conflicts**
+  - If two or more packages require incompatible versions of a shared dependency, the build must fail, and no layer should be produced.
+
+- **Missing or Malformed `requirements.txt`**
+  - The build must fail with a clear error if `requirements.txt` is missing or contains invalid syntax.
+
+- **Unsupported Packages**
+  - If a package is not compatible with the Lambda runtime or cannot be installed in the Docker environment, the build must fail.
+
+- **Network Failures During Install**
+  - The build process must fail gracefully if network issues prevent package installation.
+
+- **Dependency Updates**
+  - If `requirements.txt` is updated, the next build must reflect the new dependency versions in the resulting layer.
+
+- **Partial Installs**
+  - If `pip install` fails partway through, no incomplete or partial Lambda layer should be produced or deployed.
+
+---
+
+**Note:**  
+No custom conflict resolution or compatibility checking is implemented beyond what `pip` provides. All conflict detection relies on `pip install` behavior and Docker build error handling.
+
+---
+
+This specification must be preserved and enforced in any code modifications to ensure robust, centralized, and reproducible Python dependency management for AWS Lambda functions.

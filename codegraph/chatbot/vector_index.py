@@ -13,6 +13,7 @@ from pinecone import Pinecone, ServerlessSpec
 import numpy as np
 import tiktoken
 from openai import OpenAI
+from codegraph.kg_gen_workflow.neo4j_utils import get_neo4j_driver
 
 # Load environment variables early on
 load_dotenv()
@@ -265,10 +266,15 @@ def fetch_modules_from_neo4j() -> List[Dict]:
     }
     """
     logger.info("Connecting to Neo4j database...")
-    driver = GraphDatabase.driver(
-        os.environ["NEO4J_URI"],
-        auth=(os.environ["NEO4J_USER"], os.environ["NEO4J_PASSWORD"])
+    driver = get_neo4j_driver(
+        os.environ.get("NEO4J_URI"),
+        os.environ.get("NEO4J_USER"),
+        os.environ.get("NEO4J_PASSWORD")
     )
+
+    # Abort early if we could not connect
+    if driver is None:
+        raise RuntimeError("Unable to establish Neo4j connection – check credentials in .env and network reachability.")
 
     modules = []
     try:

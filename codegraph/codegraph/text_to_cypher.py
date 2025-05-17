@@ -9,6 +9,7 @@ from neo4j.exceptions import Neo4jError
 from langchain_core.messages import AIMessage, SystemMessage, HumanMessage
 from .config import get_openai_llm, get_schema_info, get_llm, get_provider_llm
 from langchain_core.tools import tool
+from codegraph.kg_gen_workflow.neo4j_utils import get_neo4j_driver
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -30,10 +31,13 @@ class CypherQueryGenerator:
     def __init__(self, max_tokens=10000):
         """Initialize the Cypher Query Generator"""
         try:
-            self.driver = GraphDatabase.driver(
-                os.environ['NEO4J_URI'],
-                auth=(os.environ['NEO4J_USER'], os.environ['NEO4J_PASSWORD'])
+            self.driver = get_neo4j_driver(
+                os.environ.get('NEO4J_URI'),
+                os.environ.get('NEO4J_USER'),
+                os.environ.get('NEO4J_PASSWORD')
             )
+            if self.driver is None:
+                raise RuntimeError("Unable to establish Neo4j connection for CypherQueryGenerator")
             self._verify_connection()
         except Exception as e:
             logger.error(f"Failed to initialize Neo4j connection: {e}")

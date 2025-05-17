@@ -39,6 +39,7 @@ from github import Github
 from github.GithubException import GithubException
 from github.ContentFile import ContentFile
 from neo4j import GraphDatabase
+from codegraph.kg_gen_workflow.neo4j_utils import get_neo4j_driver
 
 # Configure logging for AWS Lambda
 logger = logging.getLogger()
@@ -79,7 +80,10 @@ class CodebaseIndexer:
                  user: str = "neo4j",
                  password: str = "password",
                  project_root: Optional[str] = None):
-        self.driver = GraphDatabase.driver(uri, auth=(user, password))
+        # Use central Neo4j helper for resilient connection handling
+        self.driver = get_neo4j_driver(uri, user, password)
+        if self.driver is None:
+            raise RuntimeError("Unable to establish Neo4j connection – check credentials and network reachability.")
         self.project_root = project_root if project_root else ""
 
         # Phase 1 tracking

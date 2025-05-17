@@ -1,0 +1,308 @@
+---
+description: Automatically extracts and models JS/TS codebase entities and relationships from GitHub repositories into a Neo4j graph, enabling deep semantic analysis without local cloning.
+globs: github_js_kg.py
+alwaysApply: false
+---
+
+# JavaScript/TypeScript Knowledge Graph Generation Documentation
+
+Automatically extracts and models JS/TS codebase entities and relationships from GitHub repositories into a Neo4j graph, enabling deep semantic analysis without local cloning.
+
+## Topic Hierarchy
+
+This is a subtopic of **Codebase Knowledge Graph Generation and Retrieval**.
+
+## Product Requirements: JavaScript/TypeScript Knowledge Graph Generation
+
+### 1. Main Purpose
+
+- To automatically generate a knowledge graph from JavaScript/TypeScript codebases, representing entities (e.g., classes, functions, variables) and their relationships (e.g., imports, inheritance, usage).
+- To provide a structured, queryable representation of code for analysis, visualization, and documentation purposes.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Code Parsing and Analysis**
+  - Parse JavaScript and TypeScript source files, including modern syntax (ES6+ and TypeScript-specific features).
+  - Extract entities such as classes, interfaces, functions, variables, and modules.
+- **Relationship Mapping**
+  - Identify and represent relationships: imports/exports, inheritance, composition, function calls, and type dependencies.
+- **Graph Generation**
+  - Output the knowledge graph in standard formats (e.g., JSON, GraphQL, RDF, or GraphML).
+  - Support for incremental updates as code changes.
+- **Visualization Support**
+  - Provide APIs or data structures suitable for integration with visualization tools.
+- **Extensibility**
+  - Allow plugins or configuration for custom entity/relationship extraction.
+
+---
+
+### 3. Critical Business Rules
+
+- **Accuracy**
+  - The graph must accurately reflect the codebase, including all relevant entities and relationships.
+- **Type Safety**
+  - TypeScript-specific types and generics must be preserved and correctly represented.
+- **Performance**
+  - Must handle large codebases efficiently, with reasonable memory and processing time.
+- **Security**
+  - Must not execute or modify source code during analysis.
+
+---
+
+### 4. User Requirements and Constraints
+
+- **Input**
+  - Users must be able to specify source directories and file inclusion/exclusion patterns.
+- **Output**
+  - Users can select output format and destination.
+- **Integration**
+  - Should be usable as a CLI tool and as a library (API).
+- **Documentation**
+  - Clear documentation for setup, configuration, and API usage.
+- **Environment**
+  - Must support Node.js LTS versions and major operating systems (Windows, macOS, Linux).
+
+---
+
+### 5. Important Edge Cases
+
+- **Dynamic Imports and Requires**
+  - Handle or gracefully degrade when encountering dynamic module loading.
+- **Mixed JavaScript/TypeScript Projects**
+  - Correctly process projects containing both JS and TS files.
+- **Circular Dependencies**
+  - Detect and represent circular references in the graph.
+- **Third-party Modules**
+  - Optionally include or exclude dependencies from `node_modules`.
+- **Syntax Errors or Incomplete Code**
+  - Handle files with syntax errors without crashing; provide partial results and error reporting.
+- **Conditional Compilation**
+  - Account for code behind feature flags or environment-specific branches.
+
+---## Usage Rules and Guidelines
+
+This section outlines the essential rules, conventions, and best practices for working with the **JavaScript/TypeScript Knowledge Graph Generation** component. Adhering to these guidelines will help ensure consistency, maintainability, and reliability across the codebase.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Import the Component Properly:**  
+  Always import the knowledge graph generator using the designated entry point (e.g., `import { generateKnowledgeGraph } from 'knowledge-graph';`).
+- **Type Safety:**  
+  When using TypeScript, ensure all inputs and outputs are properly typed. Use provided interfaces or types for nodes, edges, and graph structures.
+- **Initialization:**  
+  Initialize the component with the required configuration options before generating any graphs.
+- **Data Input:**  
+  Pass well-structured and validated data objects to the generator. Avoid passing raw or unvalidated data.
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Naming Conventions:**  
+  - Use `camelCase` for variable and function names.
+  - Use `PascalCase` for class and type names.
+- **File Organization:**  
+  - Place all knowledge graph-related logic in the designated `/knowledge-graph` directory.
+  - Keep graph schemas and transformation utilities in separate files.
+- **Immutability:**  
+  - Do not mutate input data objects; always return new graph instances.
+- **Error Handling:**  
+  - Use the provided error classes for handling and propagating errors.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Direct Mutation:**  
+  Avoid mutating the original data or graph objects. Always work with copies or immutable structures.
+- **Circular References:**  
+  Be cautious of introducing circular references in the graph, which can cause infinite loops or stack overflows.
+- **Ignoring Type Checks:**  
+  Do not bypass TypeScript type checks with `any` or type assertions unless absolutely necessary.
+- **Overcomplicating Node/Edge Models:**  
+  Keep node and edge models simple and focused; avoid adding unrelated properties.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Follow Open/Closed Principle:**  
+  Extend functionality by adding new modules or classes rather than modifying existing ones.
+- **Use Interfaces and Generics:**  
+  When adding new node or edge types, define clear interfaces and leverage generics for flexibility.
+- **Write Unit Tests:**  
+  Always accompany extensions or modifications with comprehensive unit tests.
+- **Document Changes:**  
+  Update documentation and code comments to reflect any changes or new features.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Performance:**  
+  The component is optimized for medium-sized graphs (up to ~10,000 nodes/edges). For larger graphs, consider performance implications.
+- **Serialization:**  
+  Only JSON-serializable data is supported for graph export/import.
+- **Dependency Restrictions:**  
+  Do not introduce new dependencies without approval; use only the libraries specified in the project.
+- **Browser/Node Compatibility:**  
+  Ensure any new features maintain compatibility with both browser and Node.js environments, unless otherwise specified.
+
+---
+
+By following these rules and guidelines, developers can ensure robust, maintainable, and scalable knowledge graph generation within JavaScript/TypeScript projects. For further details or questions, refer to the component's main documentation or contact the maintainers.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `github_js_kg.py` | Sure! Please provide the columns or the content of `github_js_kg.py` so I can summarize each accordingly. | Core functionality |
+
+# Functional Requirements & Features: JavaScript/TypeScript Knowledge Graph Generation
+
+This section defines the functional requirements and product features for the JavaScript/TypeScript Knowledge Graph Generation component, as implemented in `codegraph/kg_gen_workflow/github_kg/github_js_kg.py`. These requirements are structured for AI coding agents and must be preserved in any code modifications.
+
+---
+
+## 1. Core Functionality
+
+### 1.1. Source File Parsing
+- **Parse JavaScript and TypeScript source files** (including `.js`, `.ts`, `.jsx`, `.tsx`) from GitHub repositories.
+- **Extract code structure elements**:
+  - Modules (files)
+  - Classes (with methods, superclasses, and component detection)
+  - Functions (including arrow functions and React components)
+  - Imports (with specifiers and resolved paths)
+  - Exports (default and named)
+- **Support two parsing modes**:
+  - TypeScript parser via Node.js and the TypeScript compiler API (`ts_parser.js`)
+  - Fallback regex-based parser (`simple_js_parser.js`) for environments without TypeScript support
+- **Cache parsed results** keyed by content hash to avoid redundant parsing.
+
+### 1.2. Import Path Resolution
+- **Resolve import paths robustly**:
+  - Handle relative paths, multiple `../` segments, and file extensions (`.js`, `.ts`, `.jsx`, `.tsx`)
+  - Detect and resolve index files (e.g., `index.js`)
+  - Support special folder mappings (e.g., `sharedTypes`, `utils`, `lib`, `components`)
+  - Fuzzy matching and fallback strategies for unresolved imports
+  - Special handling for problematic imports (e.g., `sharedTypes/user`)
+- **Use a virtual file system** based on indexed files for accurate resolution.
+
+### 1.3. Knowledge Graph Construction
+- **Create nodes in Neo4j** for:
+  - Repository metadata (`REPOSITORY`)
+  - Source files (`MODULE`)
+  - Classes (`CLASS`)
+  - Methods (`METHOD`)
+  - Functions (`FUNCTION`)
+  - Documentation topics (`TOPIC`)
+- **Create relationships**:
+  - `CONTAINS`, `HAS_METHOD`, `EXPORTS`, `IMPORTS_FROM`, `INCLUDES`, `HAS_SUBTOPIC`
+- **Store code snippets and metadata** on relevant nodes.
+- **Batch process imports/exports** for efficiency.
+- **Maintain thread-safe symbol tables** for quick lookup and relationship creation.
+
+### 1.4. GitHub Repository Processing
+- **Fetch files via GitHub API** (no local clone required).
+- **Recursively list and fetch JS/TS files** from a specified branch.
+- **Skip excluded directories** (e.g., `node_modules`, `dist`) and large files (>1MB).
+- **Process files in parallel** using a thread pool for scalability.
+
+### 1.5. Graph Validation & Analytics
+- **Validate the knowledge graph** for:
+  - Orphaned nodes (no relationships)
+  - Invalid imports (unresolved)
+  - Circular dependencies
+- **Enrich graph with repository metadata** (stars, forks, language, timestamps, file/class/function counts).
+
+### 1.6. Environment & Parser Setup
+- **Detect runtime environment** (e.g., AWS Lambda) and configure parser accordingly.
+- **Locate Node.js/npm binaries** and install/link TypeScript as needed.
+- **Fallback to simple parser** if TypeScript parser is unavailable.
+- **Log environment and setup details** for debugging.
+
+### 1.7. Command-Line Interface (CLI)
+- **Provide CLI entry point** with arguments for:
+  - GitHub repo (`owner/repo`)
+  - GitHub token
+  - Branch
+  - Neo4j connection details
+  - Parallelism level
+  - Data clearing flag
+  - Debug flags
+  - Parser choice
+
+---
+
+## 2. User Problems Solved
+
+- **Automated codebase understanding**: Eliminates manual analysis of large JS/TS codebases by generating a navigable knowledge graph.
+- **Accurate dependency mapping**: Resolves complex import/export relationships for precise impact analysis and refactoring.
+- **Scalable processing**: Handles large repositories efficiently with parallel and incremental processing.
+- **Cloud-native operation**: Works directly with GitHub API, avoiding the need for local clones.
+- **Advanced code analytics**: Enables code search, visualization, documentation, and quality checks (e.g., orphaned nodes, circular dependencies).
+- **Supports modern JS/TS features**: Handles JSX, TypeScript annotations, and modern ES syntax.
+
+---
+
+## 3. Acceptance Criteria
+
+1. **Parsing Accuracy**
+   - Must correctly identify and extract all classes, methods, functions, imports, and exports from valid JS/TS files.
+   - Must support both TypeScript and fallback regex-based parsing modes.
+   - Must cache parse results and avoid redundant parsing for identical content.
+
+2. **Import Path Resolution**
+   - Must resolve relative and aliased import paths to the correct module node in the graph.
+   - Must handle file extensions, index files, and special folder mappings.
+   - Must provide fallback/fuzzy matching for unresolved imports and log such cases.
+
+3. **Graph Construction**
+   - Must create all required node types and relationships as per the defined schema.
+   - Each node must include relevant metadata (e.g., code snippet, signature, component flag).
+   - Must batch process imports/exports and maintain thread safety.
+
+4. **Repository Processing**
+   - Must fetch and process all JS/TS files from the specified GitHub repo and branch.
+   - Must skip excluded directories and files larger than 1MB.
+   - Must process files in parallel and handle errors gracefully.
+
+5. **Validation & Analytics**
+   - Must provide methods to detect and report orphaned nodes, invalid imports, and circular dependencies.
+   - Must enrich the graph with repository metadata and statistics.
+
+6. **Environment Handling**
+   - Must detect and adapt to the runtime environment, using the best available parser.
+   - Must log setup and environment details for troubleshooting.
+
+7. **CLI Usability**
+   - Must accept all required CLI arguments and provide clear error messages for missing/invalid input.
+
+---
+
+## 4. Feature Dependencies
+
+- **Neo4j Database**: Required for storing the knowledge graph; must be accessible with provided connection details.
+- **GitHub API**: Requires valid credentials and network access to fetch repository contents.
+- **Node.js Environment**: Needed for running the TypeScript parser; fallback parser requires only Node.js.
+- **ThreadPoolExecutor**: Used for parallel file processing; thread safety must be maintained in shared data structures.
+- **Symbol Tables**: In-memory, thread-safe structures for tracking nodes and relationships during processing.
+
+---
+
+## 5. Edge Cases
+
+- **Unparsable Files**: Files with syntax errors or unsupported features must be logged and skipped without halting the workflow.
+- **Unresolved Imports**: If an import cannot be resolved, the system must log the case, attempt fuzzy matching, and avoid creating incorrect relationships.
+- **Circular Dependencies**: Must detect and report cycles in the module dependency graph.
+- **Large Files**: Files exceeding 1MB must be skipped and logged.
+- **Missing Parser Environment**: If neither TypeScript nor fallback parser is available, the system must log a critical error and skip parsing.
+- **Non-standard Directory Structures**: Must handle projects with unusual layouts or custom folder mappings.
+- **Concurrent Modifications**: Symbol tables and import/export tables must be protected against race conditions during parallel processing.
+- **Partial Repository Processing**: If the process is interrupted, it must be possible to resume or re-run without duplicating nodes/relationships.
+
+---
+
+**Note:** All requirements above are critical for preserving the intended functionality and business value of the JavaScript/TypeScript Knowledge Graph Generation component. Any code modifications must maintain these behaviors and interfaces.

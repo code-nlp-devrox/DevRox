@@ -1,0 +1,269 @@
+---
+description: Provides a unified, configurable logging utility to ensure consistent, structured log output across the system, supporting effective monitoring, debugging, and operational transparency.
+globs: logger.py
+alwaysApply: false
+---
+
+# Logging and Observability Documentation
+
+Provides a unified, configurable logging utility to ensure consistent, structured log output across the system, supporting effective monitoring, debugging, and operational transparency.
+
+## Product Requirements: Logging and Observability
+
+### 1. Main Purpose
+
+- Provide comprehensive visibility into system behavior, performance, and errors.
+- Enable rapid detection, diagnosis, and resolution of issues.
+- Support compliance, auditing, and monitoring needs.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Centralized Logging:** Aggregate logs from all services and components in a unified system.
+- **Structured Logging:** Enforce consistent log formats (e.g., JSON) for easy parsing and analysis.
+- **Log Levels:** Support multiple log levels (DEBUG, INFO, WARN, ERROR, FATAL).
+- **Search and Filtering:** Allow users to search, filter, and query logs efficiently.
+- **Real-time Monitoring:** Provide dashboards and alerts for critical events and anomalies.
+- **Traceability:** Correlate logs across distributed services using trace and request IDs.
+- **Retention Policies:** Configurable log retention and archival.
+- **Export and Integration:** Support exporting logs to external systems (e.g., SIEM, cloud storage).
+- **Access Control:** Restrict log access based on user roles and permissions.
+
+---
+
+### 3. Critical Business Rules
+
+- **Data Privacy:** Logs must not contain sensitive information (e.g., passwords, PII) unless encrypted or masked.
+- **Availability:** Logging and observability systems must be highly available and not introduce single points of failure.
+- **Performance Impact:** Logging must not significantly degrade application performance.
+- **Compliance:** Log retention and access must comply with relevant regulations (e.g., GDPR, HIPAA).
+- **Immutability:** Once written, logs must not be altered or deleted outside of defined retention policies.
+
+---
+
+### 4. User Requirements and Constraints
+
+- **Role-based Access:** Users can only view logs relevant to their permissions.
+- **Self-service:** Users can configure alerts, dashboards, and log queries without admin intervention.
+- **Scalability:** The system must handle high log volumes and scale with application growth.
+- **Usability:** Interfaces for log search, visualization, and alerting must be intuitive and responsive.
+- **Integration:** Must integrate with existing monitoring, alerting, and incident management tools.
+
+---
+
+### 5. Important Edge Cases
+
+- **Log Flooding:** System must handle sudden spikes in log volume (e.g., during outages) without data loss.
+- **Partial Failures:** Logging should continue to function even if some components are degraded or offline.
+- **Clock Skew:** Handle logs from distributed systems with unsynchronized clocks.
+- **Malformed Logs:** System must gracefully handle and report improperly formatted log entries.
+- **Network Partitions:** Ensure logs are eventually consistent and not lost during network disruptions.
+
+---## Usage Rules and Guidelines: Logging and Observability
+
+This section outlines the correct usage, conventions, and best practices for implementing logging and observability within the codebase. Adhering to these guidelines ensures consistent, reliable, and actionable telemetry across all services.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Use the Provided Logging Library:**  
+  Always use the standard logging/observability library (`Logger`, `Tracer`, etc.) provided in the codebase. Do not instantiate loggers or tracers directly unless explicitly required.
+- **Initialize Once:**  
+  Initialize the logger/tracer at the application entry point. Pass references to components as needed.
+- **Log at Appropriate Levels:**  
+  - Use `DEBUG` for detailed internal information.
+  - Use `INFO` for high-level application events.
+  - Use `WARN` for recoverable issues.
+  - Use `ERROR` for unexpected failures.
+- **Structured Logging:**  
+  Prefer structured logs (key-value pairs) over plain text for easier parsing and analysis.
+
+---
+
+### 2. Patterns and Conventions
+
+- **Consistent Message Format:**  
+  Follow the standard log message format:  
+  ```
+  [service][component][operation] message {key1=value1, key2=value2}
+  ```
+- **Correlation IDs:**  
+  Always include correlation/request IDs in logs and traces to enable end-to-end request tracking.
+- **No Sensitive Data:**  
+  Never log sensitive information (passwords, tokens, PII).
+- **Error Handling:**  
+  Log errors with stack traces and relevant context, but avoid logging the same error multiple times in a single request flow.
+- **Observability Tags:**  
+  Use standardized tags/labels for metrics and traces (e.g., `env`, `service`, `version`).
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Over-Logging:**  
+  Avoid excessive logging, especially at high verbosity levels in production, as it can impact performance and increase costs.
+- **Missing Context:**  
+  Do not log events without sufficient context (e.g., user ID, operation name).
+- **Ignoring Failures:**  
+  Do not silently ignore logging or tracing failures; handle them gracefully and report if necessary.
+- **Hardcoding Loggers:**  
+  Avoid hardcoding logger instances or configurations within business logic.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Centralize Configuration:**  
+  Make all logging and observability configuration changes in a single, well-documented location.
+- **Reusable Components:**  
+  When adding new loggers or tracers, create reusable components or middleware to avoid duplication.
+- **Backward Compatibility:**  
+  Ensure changes do not break existing log formats or observability dashboards.
+- **Documentation:**  
+  Document any new log fields, metrics, or trace spans added for future maintainers.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Performance Impact:**  
+  Logging and observability can introduce latency; avoid synchronous logging in performance-critical paths.
+- **Log Retention:**  
+  Be aware of log retention policies and storage limits; do not assume logs are kept indefinitely.
+- **Third-Party Integrations:**  
+  Only use approved third-party logging/observability tools and ensure they comply with security and privacy requirements.
+- **Sampling:**  
+  High-volume traces or logs may be sampled; do not rely on every event being recorded in production.
+
+---
+
+By following these rules and guidelines, developers can ensure that logging and observability are effective, maintainable, and valuable for both operational monitoring and debugging.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `logger.py` | Sure! Please provide the columns or the content of `logger.py` you want summarized. | Core functionality |
+
+# Functional Requirements & Features: Logging and Observability
+
+This section defines the functional requirements and product features for the unified logging utility implemented in `codegraph/codegraph/utils/logger.py` within the DevRox platform. These requirements are intended for AI coding agents and tools to ensure that any code modifications preserve the intended logging and observability functionality.
+
+---
+
+## 1. Core Functionality
+
+The logging utility must provide the following core features:
+
+- **Centralized Logger Instance**
+  - A single logger instance named `"codegraph"` must be created and made available for import throughout the system.
+  - All modules must use this logger for emitting log messages to ensure consistency.
+
+- **Configurable Log Level**
+  - The logger’s log level must be settable via the `LOG_LEVEL` environment variable.
+  - If `LOG_LEVEL` is not set, the default log level must be `"INFO"`.
+
+- **Standardized Log Message Formatting**
+  - All log messages must follow a consistent format:
+    - Timestamp (`%(asctime)s`)
+    - Log level (`%(levelname)s`)
+    - Logger name (`%(name)s`)
+    - Log message (`%(message)s`)
+  - The format string must be: `'%(asctime)s [%(levelname)s] %(name)s: %(message)s'`
+
+- **Stream Output Handler**
+  - Log messages must be output to standard output (stdout) using a `StreamHandler`.
+  - The handler must use the standardized formatter described above.
+
+- **Importable Logger**
+  - The logger instance must be easily importable and usable in any module within the DevRox system.
+
+---
+
+## 2. User Problems Solved
+
+The logging utility addresses the following business and user problems:
+
+- **Consistent Logging Across Components**
+  - Ensures all logs are uniform, making debugging and monitoring more efficient.
+
+- **Configurable Verbosity**
+  - Allows dynamic adjustment of log detail (e.g., DEBUG, INFO, WARNING) without code changes, supporting different operational needs (development, testing, production).
+
+- **Improved Observability**
+  - Standardized log formatting enhances readability and enables easier integration with log aggregation and monitoring tools.
+
+- **Reduced Development Overhead**
+  - Centralizes logging configuration, eliminating the need for repeated logger setup in multiple modules.
+
+- **Compatibility with Modern DevOps**
+  - Stream output is compatible with containerized environments and centralized log collection systems.
+
+---
+
+## 3. Acceptance Criteria
+
+Any implementation or modification must satisfy the following criteria:
+
+1. **Logger Instance**
+   - There must be a single logger named `"codegraph"` accessible for import.
+
+2. **Log Level Configuration**
+   - The logger’s level must be set from the `LOG_LEVEL` environment variable.
+   - If `LOG_LEVEL` is unset, the logger must default to `"INFO"` level.
+
+3. **Log Formatting**
+   - All log messages must include timestamp, log level, logger name, and message in the format:  
+     `YYYY-MM-DD HH:MM:SS,mmm [LEVEL] codegraph: message`
+
+4. **Output Handler**
+   - The logger must use a `StreamHandler` that outputs to standard output.
+   - The handler must apply the standardized formatter.
+
+5. **No Duplicate Handlers**
+   - The logger must not add multiple handlers if the module is imported multiple times.
+
+6. **Importability**
+   - The logger must be importable as `from codegraph.utils.logger import logger` and usable directly.
+
+7. **Thread Safety**
+   - The logger configuration must be thread-safe and not cause race conditions in multi-threaded environments.
+
+---
+
+## 4. Feature Dependencies
+
+This logging utility depends on the following system components:
+
+- **Python Standard Library**
+  - Uses the `logging` and `os` modules.
+- **Environment Configuration**
+  - Relies on the presence (or absence) of the `LOG_LEVEL` environment variable.
+- **System Output**
+  - Requires access to standard output (stdout) for log emission.
+
+---
+
+## 5. Edge Cases
+
+The implementation must handle the following edge cases:
+
+1. **Invalid `LOG_LEVEL` Value**
+   - If `LOG_LEVEL` is set to an invalid value (not a recognized logging level), the logger must default to `"INFO"` and optionally emit a warning.
+
+2. **Multiple Imports**
+   - Importing the logger module multiple times must not result in duplicate handlers or repeated log messages.
+
+3. **No Environment Variable**
+   - If `LOG_LEVEL` is not set, the logger must default to `"INFO"` without error.
+
+4. **Non-Standard Output Environments**
+   - In environments where stdout is not available, the logger must fail gracefully or provide a fallback.
+
+5. **Concurrent Logging**
+   - Logging from multiple threads or processes must not result in message corruption or loss.
+
+---
+
+**Note:**  
+Any changes to the logging utility must preserve these requirements to ensure consistent, reliable, and configurable logging and observability across the DevRox platform.

@@ -1,0 +1,306 @@
+---
+description: Transforms raw source code into rich, multi-layered documentation artifacts using knowledge graphs, LLMs, and modular workflows, accelerating developer onboarding and improving codebase comprehension.
+globs: topicwise_documentation_workflow.py, types.py, helpers.py, hi_docs_workflow.py, storm_workflow.py, clustering_nodes.py, filewise_documentation_workflow.py, lambda_function.py, test_driver_serialization.py, test_storm.py, Dockerfile, workflow_nodes.py
+alwaysApply: false
+---
+
+# Automated Multi-Stage Codebase Documentation Documentation
+
+Transforms raw source code into rich, multi-layered documentation artifacts using knowledge graphs, LLMs, and modular workflows, accelerating developer onboarding and improving codebase comprehension.
+
+## Subtopics
+
+- High-Level and Topicwise Documentation Workflows
+- Workflow Reliability and Neo4j Driver Management
+- Containerized Documentation Workflow Execution
+
+## Product Requirements: Automated Multi-Stage Codebase Documentation
+
+### 1. Main Purpose
+
+- To automatically generate, update, and maintain comprehensive documentation for complex codebases through a multi-stage process, improving code understanding, onboarding, and maintainability.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Automated Parsing:** Analyze codebase structure, dependencies, and comments across multiple languages.
+- **Multi-Stage Documentation:**
+  1. **Stage 1:** Extract and document high-level architecture and module overviews.
+  2. **Stage 2:** Generate detailed API references, function/class documentation, and inline comments.
+  3. **Stage 3:** Aggregate usage examples, diagrams, and cross-references.
+- **Continuous Integration:** Trigger documentation updates on code changes (e.g., via CI/CD pipelines).
+- **Customizable Output:** Support for multiple formats (Markdown, HTML, PDF).
+- **Search and Navigation:** Enable full-text search and easy navigation within generated docs.
+- **Versioning Support:** Maintain documentation for multiple codebase versions/releases.
+- **Integration Hooks:** APIs or plugins for integration with popular code hosting platforms (e.g., GitHub, GitLab).
+
+---
+
+### 3. Critical Business Rules
+
+- Documentation must always reflect the current state of the codebase.
+- Sensitive or proprietary information (e.g., secrets, credentials) must never be included in generated documentation.
+- All public APIs and interfaces must be documented; private/internal code may be optionally included.
+- Documentation generation must not block or significantly delay CI/CD pipelines.
+- Generated documentation must be accessible to authorized users only, if required by business policy.
+
+---
+
+### 4. User Requirements and Constraints
+
+- **User Roles:** Support for developers, technical writers, and project managers.
+- **Configuration:** Users must be able to configure which parts of the codebase are documented and the level of detail.
+- **Resource Usage:** The tool should be efficient and not require excessive compute or memory resources.
+- **Language Support:** Must support all primary languages used in the codebase.
+- **Accessibility:** Documentation output must meet accessibility standards (e.g., WCAG 2.1).
+- **Security:** Must comply with organizational security and privacy policies.
+
+---
+
+### 5. Important Edge Cases
+
+- **Non-Standard Code Structures:** Handle monorepos, polyglot codebases, and unconventional project layouts.
+- **Incomplete or Poorly Commented Code:** Generate useful documentation even when code comments are sparse or missing.
+- **Large Codebases:** Efficiently process and document very large repositories without timeouts or failures.
+- **Circular Dependencies:** Correctly document modules with circular references.
+- **Third-Party/External Code:** Exclude or clearly separate documentation for external dependencies.
+- **Merge Conflicts:** Handle documentation updates gracefully during concurrent code changes or merge conflicts.
+- **Legacy Code:** Support documentation for legacy code with outdated or deprecated constructs.
+
+---## Usage Rules and Guidelines
+
+This section outlines the essential rules, conventions, and best practices for using the **Automated Multi-Stage Codebase Documentation** component. Adhering to these guidelines will ensure consistency, maintainability, and effectiveness of the documentation process across the codebase.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Integration**:  
+  - Import and initialize the documentation component at the root of your project or within the designated documentation pipeline.
+  - Ensure all relevant modules and submodules are registered with the documentation stages.
+- **Execution**:  
+  - Trigger the documentation process via the provided CLI command or API endpoint (e.g., `npm run doc:generate` or `python generate_docs.py`).
+  - Review generated outputs in the specified documentation directory (e.g., `/docs/`).
+- **Configuration**:  
+  - Use the provided configuration file (e.g., `docgen.config.js` or `docgen.yaml`) to customize stages, input paths, and output formats.
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Stage Naming**:  
+  - Name each documentation stage descriptively (e.g., `ExtractAPIs`, `AnnotateTypes`, `GenerateMarkdown`).
+- **File Structure**:  
+  - Place stage-specific scripts or modules under a dedicated directory (e.g., `/doc-stages/`).
+- **Annotation Syntax**:  
+  - Use standardized comment blocks (e.g., JSDoc, reStructuredText) as required by the documentation parser.
+- **Commit Messages**:  
+  - Prefix documentation-related commits with `[docs]` for traceability.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Skipping Stages**:  
+  - Avoid bypassing any stage in the pipeline, as this may result in incomplete or inconsistent documentation.
+- **Hardcoding Paths**:  
+  - Do not hardcode file paths or configuration values; always use environment variables or configuration files.
+- **Mixing Concerns**:  
+  - Refrain from embedding documentation logic within business logic modules.
+- **Ignoring Errors**:  
+  - Do not suppress or ignore errors during documentation generation; always address and resolve them.
+
+---
+
+### 4. Best Practices for Extension and Modification
+
+- **Modular Design**:  
+  - Implement new stages as independent, reusable modules.
+- **Testing**:  
+  - Write unit and integration tests for any custom stages or plugins.
+- **Documentation**:  
+  - Document any changes or extensions to the pipeline within the `/docs/` directory and update the configuration file accordingly.
+- **Review Process**:  
+  - Submit all modifications via pull requests and request code reviews from the documentation maintainers.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Supported Languages**:  
+  - The component may only support specific programming languages (e.g., JavaScript, Python). Check compatibility before use.
+- **Performance**:  
+  - Large codebases may result in longer documentation generation times; consider running the process during off-peak hours.
+- **Customization Limits**:  
+  - Some stages may have limited customization options; refer to the official documentation for details.
+- **Dependency Management**:  
+  - Ensure all required dependencies for each stage are installed and up to date.
+
+---
+
+By following these rules and guidelines, developers can ensure that the Automated Multi-Stage Codebase Documentation component is used effectively and consistently throughout the project.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `topicwise_documentation_workflow.py` | Sure! Please provide the columns or the content of the file "topicwise_documentation_workflow.py" so I can summarize accordingly. | Core functionality |
+| `types.py` | Sure! Please provide the columns or the content of `types.py` you want summarized. | Core functionality |
+| `helpers.py` | Sure! Please provide the columns or the content of `helpers.py` you want summarized. | Core functionality |
+| `hi_docs_workflow.py` | Sure! Please provide the columns or the content of **hi_docs_workflow.py** so I can summarize each accordingly. | Core functionality |
+| `storm_workflow.py` | Sure! Please provide the columns or the content of the columns you want summarized. | Core functionality |
+| `clustering_nodes.py` | Sure! Please provide the columns or the content of `clustering_nodes.py` so I can summarize each accordingly. | Core functionality |
+| `filewise_documentation_workflow.py` | Sure! Please provide the columns or the content of `filewise_documentation_workflow.py` so I can summarize each accordingly. | Core functionality |
+| `lambda_function.py` | Sure! Please provide the columns or the content of `lambda_function.py` you want summarized. | Core functionality |
+| `test_driver_serialization.py` | Sure! Please provide the columns you want summarized for **test_driver_serialization.py**. | Core functionality |
+| `test_storm.py` | Sure! Please provide the columns or the content of **test_storm.py** so I can summarize accordingly. | Core functionality |
+| `Dockerfile` |  | Purpose                              | Key Components                          |
+|------------------------------------|---------------------------------------|
+| Automate container image creation  | FROM, RUN, COPY, CMD, ENV, EXPOSE     | |
+| `workflow_nodes.py` | Sure! Please provide the columns you want me to summarize for workflow_nodes.py. | Core functionality |
+
+# Functional Requirements & Features: Automated Multi-Stage Codebase Documentation
+
+This section defines the functional requirements and product features for the **Automated Multi-Stage Codebase Documentation** component, as implemented in the files:
+- `codegraph/hi_docs/hi_docs_workflow.py`
+- `codegraph/hi_docs/topicwise_documentation_workflow.py`
+- `codegraph/hi_docs/types.py`
+- `codegraph/hi_docs/helpers.py`
+
+This documentation is optimized for AI coding tools (e.g., Cursor) and must be preserved when modifying or extending the codebase.
+
+---
+
+## 1. Core Functionality
+
+### 1.1 High-Level Documentation Workflow Orchestration
+- Construct and execute a directed state graph of modular workflow nodes, each representing a discrete documentation processing step.
+- Nodes must include:
+  - Repository info loading
+  - Module loading
+  - Code clustering
+  - Cluster summarization
+  - Final summary generation (using a large LLM)
+  - Component relationship extraction
+  - Markdown enhancement
+  - Summary storage and S3 upload
+- Each node must be wrapped with memory monitoring and garbage collection logic.
+
+### 1.2 State Management
+- Use a strongly-typed, shared state dictionary (`DocumentationState`) for passing configuration, credentials, intermediate results, and outputs between workflow nodes.
+- Enforce explicit state passing and merging using custom reducers for lists and dictionaries.
+
+### 1.3 LLM Coordination
+- Instantiate and manage both small and large LLM providers.
+- Use small LLMs for most summarization steps; switch to a large LLM for final comprehensive summaries and in-depth interviews.
+
+### 1.4 External Service Integration
+- Integrate with:
+  - **Neo4j** for knowledge graph management (codebase and documentation relationships)
+  - **AWS S3** for artifact storage (documentation files, zip archives)
+  - **AWS DynamoDB** for job status tracking
+  - **AWS ECS Fargate** for asynchronous triggering of topicwise documentation workflows
+
+### 1.5 Topicwise and Subtopic Documentation Generation
+- Load nested JSON summaries from S3 and process each topic and subtopic individually.
+- For each topic/subtopic:
+  - Conduct LLM-powered "interviews" with simulated analyst roles (Technical Architecture Analyst, Product Features Analyst)
+  - Generate detailed, role-specific documentation sections (features, requirements, usage rules, edge cases)
+  - Format output as markdown for both AI tools (`.mdc`) and human readers (`.md`)
+  - Upload documentation to S3 and update the knowledge graph
+
+### 1.6 Parallel and Asynchronous Processing
+- Use thread pools to process multiple topics and interviews in parallel.
+- Trigger topicwise documentation workflow asynchronously after high-level workflow completion.
+
+### 1.7 Documentation Packaging and Open Questions
+- Package all generated documentation into a zip archive and upload to S3.
+- For each topic, generate a "Questions for Human Clarification" section to capture context not inferable from code.
+
+### 1.8 Utility Functions
+- Provide helpers for:
+  - Token counting
+  - Hierarchical topic organization
+  - Parsing final summaries into structured JSON
+  - Markdown conversion
+
+---
+
+## 2. User Problems Solved
+
+- **Manual Documentation Burden:** Automates the generation of comprehensive, up-to-date documentation for large, complex codebases.
+- **Inconsistent or Outdated Docs:** Ensures documentation is always synchronized with the codebase and covers all components and relationships.
+- **Lack of Technical and Product Context:** Produces multi-perspective documentation (technical, product, usage) via LLM-driven interviews.
+- **Resource Inefficiency:** Monitors and optimizes memory usage, preventing leaks and failures during large-scale processing.
+- **Poor Developer Experience:** Provides structured, navigable, and AI-tool-optimized documentation, improving onboarding and maintenance.
+- **Missing Business Context:** Captures open questions for human clarification, enabling developers to fill in gaps that AI cannot infer.
+- **Status and Progress Visibility:** Updates DynamoDB with real-time job status for user-facing progress tracking.
+
+---
+
+## 3. Acceptance Criteria
+
+### 3.1 Workflow Execution
+- The high-level workflow must execute all required nodes in the correct order, with explicit state passing and no implicit mutations.
+- Each node must be wrapped with memory monitoring and garbage collection.
+- The workflow must update DynamoDB status at key milestones: "PROCESSING", "COMPLETED", "FAILED".
+
+### 3.2 State Management
+- All workflow nodes must use the shared `DocumentationState` dictionary.
+- State merging must use custom reducers for lists and dictionaries to prevent data loss or duplication.
+
+### 3.3 LLM Usage
+- Small LLMs must be used for intermediate summarization steps.
+- The final summary and in-depth interviews must use a large LLM.
+- LLM prompts for interviews must reference specific file paths and roles.
+
+### 3.4 External Integrations
+- All generated documentation artifacts must be uploaded to S3 under structured paths.
+- The Neo4j knowledge graph must be updated with topics, subtopics, and file relationships.
+- ECS Fargate must be used to trigger the topicwise documentation workflow asynchronously.
+
+### 3.5 Topicwise Documentation
+- For each topic and subtopic:
+  - Conduct both technical and product analyst interviews.
+  - Generate markdown documentation in both `.mdc` (for AI tools) and `.md` (for humans).
+  - Include a "Questions for Human Clarification" section.
+- All topic and subtopic documentation must be uploaded to S3 and linked in the knowledge graph.
+
+### 3.6 Parallelization and Error Handling
+- Topic and subtopic processing must be parallelized using thread pools.
+- Errors in processing one topic/subtopic must not halt the entire workflow; errors must be logged and status updated accordingly.
+
+### 3.7 Documentation Packaging
+- All generated documentation must be packaged into a zip archive and uploaded to S3.
+
+### 3.8 Utility Functions
+- Topic organization must correctly group subtopics under main topics using numeric prefixes.
+- Final summary parsing must handle missing sections and unusual formatting gracefully.
+- Markdown conversion must include metadata, summaries, topic connections, and open questions.
+
+---
+
+## 4. Feature Dependencies
+
+- **State Management:** All workflow nodes depend on the `DocumentationState` type and custom reducers from `types.py`.
+- **LLM Providers:** Summarization and interview steps depend on the availability and correct configuration of both small and large LLMs.
+- **Cloud Services:** S3, DynamoDB, Neo4j, and ECS Fargate integrations must be available and correctly configured.
+- **Helpers:** Topic organization, summary parsing, and markdown conversion depend on utility functions in `helpers.py`.
+- **Knowledge Graph:** Topicwise documentation and file relationships depend on Neo4j updates.
+- **Status Tracking:** User-facing progress depends on DynamoDB updates at each workflow milestone.
+
+---
+
+## 5. Edge Cases
+
+- **Large Codebases:** Must handle repositories with thousands of files and deeply nested modules without memory leaks or timeouts.
+- **Missing or Malformed Input:** If the input summary or topic list is missing or malformed, the workflow must log the error, update status, and continue processing other items.
+- **Unusual Topic Naming:** Topic organization must handle topics/subtopics with missing or non-numeric prefixes, grouping orphans under "Component Group" topics.
+- **LLM Failures:** If an LLM call fails, the workflow must retry (if possible), log the error, and proceed with other topics.
+- **Cloud Service Outages:** If S3, DynamoDB, or Neo4j are unavailable, the workflow must log the error, update status, and fail gracefully.
+- **Stale Documentation:** Before generating new documentation, existing component docs must be deleted to prevent conflicts.
+- **Parallel Processing Failures:** If a thread fails during parallel topic processing, it must not affect other threads; errors must be logged per topic.
+- **Markdown Formatting:** Markdown conversion must handle edge cases such as missing metadata, empty sections, or special characters in summaries.
+
+---
+
+**Note:** All requirements above are critical for preserving the integrity, reliability, and utility of the Automated Multi-Stage Codebase Documentation component, especially when modified or extended by AI coding tools.

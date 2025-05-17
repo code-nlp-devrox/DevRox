@@ -6,28 +6,23 @@ from codegraph.codegraph.topological_order import CodeEmbeddingClusterer
 from codegraph.chatbot.src.bot.reflection_bot import get_bot
 from codegraph.codegraph.config import get_provider_llm
 from neo4j import GraphDatabase
+from neo4j.exceptions import ServiceUnavailable
+import gc
+import json
+from sklearn.cluster import AgglomerativeClustering
+import numpy as np
 
 from .types import DocumentationState
 from .workflow_nodes import with_neo4j_driver
 
+# Consolidated Neo4j helper
+from codegraph.kg_gen_workflow.neo4j_utils import get_neo4j_driver as _common_get_driver
+
 logger = logging.getLogger(__name__)
 
 def get_neo4j_driver():
-    """Create and return a Neo4j driver using environment variables."""
-    neo4j_uri = os.getenv("NEO4J_URI")
-    neo4j_user = os.getenv("NEO4J_USER")
-    neo4j_password = os.getenv("NEO4J_PASSWORD")
-    
-    if not all([neo4j_uri, neo4j_user, neo4j_password]):
-        logger.error("Missing Neo4j connection parameters in environment variables")
-        return None
-    
-    try:
-        driver = GraphDatabase.driver(neo4j_uri, auth=(neo4j_user, neo4j_password), max_connection_lifetime=200)
-        return driver
-    except Exception as e:
-        logger.error(f"Error creating Neo4j driver: {e}")
-        return None
+    """Backward-compat shim that now forwards to the shared utility."""
+    return _common_get_driver()
 
 def generate_topological_clusters(state: DocumentationState) -> DocumentationState:
     """
@@ -140,13 +135,86 @@ def generate_topological_clusters(state: DocumentationState) -> DocumentationSta
                 
                 structured_clusters.append(cluster_entry)
             
-            # Update state with clusters
-            state_with_driver["clusters"] = structured_clusters
-            state_with_driver["total_clusters"] = len(top_clusters)
-            state_with_driver["total_subclusters"] = sum(len(subclusters.get(cid, [])) for cid in top_clusters)
-            
-            logger.info(f"Generated {state_with_driver['total_clusters']} clusters and {state_with_driver['total_subclusters']} subclusters")
-            
+            # ------------------------------------------------------------------
+            # Step 4: Re-cluster the **selected key files** for balanced summaries
+            # ------------------------------------------------------------------
+
+            selected_files_all = [fp for kf_list in key_files_by_cluster.values() for fp, _ in kf_list]
+
+            balanced = _recluster_key_files(selected_files_all, clusterer)
+
+            if balanced:
+                logger.info(
+                    f"Re-clustered {len(selected_files_all)} key files into {len(balanced)} balanced clusters"
+                )
+
+                # -----------------------------------------------------------------------------------
+                # Build *structured* clusters preserving hierarchical IDs produced by the algorithm
+                # -----------------------------------------------------------------------------------
+
+                bal_top: Dict[str, List[str]] = {}
+                bal_sub: Dict[str, List[str]] = {}
+
+                for cid, files in balanced.items():
+                    if "." in cid:
+                        parent = cid.split(".")[0]
+                        bal_sub.setdefault(parent, []).append(cid)
+                    else:
+                        bal_top[cid] = files
+
+                balanced_structured: List[Dict[str, Any]] = []
+
+                # Helper to sort numeric/hierarchical IDs
+                def _sort_id(item):
+                    part = item
+                    try:
+                        return float(part)
+                    except Exception:
+                        return float("inf")
+
+                for parent_id in sorted(bal_top.keys(), key=_sort_id):
+                    parent_files = bal_top[parent_id]
+
+                    cluster_entry = {
+                        "cluster_id": parent_id,
+                        "files": parent_files,
+                        "key_files": parent_files,
+                        "subclusters": [],
+                    }
+
+                    if parent_id in bal_sub:
+                        for sub_id in sorted(
+                            bal_sub[parent_id],
+                            key=lambda x: float(x.split(".")[1]) if x.split(".")[1].replace('.', '', 1).isdigit() else float('inf'),
+                        ):
+                            sub_files = balanced[sub_id]
+                            cluster_entry["subclusters"].append(
+                                {
+                                    "cluster_id": sub_id,
+                                    "files": sub_files,
+                                    "key_files": sub_files,
+                                }
+                            )
+
+                    balanced_structured.append(cluster_entry)
+
+                # Save original clusters for reference
+                state_with_driver["original_clusters"] = structured_clusters
+
+                # Replace clusters with balanced hierarchy
+                state_with_driver["clusters"] = balanced_structured
+                state_with_driver["total_clusters"] = len(bal_top)
+                state_with_driver["total_subclusters"] = sum(len(v) for v in bal_sub.values())
+            else:
+                # Fallback to original clusters when re-clustering not applicable
+                state_with_driver["clusters"] = structured_clusters
+                state_with_driver["total_clusters"] = len(top_clusters)
+                state_with_driver["total_subclusters"] = sum(len(subclusters.get(cid, [])) for cid in top_clusters)
+
+            logger.info(
+                f"Final cluster counts – top-level: {state_with_driver['total_clusters']}, sub-clusters: {state_with_driver['total_subclusters']}"
+            )
+
             return state_with_driver
         except Exception as e:
             error_msg = f"Error generating topological clusters: {e}"
@@ -158,14 +226,14 @@ def generate_topological_clusters(state: DocumentationState) -> DocumentationSta
 
 def summarize_code_clusters(state: DocumentationState) -> DocumentationState:
     """
-    Summarize the code clusters and subclusters.
-    Uses reflection bot for enhanced contextual understanding.
+    Summarize the code clusters and subclusters without organizing into a hierarchy.
+    Simply generates summaries for each cluster and subcluster independently.
     
     Args:
         state: Current documentation state with clusters
         
     Returns:
-        Updated state with cluster summaries
+        Updated state with cluster summaries in flat structure
     """
     try:
         # Extract required information
@@ -190,7 +258,7 @@ def summarize_code_clusters(state: DocumentationState) -> DocumentationState:
         
         if not clusters:
             logger.warning("No clusters found to summarize")
-            state["identified_topics"] = []
+            state["cluster_summaries"] = []
             return state
         
         logger.info(f"Starting summarization of {len(clusters)} clusters using reflection bot")
@@ -198,9 +266,42 @@ def summarize_code_clusters(state: DocumentationState) -> DocumentationState:
         # Extract language information
         language = language_info.get("language", repo_info.get("language", "unknown"))
         
-        # Process each cluster to generate summaries
-        identified_topics = []
+        # Function to retrieve filewise documentation from Neo4j
+        def get_filewise_documentation(file_paths):
+            """Retrieve documentation for multiple files from Neo4j"""
+            docs = {}
+            if not file_paths or not driver:
+                return docs
+                
+            try:
+                with driver.session() as session:
+                    # Query to get documentation for multiple files at once
+                    query = """
+                    MATCH (m:MODULE)
+                    WHERE m.file_path IN $file_paths AND m.documentation IS NOT NULL
+                    RETURN m.file_path AS file_path, m.documentation AS documentation
+                    """
+                    result = session.run(query, {"file_paths": file_paths})
+                    
+                    for record in result:
+                        file_path = record["file_path"]
+                        doc = record["documentation"]
+                        if doc and len(doc.strip()) > 0:
+                            docs[file_path] = doc
+                            
+                    logger.info(f"Retrieved documentation for {len(docs)} files out of {len(file_paths)} requested")
+                    return docs
+            except Exception as e:
+                logger.error(f"Error retrieving filewise documentation: {e}")
+                return {}
         
+        # Process each cluster to generate summaries
+        all_summaries = []
+        
+        # Keep track of index for naming
+        cluster_index = 0
+        
+        # First pass: Process clusters without subclusters and collect all subclusters
         for i, cluster in enumerate(clusters):
             try:
                 # Get the files in this cluster to include in summary
@@ -217,72 +318,107 @@ def summarize_code_clusters(state: DocumentationState) -> DocumentationState:
                 subclusters = cluster.get("subclusters", [])
                 has_subclusters = len(subclusters) > 0
                 
-                # Only summarize the cluster if it doesn't have subclusters
-                cluster_summary = ""
-                component_name = f"Component {i+1}"
+                # Use file paths to generate a temp name for reference
+                default_name = f"Cluster_{cluster_index}"
+                cluster_index += 1
                 
+                # Only summarize the cluster if it doesn't have subclusters
                 if not has_subclusters:
-                    logger.info(f"Summarizing cluster {i+1} without subclusters")
+                    logger.info(f"Summarizing standalone cluster {i+1} with {len(file_paths)} files")
+                    
+                    # Retrieve filewise documentation from Neo4j for key files
+                    filewise_docs = get_filewise_documentation(file_paths)
+                    filewise_context = ""
+                    
+                    if filewise_docs:
+                        # Format the documentation for use in the prompt
+                        filewise_context = "## Existing File Documentation:\n\n"
+                        for file_path, doc in filewise_docs.items():
+                            filewise_context += f"### {file_path}\n{doc.strip()}\n\n"
+                        logger.info(f"Added documentation from {len(filewise_docs)} files to cluster analysis")
                     
                     # Use the reflection bot to analyze the cluster files
                     try:
                         # Just pass file paths to the reflection bot
-                        logger.info(f"Using reflection bot to analyze cluster {i+1} with {len(file_paths)} files")
+                        logger.info(f"Using reflection bot to analyze standalone cluster with {len(file_paths)} files")
                         
-                        analysis_query = f"""Analyze and summarize the purpose and functionality of the component that includes these files: {', '.join(file_paths)}
+                        analysis_query = f"""Analyze and provide a comprehensive assessment of the code that includes these files: 
 
-Please provide a concise summary of what this component does and how it fits into the larger system.
+{', '.join(file_paths)}
+
+Please provide a detailed analysis of:
+• For each file output `### <file_path>`.  Describe purpose, key APIs, and how it cooperates with its siblings.
+• Reference symbols (function / class names) explicitly.
+• The length of the summary for each file should be based on the file's importance to the sub-cluster. 
+• Core files should have a detailed summary, while peripheral files can be summarized in a small paragraph.
+
+Focus on understanding the code's purpose from both a technical and business perspective.
 """
                         
                         bot_response = reflection_bot.analyze(analysis_query)
                         bot_analysis = bot_response if isinstance(bot_response, str) else bot_response.get("analysis", "")
                         
-                        # Create summarization prompt
-                        cluster_summary_prompt = f"""
-                        You are analyzing a cluster of related files in a {language} codebase.
+                        # Create summarization prompt with filewise documentation
+                        summary_prompt = f"""
+                        You are acting as a *Codebase Documentation Compiler*.
 
-                        Based on the information below, provide a concise summary of what this code component does.
-                        Focus on identifying:
-                        1. The main purpose and functionality
-                        2. How it fits into the larger system
-                        3. An appropriate name for this component
+                        The following list of **balanced key files** belongs to the cluster *{default_name}*.
+                        For **each file** you MUST generate a documentation block.
 
-                        Files in this cluster:
-                        {', '.join(file_paths[:10])}
+                        REQUIRED format **for every individual file**:
 
-                        Repository Type: {language} codebase
-                        {repo_description}
+                        ### <file_path>
+                        1. File Purpose and Overview – Detailed description of the file's purpose, key APIs, and how it cooperates with its siblings.
+                        2. Architectural Integration – bullet or paragraph on upstream dependencies, downstream dependents, and data flows.
+                        3. Interfaces & Public API – Bullet list of exported symbols that other modules consume.
+                        4. Internal Implementation Highlights – Bullet points on key algorithms or tricky logic.
+                        5. Dependency Information – single short sentence or omit if redundant (a full dependency section exists elsewhere).
 
-                        Analysis:
+                        AFTER you have written documentation for every file, append:
+                        ## Cluster Overview
+                        A cohesive summary (1-2 paragraphs) describing how these files work together and how this cluster interfaces with the rest of the system.
+
+                        Context you can rely on:
+                          – Repository language: {language}
+                          – Repo description: {repo_description}
+                          – Files in this cluster ({len(file_paths)}): {', '.join(file_paths)}
+
+                        Where available you may quote or adapt the **Existing file-level docs** provided below verbatim so the wording stays
+                        consistent with the `.human` documentation style.  If a file does *not* yet have documentation, craft a block
+                        that follows the same structure based on your analysis of the code and the additional LLM analysis.
+
+                        Existing file-level docs (may be empty):
+                        {filewise_context}
+
+                        Additional analysis from another LLM (may be noisy):
                         {bot_analysis}
 
-                        Your response should be in this format:
-                        [Component Name]: Brief summary of purpose and functionality.
+                        IMPORTANT OUTPUT RULES:
+                        • Use Markdown.
+                        • Preserve the heading order and numbering exactly as specified.
+                        • Do NOT wrap the entire output in a code block.
                         """
                         
                         # Generate summary using large LLM
-                        cluster_response = large_llm.invoke(cluster_summary_prompt)
-                        cluster_summary = cluster_response.content.strip()
+                        summary_response = large_llm.invoke(summary_prompt)
+                        content_summary = summary_response.content.strip()
                         
-                        # Extract component name if possible
-                        component_name_match = re.match(r'\[([^\]]+)\]:', cluster_summary)
-                        if component_name_match:
-                            component_name = component_name_match.group(1).strip()
-                            cluster_summary = cluster_summary.replace(f"[{component_name}]:", "").strip()
-                        else:
-                            component_name = f"Component {i+1}"
+                        # Create summary object
+                        summary_obj = {
+                            "temp_id": default_name,
+                            "summary": content_summary,
+                            "files": file_paths,
+                            "is_subcluster": False
+                        }
                         
-                        logger.info(f"Generated summary for cluster {i+1}: {component_name}")
+                        # Add to summaries list
+                        all_summaries.append(summary_obj)
+                        
+                        logger.info(f"Generated summary for standalone cluster {i+1}")
                     except Exception as bot_error:
                         logger.error(f"Error using reflection bot for cluster {i+1}: {bot_error}")
-                else:
-                    logger.info(f"Skipping summarization for cluster {i+1} because it has {len(subclusters)} subclusters")
-                    cluster["summary"] = ""
-                    cluster["topic"] = component_name
                 
-                # Process subclusters - always process all subclusters
-                sub_topics = []
-                
+                # Process all subclusters independently 
                 for j, subcluster in enumerate(subclusters):
                     try:
                         # Get the files in this subcluster
@@ -295,89 +431,198 @@ Please provide a concise summary of what this component does and how it fits int
                             elif isinstance(file_info, str):
                                 sub_file_paths.append(file_info)
                         
-                        # Use reflection bot for subcluster analysis
-                        try:
-                            logger.info(f"Using reflection bot to analyze subcluster {i+1}.{j+1} with {len(sub_file_paths)} files")
+                        # If there are more than 10 key files, split into multiple batches of 10
+                        if len(sub_file_paths) > 10:
+                            logger.info(f"Subcluster {i+1}.{j+1} has {len(sub_file_paths)} files, splitting into batches of 10")
+                            batches = [sub_file_paths[k:k+10] for k in range(0, len(sub_file_paths), 10)]
                             
-                            sub_analysis_query = f"""Analyze and summarize the purpose and functionality of the subcomponent that includes these files: {', '.join(sub_file_paths)}
+                            # Process each batch as a separate "sub-subcluster"
+                            for batch_idx, batch_files in enumerate(batches):
+                                # Generate a name for this batch
+                                batch_name = f"Subcluster_{cluster_index}_Batch_{batch_idx+1}"
+                                cluster_index += 1
+                                
+                                logger.info(f"Processing batch {batch_idx+1}/{len(batches)} with {len(batch_files)} files from subcluster {i+1}.{j+1}")
+                                
+                                # Retrieve filewise documentation for this batch
+                                batch_filewise_docs = get_filewise_documentation(batch_files)
+                                batch_filewise_context = ""
+                                
+                                if batch_filewise_docs:
+                                    batch_filewise_context = "## Existing File Documentation:\n\n"
+                                    for file_path, doc in batch_filewise_docs.items():
+                                        batch_filewise_context += f"### {file_path}\n{doc.strip()}\n\n"
+                                    logger.info(f"Added documentation from {len(batch_filewise_docs)} files to batch {batch_idx+1} of subcluster {i+1}.{j+1}")
+                                
+                                # Use reflection bot for this batch
+                                try:
+                                    logger.info(f"Using reflection bot to analyze batch {batch_idx+1} of subcluster {i+1}.{j+1} with {len(batch_files)} files")
+                                    
+                                    batch_analysis_query = f"""Analyze and provide a comprehensive assessment of the code that includes these files: 
 
-Please provide a concise summary of what this specific subcomponent does and how it relates to the parent component: {component_name}.
+{', '.join(batch_files)}
+
+Please provide a detailed analysis of:
+• For each file output `### <file_path>`.  Describe purpose, key APIs, and how it cooperates with its siblings.
+• Reference symbols (function / class names) explicitly.
+• The length of the summary for each file should be based on the file's importance to the sub-cluster. 
+• Core files should have a detailed summary, while peripheral files can be summarized in a small paragraph.
+
+Focus on understanding the code's purpose from both a technical and business perspective.
 """
-                            
-                            sub_bot_response = reflection_bot.analyze(sub_analysis_query)
-                            sub_bot_analysis = sub_bot_response if isinstance(sub_bot_response, str) else sub_bot_response.get("analysis", "")
-                            
-                            # Create a prompt for the subcluster
-                            subcluster_prompt = f"""
-                            You are analyzing a subcluster of related files within the "{component_name}" component of a {language} codebase.
+                                    
+                                    batch_bot_response = reflection_bot.analyze(batch_analysis_query)
+                                    batch_bot_analysis = batch_bot_response if isinstance(batch_bot_response, str) else batch_bot_response.get("analysis", "")
+                                    
+                                    # Create a prompt for the batch
+                                    batch_summary_prompt = f"""
+                                    You are compiling documentation for *batch {batch_idx+1}/{len(batches)}* of sub-cluster
+                                    {subcluster.get('cluster_id')}.
 
-                            Based on the information below, provide a concise summary of what this specific subcomponent does.
-                            Focus on identifying:
-                            1. The specific functionality this subcomponent provides
-                            2. How it relates to the parent component
-                            3. An appropriate name for this subcomponent
+                                    For **each file** you MUST generate a documentation block.
 
-                            Files in this subcluster:
-                            {', '.join(sub_file_paths[:10])}
+                                    REQUIRED format **for every individual file**:
 
-                            Parent Component: {component_name}
-                            Parent Component Summary: {cluster_summary}
+                                    ### <file_path>
+                                    1. File Purpose and Overview – Detailed description of the file's purpose, key APIs, and how it cooperates with its siblings.
+                                    2. Architectural Integration – bullet or paragraph on upstream dependencies, downstream dependents, and data flows.
+                                    3. Interfaces & Public API – Bullet list of exported symbols that other modules consume.
+                                    4. Internal Implementation Highlights – Bullet points on key algorithms or tricky logic.
+                                    5. Dependency Information – single short sentence or omit if redundant (a full dependency section exists elsewhere).
 
-                            Analysis:
-                            {sub_bot_analysis}
+                                    After all files have been documented append:
+                                    ## Batch Summary
+                                    – 1-2 paragraphs on how these files collectively contribute to the parent sub-cluster.
 
-                            Your response should be in this format:
-                            [Subcomponent Name]: Brief summary of purpose and functionality.
-                            """
+                                    batch_files = {', '.join(batch_files)}
+
+                                    Existing docs (optional):
+                                    {batch_filewise_context}
+
+                                    Reflection-bot analysis (noisy, optional):
+                                    {batch_bot_analysis}
+
+                                    OUTPUT rules: Markdown only, preserve heading numbering, do NOT wrap in code blocks.
+                                    """
+                                    
+                                    # Generate summary for this batch
+                                    batch_response = large_llm.invoke(batch_summary_prompt)
+                                    batch_content_summary = batch_response.content.strip()
+                                    
+                                    # Create summary object
+                                    batch_summary_obj = {
+                                        "temp_id": batch_name,
+                                        "summary": batch_content_summary,
+                                        "files": batch_files,
+                                        "is_subcluster": True,
+                                        "parent_subcluster_id": subcluster.get("cluster_id")
+                                    }
+                                    
+                                    # Add to summaries list
+                                    all_summaries.append(batch_summary_obj)
+                                    
+                                    logger.info(f"Generated summary for batch {batch_idx+1} of subcluster {i+1}.{j+1}")
+                                except Exception as batch_error:
+                                    logger.error(f"Error using reflection bot for batch {batch_idx+1} of subcluster {i+1}.{j+1}: {batch_error}")
+                        else:
+                            # Process the subcluster as a whole (existing code)
+                            sub_default_name = f"Subcluster_{cluster_index}"
+                            cluster_index += 1
                             
-                            # Generate summary for the subcluster
-                            sub_response = large_llm.invoke(subcluster_prompt)
-                            sub_summary = sub_response.content.strip()
+                            # Retrieve filewise documentation from Neo4j for subcluster files
+                            sub_filewise_docs = get_filewise_documentation(sub_file_paths)
+                            sub_filewise_context = ""
                             
-                            # Process the response format
-                            sub_name_match = re.match(r'\[([^\]]+)\]:', sub_summary)
-                            if sub_name_match:
-                                sub_name = sub_name_match.group(1).strip()
-                                sub_component_summary = sub_summary.replace(f"[{sub_name}]:", "").strip()
-                            else:
-                                sub_name = f"Subcomponent {i+1}.{j+1}"
-                                sub_component_summary = sub_summary
+                            if sub_filewise_docs:
+                                # Format the documentation for use in the prompt
+                                sub_filewise_context = "## Existing File Documentation:\n\n"
+                                for file_path, doc in sub_filewise_docs.items():
+                                    sub_filewise_context += f"### {file_path}\n{doc.strip()}\n\n"
+                                logger.info(f"Added documentation from {len(sub_filewise_docs)} files to subcluster {i+1}.{j+1} analysis")
                             
-                            # Store the summary in the subcluster
-                            subcluster["summary"] = sub_component_summary
-                            subcluster["topic"] = sub_name
-                            
-                            # Add to sub_topics list
-                            sub_topics.append({
-                                "sub_topic": sub_name,
-                                "summary": sub_component_summary,
-                                "files": sub_file_paths
-                            })
-                            
-                            logger.info(f"Generated summary for subcluster {i+1}.{j+1}: {sub_name}")
-                            
-                        except Exception as bot_error:
-                            logger.error(f"Error using reflection bot for subcluster {i+1}.{j+1}: {bot_error}")
+                            # Use reflection bot for subcluster analysis
+                            try:
+                                logger.info(f"Using reflection bot to analyze subcluster with {len(sub_file_paths)} files")
+                                
+                                sub_analysis_query = f"""Analyze and provide a comprehensive assessment of the code that includes these files: 
+
+{', '.join(sub_file_paths)}
+
+Please provide a detailed analysis of:
+• For each file output `### <file_path>`.  Describe purpose, key APIs, and how it cooperates with its siblings.
+• Reference symbols (function / class names) explicitly.
+• The length of the summary for each file should be based on the file's importance to the sub-cluster. 
+• Core files should have a detailed summary, while peripheral files can be summarized in a small paragraph.
+Focus on understanding the code's purpose from both a technical and business perspective.
+"""
+                                
+                                sub_bot_response = reflection_bot.analyze(sub_analysis_query)
+                                sub_bot_analysis = sub_bot_response if isinstance(sub_bot_response, str) else sub_bot_response.get("analysis", "")
+                                
+                                # Create a prompt for the subcluster with filewise documentation
+                                sub_summary_prompt = f"""
+                                You are producing documentation for **sub-cluster {subcluster.get('cluster_id')}**.
+
+                                For **each file** you MUST generate a documentation block.
+
+                                REQUIRED format **for every individual file**:
+
+                                ### <file_path>
+                                1. File Purpose and Overview – Detailed description of the file's purpose, key APIs, and how it cooperates with its siblings.
+                                2. Architectural Integration – bullet or paragraph on upstream dependencies, downstream dependents, and data flows.
+                                3. Interfaces & Public API – Bullet list of exported symbols that other modules consume.
+                                4. Internal Implementation Highlights – Bullet points on key algorithms or tricky logic.
+                                5. Dependency Information – single short sentence or omit if redundant (a full dependency section exists elsewhere).
+
+                                AFTER covering every file, append:
+                                ## Sub-cluster Overview
+                                Briefly explain the cohesion of these files and their role in the larger cluster.
+
+                                Files to cover ({len(sub_file_paths)}): {', '.join(sub_file_paths)}
+
+                                Existing docs (may be empty):
+                                {sub_filewise_context}
+
+                                Reflection-bot analysis (optional, may be noisy):
+                                {sub_bot_analysis}
+
+                                OUTPUT rules: Markdown only, preserve heading numbering; no code fences.
+                                """
+                                
+                                # Generate summary for the subcluster using the large LLM
+                                sub_response = large_llm.invoke(sub_summary_prompt)
+                                sub_content_summary = sub_response.content.strip()
+                                
+                                # Create summary object
+                                sub_summary_obj = {
+                                    "temp_id": sub_default_name,
+                                    "summary": sub_content_summary,
+                                    "files": sub_file_paths,
+                                    "is_subcluster": True
+                                }
+                                
+                                # Add to summaries list 
+                                all_summaries.append(sub_summary_obj)
+                                
+                                logger.info(f"Generated summary for subcluster {i+1}.{j+1}")
+                                
+                            except Exception as bot_error:
+                                logger.error(f"Error using reflection bot for subcluster {i+1}.{j+1}: {bot_error}")
+                        
                     except Exception as sub_e:
                         logger.error(f"Error summarizing subcluster {i+1}.{j+1}: {sub_e}")
                         continue
-                
-                # Add to identified topics
-                identified_topics.append({
-                    "topic": component_name,
-                    "summary": cluster_summary,
-                    "files": file_paths,
-                    "sub_topics": sub_topics
-                })
                 
             except Exception as cluster_e:
                 logger.error(f"Error summarizing cluster {i+1}: {cluster_e}")
                 continue
         
-        # Update state with identified topics
-        state["identified_topics"] = identified_topics
+        # Store summaries both in state and directly in workflow object
+        # This is done with a special key that will be recognized by the DocumentationWorkflow
+        state["cluster_summaries"] = all_summaries
+        state["_direct_cluster_summaries"] = all_summaries  # Special key for workflow to detect
         
-        logger.info(f"Completed summarization of {len(identified_topics)} clusters")
+        logger.info(f"Completed summarization of {len(all_summaries)} clusters and subclusters")
         
         # Close the driver connection
         if driver:
@@ -386,5 +631,62 @@ Please provide a concise summary of what this specific subcomponent does and how
         return state
     except Exception as e:
         logger.error(f"Error in cluster summarization: {e}")
-        state["identified_topics"] = state.get("identified_topics", [])
+        state["cluster_summaries"] = []
+        state["_direct_cluster_summaries"] = []  # Special key for workflow to detect
         return state 
+
+def log_memory_usage(label="Current"):
+    """Log current memory usage"""
+    try:
+        import psutil
+        process = psutil.Process(os.getpid())
+        memory_info = process.memory_info()
+        memory_mb = memory_info.rss / (1024 * 1024)  # Convert to MB
+        logger.info(f"MEMORY: {label} - {memory_mb:.2f} MB")
+    except Exception as e:
+        logger.error(f"Error logging memory usage: {e}")
+
+def _recluster_key_files(
+    selected_files: List[str],
+    clusterer: CodeEmbeddingClusterer,
+    *,
+    desired_cluster_size: int = 8,
+    max_depth: int = 2,
+    **_ignored,
+) -> Dict[str, List[str]]:
+    """Re-cluster the key files using the *same* hierarchical algorithm used in
+    `CodeEmbeddingClusterer.smart_hierarchical_clustering`.
+
+    We reuse the existing `clusterer` but temporarily **restrict its
+    `reduced_embeddings`** to only the selected key-file vectors, then call the
+    built-in `smart_hierarchical_clustering` again.  This guarantees the
+    secondary clustering follows exactly the same heuristics (size-adaptive,
+    language-aware, multi-layer when needed) as the first pass.
+    """
+
+    if len(selected_files) < 3:
+        return {}
+
+    # Ensure embeddings loaded
+    if not clusterer.reduced_embeddings:
+        clusterer.get_embeddings_from_pinecone()
+
+    # Build a *copy* of reduced_embeddings containing only the selected files
+    filtered = {
+        fp: vec for fp, vec in clusterer.reduced_embeddings.items() if fp in selected_files
+    }
+
+    if len(filtered) < 3:
+        return {}
+
+    # Backup original embeddings so we can restore afterwards
+    original_embeddings = clusterer.reduced_embeddings
+
+    try:
+        clusterer.reduced_embeddings = filtered
+        # Let smart_hierarchical_clustering pick parameters again
+        return clusterer.smart_hierarchical_clustering()
+    finally:
+        # Always restore
+        clusterer.reduced_embeddings = original_embeddings
+

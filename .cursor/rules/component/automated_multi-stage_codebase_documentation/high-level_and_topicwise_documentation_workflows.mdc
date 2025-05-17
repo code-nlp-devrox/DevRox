@@ -1,0 +1,428 @@
+---
+description: Orchestrates modular, stateful workflows that generate architectural summaries, cluster code components, and conduct in-depth topic interviews to produce comprehensive documentation.
+globs: workflow_nodes.py, clustering_nodes.py, types.py, helpers.py, hi_docs_workflow.py, filewise_documentation_workflow.py, storm_workflow.py, topicwise_documentation_workflow.py, lambda_function.py, test_storm.py
+alwaysApply: false
+---
+
+# High-Level and Topicwise Documentation Workflows Documentation
+
+Orchestrates modular, stateful workflows that generate architectural summaries, cluster code components, and conduct in-depth topic interviews to produce comprehensive documentation.
+
+## Topic Hierarchy
+
+This is a subtopic of **Automated Multi-Stage Codebase Documentation**.
+
+## Product Requirements: High-Level and Topicwise Documentation Workflows
+
+### 1. Main Purpose
+
+- To provide a structured system for creating, managing, and maintaining both high-level and topic-specific documentation.
+- To streamline documentation workflows, ensuring consistency, traceability, and ease of collaboration across teams.
+
+### 2. Key Features and Functionalities
+
+- **Document Creation and Editing**
+  - Support for both high-level (overview, architecture) and topicwise (feature-specific, API, troubleshooting) documents.
+  - Rich text and markdown editing capabilities.
+- **Workflow Management**
+  - Version control and change tracking.
+  - Review and approval processes for documentation updates.
+- **Organization and Navigation**
+  - Tagging, categorization, and search functionality.
+  - Hierarchical structuring of documents (e.g., parent-child relationships).
+- **Collaboration Tools**
+  - Commenting, inline suggestions, and assignment of tasks.
+- **Export and Integration**
+  - Export to multiple formats (PDF, HTML, etc.).
+  - Integration with external tools (e.g., code repositories, ticketing systems).
+
+### 3. Critical Business Rules
+
+- All documentation must be reviewed and approved before publication.
+- Version history must be preserved and accessible for all documents.
+- Only authorized users can edit or approve documentation.
+- Documentation must be categorized correctly (high-level vs. topicwise) and tagged appropriately.
+- Sensitive or confidential information must be flagged and access-controlled.
+
+### 4. User Requirements and Constraints
+
+- Users must be able to easily locate and navigate both high-level and topicwise documents.
+- The system should support multiple user roles (e.g., author, reviewer, admin) with appropriate permissions.
+- Documentation should be accessible on various devices (responsive design).
+- Users should be able to track the status of documentation (draft, in review, published).
+- The workflow should minimize manual steps and automate notifications where possible.
+
+### 5. Important Edge Cases
+
+- Handling simultaneous edits by multiple users (conflict resolution).
+- Recovery from accidental deletion or overwriting of documents.
+- Ensuring documentation integrity during system outages or migrations.
+- Managing documentation for deprecated or obsolete features.
+- Supporting localization and versioning for different product releases.## Usage Rules and Guidelines
+
+This section outlines the essential rules, conventions, and best practices for working with the **High-Level and Topicwise Documentation Workflows** component. Adhering to these guidelines will ensure consistency, maintainability, and clarity across the codebase.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Import and Initialization**
+  - Always import the component from its designated module or package.
+  - Initialize the workflow using the provided factory or setup functions, if available.
+- **Integration**
+  - Integrate the workflow at the appropriate layer (e.g., service, controller) as per the project architecture.
+  - Ensure that all dependencies (e.g., data sources, configuration files) are correctly injected or referenced.
+- **Invocation**
+  - Use the documented public APIs or methods; avoid accessing internal/private members directly.
+  - Pass required parameters explicitly; avoid relying on global state.
+
+---
+
+### 2. Patterns and Conventions
+
+- **Naming**
+  - Follow the established naming conventions for workflow steps, topics, and documentation artifacts (e.g., `TopicWorkflow`, `generateTopicDoc()`).
+- **Structure**
+  - Organize documentation workflows by topic or feature in dedicated directories or modules.
+  - Use clear, descriptive comments and docstrings for each workflow step.
+- **Versioning**
+  - Maintain versioned documentation if the workflow supports multiple versions or releases.
+- **Extensibility**
+  - Use extension points or hooks provided by the component for customization.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Direct Modification**
+  - **Avoid** modifying core workflow logic directly; use extension mechanisms instead.
+- **Duplication**
+  - Do not duplicate workflow steps or documentation content across topics; use shared utilities or templates.
+- **Hardcoding**
+  - Avoid hardcoding topic names, paths, or configuration values; use constants or configuration files.
+- **Ignoring Error Handling**
+  - Always handle errors and edge cases as specified in the documentation.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Use Provided APIs**
+  - Extend the workflow using official extension points, plugins, or subclassing mechanisms.
+- **Testing**
+  - Write unit and integration tests for any custom workflow steps or modifications.
+- **Documentation**
+  - Update or add documentation for any new topics, steps, or changes to the workflow.
+- **Code Review**
+  - Submit changes for peer review to ensure adherence to project standards.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Performance**
+  - Be aware of potential performance bottlenecks when processing large numbers of topics or documents.
+- **Compatibility**
+  - Ensure compatibility with existing documentation formats and tools.
+- **Security**
+  - Do not expose sensitive information in generated documentation.
+- **Scalability**
+  - The workflow may have limitations in handling very large or complex documentation sets; consider splitting topics if necessary.
+
+---
+
+By following these rules and guidelines, developers can effectively utilize and extend the High-Level and Topicwise Documentation Workflows component, ensuring robust and maintainable documentation processes.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `workflow_nodes.py` | Sure! Please provide the columns or the content of `workflow_nodes.py` you want summarized. | Core functionality |
+| `clustering_nodes.py` | Sure! Please provide the columns or the content of `clustering_nodes.py` so I can summarize each accordingly. | Core functionality |
+| `types.py` | Sure! Please provide the columns or the content of `types.py` you want summarized. | Core functionality |
+| `helpers.py` | Sure! Please provide the columns or the content of `helpers.py` you want summarized. | Core functionality |
+| `hi_docs_workflow.py` | Sure! Please provide the columns or the content of **hi_docs_workflow.py** so I can summarize each accordingly. | Core functionality |
+| `filewise_documentation_workflow.py` | Sure! Please provide the columns or the content of `filewise_documentation_workflow.py` so I can summarize each accordingly. | Core functionality |
+| `storm_workflow.py` | Sure! Please provide the columns or the content of the columns you want summarized. | Core functionality |
+| `topicwise_documentation_workflow.py` | Sure! Please provide the columns or the content of the file "topicwise_documentation_workflow.py" so I can summarize accordingly. | Core functionality |
+| `lambda_function.py` | Sure! Please provide the columns or the content of `lambda_function.py` you want summarized. | Core functionality |
+| `test_storm.py` | Sure! Please provide the columns or the content of **test_storm.py** you want summarized. | Core functionality |
+
+# Technical Analysis: High-Level and Topicwise Documentation Workflows
+
+This section provides a comprehensive technical analysis of the high-level and topicwise documentation workflows implemented in `codegraph/hi_docs/hi_docs_workflow.py` and `codegraph/hi_docs/topicwise_documentation_workflow.py`. The analysis is structured to support AI coding agents in understanding, modifying, and extending these workflows.
+
+---
+
+## 1. Architecture and Design Patterns
+
+### 1.1 High-Level Documentation Workflow (`hi_docs_workflow.py`)
+
+- **Workflow Orchestration:**  
+  The `DocumentationWorkflow` class encapsulates the orchestration of the high-level documentation pipeline using a directed acyclic state graph (`StateGraph`). Each node in the graph represents a discrete processing step, and edges define execution order and dependencies.
+
+- **State Machine / DAG Pattern:**  
+  The workflow is modeled as a state machine where each node is a function that accepts and mutates a shared state dictionary (`DocumentationState`). The graph is constructed and compiled at runtime.
+
+- **Decorator Pattern:**  
+  The `memory_monitored` decorator is applied to each node function to log memory usage and enforce garbage collection, separating resource monitoring from business logic.
+
+- **Factory/Provider Pattern:**  
+  LLM clients are instantiated via the `get_provider_llm` factory, supporting both small and large models. The workflow dynamically swaps LLMs for specific steps.
+
+- **Asynchronous Triggering:**  
+  Upon completion, the workflow triggers the topicwise documentation workflow asynchronously using AWS ECS Fargate, decoupling the two pipelines.
+
+- **Resource and Error Management:**  
+  Explicit garbage collection and try-except blocks are used for robustness and observability.
+
+### 1.2 Topicwise Documentation Workflow (`topicwise_documentation_workflow.py`)
+
+- **Interview-Driven State Graph:**  
+  The `TopicDocumentationWorkflow` class manages topic and subtopic documentation generation using an interview-based state graph (`InterviewGraphBuilder`). Each interview is a multi-turn Q&A session with LLM-driven analyst personas.
+
+- **Role-Based Prompting:**  
+  Multiple analyst roles (e.g., Technical, Product) are defined, each with custom instructions and prompts.
+
+- **Parallelism/Concurrency:**  
+  Uses `ThreadPoolExecutor` to process multiple topics and interviews in parallel, improving throughput.
+
+- **Integration with External Services:**  
+  Integrates with Neo4j (knowledge graph), AWS S3 (artifact storage), and DynamoDB (status tracking).
+
+- **Robust Error Handling:**  
+  Extensive logging, try-except blocks, and fallback mechanisms ensure workflow continuity.
+
+---
+
+## 2. Technical Implementation
+
+### 2.1 Code Organization
+
+- **`hi_docs_workflow.py`:**
+  - `DocumentationWorkflow` class: Main entry point.
+  - Workflow nodes: Functions such as `load_repository_info`, `generate_topological_clusters`, `summarize_code_clusters`, etc.
+  - State graph construction: `_build_graph` method.
+  - LLM instantiation: `get_provider_llm`.
+  - AWS integration: S3 upload, DynamoDB status, ECS Fargate trigger.
+
+- **`topicwise_documentation_workflow.py`:**
+  - `TopicDocumentationWorkflow` class: Main entry point.
+  - `InterviewGraphBuilder` class: Constructs the interview state graph.
+  - Analyst role definitions and templates.
+  - Parallel execution: `ThreadPoolExecutor` for topic/interview processing.
+  - Neo4j, S3, and DynamoDB integration methods.
+
+### 2.2 Key Classes and Functions
+
+#### High-Level Workflow
+
+- **`DocumentationWorkflow`**
+  - `__init__`: Initializes LLMs, Neo4j credentials, and config.
+  - `run`: Executes the workflow, updates status, triggers topicwise workflow.
+  - `_build_graph`: Constructs and compiles the state graph.
+  - `_trigger_topicwise_documentation`: Launches ECS Fargate task.
+
+- **Workflow Node Functions**
+  - `load_repository_info(state)`
+  - `load_modules(state)`
+  - `generate_topological_clusters(state)`
+  - `summarize_code_clusters(state)`
+  - `generate_final_summary(state)`
+  - `generate_component_relationships(state)`
+  - `enhance_markdown_with_relationships(state)`
+  - `store_summary(state)`
+  - `upload_summary_to_s3(state)`
+
+#### Topicwise Workflow
+
+- **`TopicDocumentationWorkflow`**
+  - `run`: Orchestrates the topicwise documentation process.
+  - `process_topic`: Handles documentation for a single topic/subtopic.
+  - `_add_topic_to_knowledge_graph`: Updates Neo4j with topic info.
+  - `_upload_to_s3`: Uploads documentation artifacts.
+
+- **`InterviewGraphBuilder`**
+  - `__init__`: Sets up LLMs and state graph.
+  - `_setup_nodes`: Adds nodes for Q&A and documentation writing.
+  - `_setup_edges`: Defines graph transitions and conditional logic.
+  - `compile`: Compiles the interview state graph.
+
+---
+
+## 3. Integration Points
+
+### 3.1 Neo4j Knowledge Graph
+
+- **High-Level Workflow:**
+  - Loads repository and module data.
+  - Supports clustering and relationship extraction.
+  - Updates component relationships post-summary.
+
+- **Topicwise Workflow:**
+  - Adds topics/subtopics as nodes.
+  - Links topics to files and parent topics.
+  - Updates and queries knowledge graph state.
+
+### 3.2 LLM Utility Layer
+
+- **LLM Instantiation:**  
+  Both workflows use `get_provider_llm` to create small and large LLM clients, configurable via environment variables.
+
+- **Role-Based Prompting:**  
+  Prompts are dynamically generated based on analyst role, topic, and context.
+
+### 3.3 AWS Serverless Infrastructure
+
+- **S3:**  
+  Stores documentation artifacts (markdown, `.mdc`, zipped rules).
+
+- **DynamoDB:**  
+  Tracks job and file status at granular stages.
+
+- **ECS Fargate:**  
+  High-level workflow triggers topicwise workflow as an asynchronous task.
+
+---
+
+## 4. Technical Rules
+
+- **State Mutability:**  
+  All workflow nodes must accept and return the shared state dictionary. Do not mutate state in-place without returning the updated state.
+
+- **Resource Management:**  
+  Use the `memory_monitored` decorator for all node functions to ensure memory usage is logged and garbage collection is enforced.
+
+- **LLM Usage:**  
+  Use the small LLM for lightweight tasks and the large LLM for final summarization or complex synthesis. Swap LLMs in the state as needed.
+
+- **External Service Connections:**  
+  - Neo4j driver connections must be managed carefully; do not serialize open connections.
+  - S3 and DynamoDB clients should be instantiated per method or managed as class attributes.
+  - Always close Neo4j sessions after use.
+
+- **Error Handling:**  
+  Wrap all major workflow steps in try-except blocks. Update DynamoDB status on failure and ensure resources are cleaned up.
+
+- **Parallelism:**  
+  In the topicwise workflow, use `ThreadPoolExecutor` for parallel topic/interview processing. Limit `max_workers` to avoid resource exhaustion.
+
+- **Artifact Storage:**  
+  Upload all documentation artifacts to S3 in both `.md` (human-readable) and `.mdc` (AI tool) formats. Remove stale files before uploading new ones.
+
+---
+
+## 5. Example Usage
+
+### 5.1 High-Level Workflow: State Graph Construction
+
+```python
+def _build_graph(self) -> StateGraph:
+    from langgraph.checkpoint.memory import MemorySaver
+    memory_saver = MemorySaver()
+    builder = StateGraph(DocumentationState)
+
+    builder.add_node("load_repository_info", memory_monitored(load_repository_info))
+    builder.add_node("load_modules", memory_monitored(load_modules))
+    builder.add_node("generate_topological_clusters", memory_monitored(generate_topological_clusters))
+    builder.add_node("summarize_code_clusters", memory_monitored(summarize_code_clusters))
+
+    def generate_final_summary_with_large_llm(state):
+        original_llm = state.get("llm")
+        state["llm"] = self.large_llm
+        state = generate_final_summary(state)
+        state["llm"] = original_llm
+        return state
+
+    builder.add_node("generate_final_summary", memory_monitored(generate_final_summary_with_large_llm))
+    builder.add_node("generate_component_relationships", memory_monitored(generate_component_relationships))
+    builder.add_node("enhance_markdown_with_relationships", memory_monitored(enhance_markdown_with_relationships))
+    builder.add_node("store_summary", memory_monitored(store_summary))
+    builder.add_node("upload_summary_to_s3", memory_monitored(upload_summary_to_s3))
+
+    builder.add_edge(START, "load_repository_info")
+    builder.add_edge("load_repository_info", "load_modules")
+    builder.add_edge("load_modules", "generate_topological_clusters")
+    builder.add_edge("generate_topological_clusters", "summarize_code_clusters")
+    builder.add_edge("summarize_code_clusters", "generate_final_summary")
+    builder.add_edge("generate_final_summary", "generate_component_relationships")
+    builder.add_edge("generate_component_relationships", "enhance_markdown_with_relationships")
+    builder.add_edge("enhance_markdown_with_relationships", "store_summary")
+    builder.add_edge("store_summary", "upload_summary_to_s3")
+    builder.add_edge("upload_summary_to_s3", END)
+
+    return builder.compile(checkpointer=memory_saver)
+```
+
+### 5.2 Topicwise Workflow: Interview Graph Setup
+
+```python
+class InterviewGraphBuilder:
+    def __init__(self):
+        self.small_llm = get_provider_llm(use_large_model=False)
+        self.large_llm = get_provider_llm(use_large_model=True)
+        self.builder = StateGraph(InterviewState)
+        self.memory = MemorySaver()
+        self._setup_nodes()
+        self._setup_edges()
+
+    def _setup_nodes(self):
+        self.builder.add_node("ask_question", self._generate_question)
+        self.builder.add_node("answer_question", self._generate_answer)
+        self.builder.add_node("save_interview", self._save_interview)
+        self.builder.add_node("write_section", self._write_section)
+
+    def _setup_edges(self):
+        self.builder.add_edge(START, "ask_question")
+        self.builder.add_edge("ask_question", "answer_question")
+        self.builder.add_edge("save_interview", "write_section")
+        self.builder.add_edge("write_section", END)
+
+        self.builder.add_conditional_edges(
+            "answer_question",
+            self._route_messages,
+            ['ask_question', 'save_interview']
+        )
+```
+
+### 5.3 Topicwise Workflow: Parallel Topic Processing
+
+```python
+def run(self) -> None:
+    with ThreadPoolExecutor(max_workers=self.max_parallel_topics) as executor:
+        futures = []
+        for topic in self.topics:
+            future = executor.submit(self.process_topic, topic, self.overall_summary)
+            futures.append((future, topic.get("topic", "Unknown Topic")))
+
+        for future, topic_name in futures:
+            try:
+                future.result()
+                logger.info(f"Completed processing for topic: {topic_name}")
+            except Exception as e:
+                logger.error(f"Error processing topic {topic_name}: {str(e)}")
+```
+
+### 5.4 Integration Example: Neo4j Topic Addition
+
+```python
+def _add_topic_to_knowledge_graph(self, topic_name, topic_summary, is_subtopic=False, parent_topic=None, files=None, s3_path=None):
+    with self.driver.session() as session:
+        session.run("""
+            MERGE (t:TOPIC {name: $name})
+            SET t.id = $id, t.summary = $summary, t.is_subtopic = $is_subtopic,
+                t.parent_topic = $parent_topic, t.documentation_path = $documentation_path
+        """, name=topic_name, id=str(uuid.uuid4()), summary=topic_summary,
+           is_subtopic=is_subtopic, parent_topic=parent_topic or "", documentation_path=s3_path or "")
+        # Create relationships to parent topic and files...
+```
+
+---
+
+## 6. Summary
+
+- **Modularity:** Each workflow is composed of discrete, testable nodes.
+- **Extensibility:** New nodes, analyst roles, or LLM providers can be added with minimal changes.
+- **Observability:** Memory and status are logged at each step.
+- **Robustness:** Error handling and resource cleanup are enforced.
+- **Scalability:** Asynchronous and parallel processing is used where appropriate.
+
+**AI coding agents should follow the technical rules above, use the provided patterns for extending workflows, and ensure all integration points are respected when modifying or extending these workflows.**

@@ -23,6 +23,8 @@ from codegraph.chatbot.src.bot.reflection_bot import get_bot
 from codegraph.codegraph.config import get_openai_llm, NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD, get_llm, get_provider_llm
 from neo4j import GraphDatabase
 import time
+# Shared robust driver helper
+from codegraph.kg_gen_workflow.neo4j_utils import get_neo4j_driver
 
 load_dotenv()
 # Configure logging.
@@ -387,10 +389,10 @@ class TopicDocumentationWorkflow:
         import time
         start_time = time.time()
         
-        # Setup Neo4j connection
-        self.driver = GraphDatabase.driver(
-            NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD)
-        )
+        # Setup Neo4j connection via shared helper
+        self.driver = get_neo4j_driver(NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD)
+        if self.driver is None:
+            logger.warning("Unable to establish Neo4j connection – some graph features will be disabled")
         
         # Initialize S3 client
         self.s3_client = boto3.client("s3")
@@ -719,12 +721,11 @@ class TopicDocumentationWorkflow:
         elif not is_subtopic:
             parent_path = f"{slug}/"
         
-        # Format the globs field - extract just the filenames without paths
+        # Format the globs field - use full file paths without spaces after commas
         globs_value = ""
         if files and len(files) > 0:
-            # Extract just the filename part for each file and join with commas
-            file_basenames = [os.path.basename(f) for f in files]
-            globs_value = ", ".join(file_basenames)
+            # Use full file paths and join with commas (no spaces)
+            globs_value = ",".join(files)
         
         # Create .mdc content with header
         # For empty globs, just print an empty value without quotes

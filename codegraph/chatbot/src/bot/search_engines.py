@@ -15,6 +15,7 @@ from codegraph.chatbot.vector_index import get_embeddings
 from pinecone import Pinecone, ServerlessSpec
 from neo4j import GraphDatabase
 from .summarizer import SearchResult
+from codegraph.kg_gen_workflow.neo4j_utils import get_neo4j_driver
 
 
 logger = logging.getLogger(__name__)
@@ -266,10 +267,9 @@ class BM25SearchEngine:
     def __init__(self):
         self.driver = None
         try:
-            self.driver = GraphDatabase.driver(
-                NEO4J_URI,
-                auth=(NEO4J_USER, NEO4J_PASSWORD)
-            )
+            self.driver = get_neo4j_driver(NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD)
+            if self.driver is None:
+                raise RuntimeError("Unable to establish Neo4j connection for BM25")
             self.is_available = True
         except Exception as e:
             logger.error(f"Failed to initialize Neo4j connection for BM25: {e}")
