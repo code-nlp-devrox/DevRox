@@ -25,7 +25,7 @@ DevRox is architected as a layered, modular system:
 
 ```mermaid
 graph TD
-  UI[User Interfaces (CLI, Chatbot, API)]
+  UI["User&nbsp;Interfaces<br/>(CLI, Chatbot, API)"]
   DocsGen[Documentation Workflows]
   KG[Knowledge Graph Generation]
   Search[Semantic Search & Summarization]
@@ -35,7 +35,7 @@ graph TD
   QA[Operational QA]
   Infra[Deployment & Observability]
   Lambda[Lambda Layer Packaging]
-  Data[(Neo4j, S3, Pinecone, DynamoDB)]
+  Data[(Neo4j<br/>S3<br/>Pinecone<br/>DynamoDB)]
 
   UI --> Chatbot
   UI --> DocsGen
