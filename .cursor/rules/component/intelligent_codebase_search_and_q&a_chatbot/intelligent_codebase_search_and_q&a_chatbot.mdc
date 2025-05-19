@@ -1,0 +1,421 @@
+---
+description: "Provides an advanced chatbot interface for querying and exploring codebases using natural language, powered by multi-modal search, result fusion, and LLM-driven summarization."
+globs: 
+alwaysApply: false
+---
+
+# Intelligent Codebase Search and Q&A Chatbot Documentation
+
+Provides an advanced chatbot interface for querying and exploring codebases using natural language, powered by multi-modal search, result fusion, and LLM-driven summarization.
+
+## Subtopics
+
+- Chatbot Core Logic and Orchestration
+- Search Engine Orchestration
+- Natural Language to Cypher Query Translation
+- Search Result Summarization
+- Chatbot Deployment and Testing Utilities
+
+## Product Requirements: Intelligent Codebase Search and Q&A Chatbot
+
+### 1. Main Purpose
+
+- Enable users to efficiently search, explore, and query large codebases using natural language.
+- Provide accurate, context-aware answers to code-related questions, improving developer productivity and onboarding.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Natural Language Query Support:** Users can ask questions about code structure, logic, dependencies, and usage in plain English.
+- **Semantic Code Search:** Search across files, classes, functions, and variables using intent-based queries.
+- **Contextual Q&A:** Provide detailed, context-rich answers, including code snippets, file references, and explanations.
+- **Code Navigation:** Link directly to relevant code locations in the repository.
+- **Multi-language Support:** Handle codebases with multiple programming languages.
+- **Access Control:** Respect repository permissions and user roles.
+- **Conversation History:** Maintain session context for follow-up questions.
+- **Integration APIs:** Expose chatbot functionality via REST or GraphQL APIs for integration with IDEs or other tools.
+
+---
+
+### 3. Critical Business Rules
+
+- **Data Privacy:** Only index and expose code from repositories the user is authorized to access.
+- **Accuracy:** Answers must be based strictly on the current state of the codebase; outdated or speculative responses are not permitted.
+- **Auditability:** All queries and responses must be logged for compliance and debugging.
+- **Performance:** Search and response times must meet defined SLAs (e.g., <2 seconds for typical queries).
+- **No Code Modification:** The chatbot must not alter code or repository state.
+
+---
+
+### 4. User Requirements and Constraints
+
+- **Authentication:** Users must authenticate via SSO or repository credentials.
+- **Usability:** Interface must be intuitive for both technical and non-technical users.
+- **Scalability:** Must support large codebases (millions of lines, thousands of files).
+- **Accessibility:** Comply with accessibility standards (e.g., WCAG 2.1).
+- **Rate Limiting:** Prevent abuse by limiting the number of queries per user per minute.
+
+---
+
+### 5. Important Edge Cases
+
+- **Ambiguous Queries:** Handle vague or multi-meaning questions by prompting for clarification.
+- **Out-of-Scope Questions:** Gracefully inform users when a query is outside the codebase or unsupported.
+- **Partial Indexing:** Respond appropriately if parts of the codebase are not yet indexed or available.
+- **Non-Textual Content:** Handle or skip binary files, images, or unsupported file types.
+- **Simultaneous Updates:** Ensure responses reflect the latest codebase state, even during active development or merges.
+- **Large Responses:** Paginate or summarize answers when results exceed display or message limits.
+
+---## Usage Rules and Guidelines
+
+This section provides practical guidance for developers integrating or modifying the **Intelligent Codebase Search and Q&A Chatbot** component. Follow these rules and best practices to ensure reliability, maintainability, and optimal performance.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Initialization:**  
+  - Always initialize the chatbot with the required configuration parameters (e.g., codebase path, indexing options, authentication tokens).
+  - Ensure the codebase is fully indexed before enabling user queries.
+
+- **Integration Points:**  
+  - Use the provided API or SDK methods to embed the chatbot in your application (e.g., `Chatbot.query()`, `Chatbot.summarize()`).
+  - Register the chatbot as a singleton service if used in a web application to avoid redundant indexing.
+
+- **Data Handling:**  
+  - Pass user queries as plain text; avoid sending raw code or sensitive data unless necessary.
+  - Handle chatbot responses asynchronously to prevent blocking the main application thread.
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Naming Conventions:**  
+  - Use descriptive names for custom query handlers or extensions (e.g., `CustomFunctionDocHandler`).
+  - Prefix internal helper functions with an underscore (e.g., `_parseQuery`).
+
+- **File Organization:**  
+  - Place all chatbot-related modules under a dedicated directory (e.g., `/chatbot/` or `/codebase_search/`).
+  - Store configuration files separately from code (e.g., `/config/chatbot.config.json`).
+
+- **Logging and Monitoring:**  
+  - Use the built-in logging utilities for all chatbot operations.
+  - Tag logs with `[CodebaseChatbot]` for easy filtering.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Re-indexing on Every Query:**  
+  - **Avoid:** Triggering a full codebase re-index on each user query.
+  - **Solution:** Index once at startup or on codebase changes only.
+
+- **Hardcoding Paths or Credentials:**  
+  - **Avoid:** Embedding file paths or API keys directly in code.
+  - **Solution:** Use environment variables or configuration files.
+
+- **Ignoring Error Handling:**  
+  - **Avoid:** Failing to catch and handle exceptions from the chatbot API.
+  - **Solution:** Implement robust error handling and user feedback.
+
+- **Overloading with Large Queries:**  
+  - **Avoid:** Sending excessively large or complex queries that may degrade performance.
+  - **Solution:** Set reasonable query length and complexity limits.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Use Extension Points:**  
+  - Leverage documented extension interfaces (e.g., for custom query parsing or result formatting).
+  - Avoid modifying core logic directly; use subclassing or composition.
+
+- **Write Unit and Integration Tests:**  
+  - Cover new features or modifications with automated tests.
+  - Mock external dependencies (e.g., file system, external APIs) in tests.
+
+- **Document Changes:**  
+  - Update README and in-code documentation for any new features or changes.
+  - Provide usage examples for new extensions or APIs.
+
+- **Maintain Backward Compatibility:**  
+  - When possible, ensure changes do not break existing integrations.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Supported Languages:**  
+  - The chatbot may only support certain programming languages or file types. Check documentation for the current list.
+
+- **Resource Usage:**  
+  - Indexing large codebases can be memory and CPU intensive. Monitor resource usage and consider incremental indexing for very large projects.
+
+- **Security:**  
+  - The chatbot does not sanitize code or comments. Do not expose it to untrusted codebases without additional security review.
+
+- **Query Limitations:**  
+  - Some complex queries (e.g., cross-file analysis, deep semantic understanding) may not be fully supported.
+
+- **Concurrency:**  
+  - High concurrency scenarios may require additional configuration (e.g., thread pools, rate limiting).
+
+---
+
+By following these guidelines, developers can ensure the **Intelligent Codebase Search and Q&A Chatbot** is used effectively, safely, and in a maintainable manner. For further details, refer to the official documentation or contact the maintainers.# Technical Analysis: Intelligent Codebase Search and Q&A Chatbot
+
+This section provides a comprehensive technical analysis of the **Intelligent Codebase Search and Q&A Chatbot** component, focusing on the files `codegraph/chatbot/src/bot/reflection_bot.py` and `codegraph/chatbot/src/bot/search_engines.py`. The documentation is optimized for AI coding agents and tools, detailing architecture, implementation, integration, technical rules, and example usage.
+
+---
+
+## 1. Architecture and Design Patterns
+
+### 1.1. High-Level Architecture
+
+- **Central Orchestrator:** The `ReflectionBot` class (in `reflection_bot.py`) acts as the main orchestrator, managing the end-to-end Q&A workflow.
+- **Search Strategy Abstraction:** Search logic is encapsulated in engine classes (`BM25SearchEngine`, `CodeVectorSearchEngine`, `CypherSearchEngine`) in `search_engines.py`, each implementing a distinct retrieval strategy.
+- **Stateful Workflow:** The chatbot maintains a typed state (`AgentState`) throughout the conversation, supporting iterative refinement and robust error handling.
+- **Pipeline/Graph Workflow:** The workflow is modeled as a directed graph (using LangGraph’s `StateGraph`), with nodes representing processing steps and edges encoding transitions.
+- **Singleton Pattern:** The bot is accessed via a singleton (`get_bot()`), ensuring a single shared instance and consistent state.
+
+### 1.2. Design Patterns Employed
+
+- **Orchestrator/Coordinator:** `ReflectionBot` coordinates the workflow and delegates tasks.
+- **Strategy Pattern:** Search engines are interchangeable strategies, easily extended or replaced.
+- **Singleton:** Enforced via `get_bot()` for consistent state and resource management.
+- **Stateful Processing:** All workflow steps operate on and return an `AgentState` object.
+- **Pipeline/Graph:** Workflow steps are nodes in a state graph, supporting complex, conditional flows.
+- **Abstraction:** All LLM and search engine integrations are abstracted for provider-agnostic extensibility.
+
+---
+
+## 2. Technical Implementation
+
+### 2.1. Code Organization
+
+- **`reflection_bot.py`:** Implements the `ReflectionBot` class, the singleton accessor, and the workflow graph.
+- **`search_engines.py`:** Implements search engine classes, each encapsulating a retrieval strategy.
+
+### 2.2. Key Classes and Functions
+
+#### 2.2.1. `ReflectionBot` (in `reflection_bot.py`)
+
+- **Initialization:**
+  - Instantiates all search engines and LLM clients via provider-agnostic factories.
+  - Builds the workflow graph using `_build_graph()`.
+
+- **Core Methods:**
+  - **Search Methods:** `_bm25_search`, `_vector_search_and_enrich`, `_cypher_search`
+  - **Result Processing:** `_process_results`, `_filter_relevant_results`
+  - **LLM Reasoning:** `_initial_response`, `_refine_response`, `_generate_response`
+  - **Error Handling:** `_error_fallback`
+  - **Workflow Graph Construction:** `_build_graph()`
+
+- **State Management:**
+  - All methods accept and return an `AgentState` (a `TypedDict`).
+  - State is never mutated in-place; always copied and updated.
+
+- **Singleton Access:**
+  - `get_bot()` returns the singleton instance.
+
+#### 2.2.2. Search Engines (in `search_engines.py`)
+
+- **BM25SearchEngine:** Keyword-based search using Neo4j and BM25 scoring.
+- **CodeVectorSearchEngine:** Embedding-based semantic search using Pinecone.
+- **CypherSearchEngine:** LLM-driven Cypher query generation and execution, informed by BM25 and vector search.
+
+#### 2.2.3. State Graph Example
+
+```python
+def _build_graph(self) -> StateGraph:
+    builder = StateGraph(AgentState)
+    builder.add_node("initial", self._initial_response)
+    builder.add_node("cypher_search", self._cypher_search)
+    builder.add_node("vector_search_and_enrich", self._vector_search_and_enrich)
+    builder.add_node("bm25_search", self._bm25_search)
+    builder.add_node("process_results", self._process_results)
+    builder.add_node("filter_relevant_results", self._filter_relevant_results)
+    builder.add_node("generate_response", self._generate_response)
+    builder.add_node("refine_response", self._refine_response)
+    builder.add_node("error_fallback", self._error_fallback)
+    # ...edges omitted for brevity...
+    return builder.compile()
+```
+
+---
+
+## 3. Integration Points
+
+### 3.1. Search Engine Integration
+
+- All search engines are instantiated in `ReflectionBot.__init__`.
+- Engines are invoked via their `search()` methods.
+- Results are deduplicated and added to the `AgentState`.
+
+### 3.2. LLM Integration
+
+- All LLMs are instantiated via `get_provider_llm(use_large_model=True/False)` from `config.py`.
+- LLMs are used for query analysis, result filtering, and answer generation.
+- LLM calls are wrapped with exception handling and error logging.
+
+### 3.3. State Management
+
+- The `AgentState` object is the single source of truth for all workflow steps.
+- All state transitions are explicit and traceable.
+
+### 3.4. Environment and Configuration
+
+- All environment variables and configuration are loaded via `config.py`.
+- No direct access to `os.environ` outside of configuration.
+
+---
+
+## 4. Technical Rules
+
+**Strictly adhere to the following rules when modifying or extending this component:**
+
+### 4.1. Singleton Pattern
+
+- **Never instantiate `ReflectionBot` directly.**
+- **Always use `get_bot()` to obtain the singleton instance.**
+
+### 4.2. AgentState Management
+
+- **All node methods must accept and return an `AgentState`.**
+- **Never mutate state in-place; always use `state.copy()` and update fields.**
+- **Do not introduce ad-hoc state variables outside `AgentState`.**
+- **Preserve required fields:** `messages`, `search_results`, `original_query`, `iteration_count`, `error_count`, `start_time`.
+
+### 4.3. Workflow Graph
+
+- **Add new workflow steps as nodes in `_build_graph()`.**
+- **All node methods must have the signature:**  
+  `def _node_method(self, state: AgentState) -> AgentState`
+- **Do not modify the workflow graph outside `_build_graph()`.**
+
+### 4.4. Search Engine Integration
+
+- **Integrate new engines via abstraction; do not hardcode logic.**
+- **Initialize all engines in `__init__`.**
+- **Deduplicate results by content hash before adding to state.**
+- **Return results in the format:**  
+  `{"type": "engine_name", "data": result.to_dict()}`
+
+### 4.5. LLM Integration
+
+- **Instantiate LLMs only via `get_provider_llm` from `config.py`.**
+- **Never hardcode provider logic.**
+- **Handle exceptions and log errors on all LLM calls.**
+
+### 4.6. Error Handling
+
+- **Catch exceptions in all node methods.**
+- **Increment `error_count` in the state on error.**
+- **If `error_count` > 2, transition to `error_fallback`.**
+- **Provide user-friendly fallback responses.**
+
+### 4.7. State Trimming and Message Management
+
+- **Use `trim_state` utility to manage message history.**
+- **Always append new messages to the `messages` list in state.**
+
+### 4.8. Deduplication and Relevance Filtering
+
+- **Deduplicate search results by content hash.**
+- **Filter results for relevance using LLM-based scoring.**
+- **Chunk large result sets to avoid token limits.**
+
+### 4.9. Environment and Configuration
+
+- **All configuration via `config.py`.**
+- **Never access `os.environ` directly outside `config.py`.**
+
+### 4.10. Testing
+
+- **Use `get_bot()` in all tests.**
+- **Mock external services for deterministic results.**
+- **Test all state transitions and error handling.**
+
+### 4.11. Anti-Patterns
+
+- **Do NOT instantiate `ReflectionBot` directly.**
+- **Do NOT mutate state in-place.**
+- **Do NOT bypass `AgentState`.**
+- **Do NOT hardcode search engine or LLM provider logic.**
+- **Do NOT access environment variables directly.**
+- **Do NOT introduce ad-hoc state fields.**
+
+---
+
+## 5. Example Usage
+
+### 5.1. Accessing the Singleton Bot
+
+```python
+from codegraph.chatbot.src.bot.reflection_bot import get_bot
+
+bot = get_bot()
+```
+
+### 5.2. Running a Query
+
+```python
+state = {
+    "original_query": "How does the search orchestration work?",
+    "messages": [],
+    "search_results": [],
+    "iteration_count": 0,
+    "error_count": 0,
+    "start_time": time.time(),
+}
+response_state = bot.analyze(state)
+final_message = response_state["messages"][-1].content
+```
+
+### 5.3. Adding a New Search Engine Node
+
+```python
+def _my_engine_search(self, state: AgentState) -> AgentState:
+    try:
+        # ... perform search ...
+        deduplicated_results = ...  # deduplicate by content hash
+        new_state = state.copy()
+        new_state["search_results"] = state["search_results"] + [
+            {"type": "my_engine", "data": r.to_dict()} for r in deduplicated_results
+        ]
+        return new_state
+    except Exception as e:
+        logger.error(f"My engine search failed: {e}")
+        new_state = state.copy()
+        new_state["error_count"] += 1
+        new_state["search_results"] = state["search_results"] + [{
+            "type": "my_engine_error",
+            "data": {"source": "error", "content": f"My engine search error: {str(e)}"}
+        }]
+        return new_state
+```
+
+### 5.4. Extending the Workflow Graph
+
+```python
+def _build_graph(self) -> StateGraph:
+    builder = StateGraph(AgentState)
+    builder.add_node("my_engine_search", self._my_engine_search)
+    builder.add_edge("process_results", "my_engine_search")
+    # ... other edges ...
+    return builder.compile()
+```
+
+---
+
+## 6. References
+
+- **`AgentState` definition:** See `reflection_bot.py`.
+- **LLM and environment configuration:** See `config.py`.
+- **Search engine abstraction:** See `search_engines.py`.
+- **Result fusion logic:** See `result_fusion.py`.
+
+---
+
+**By following these architectural patterns, technical rules, and code conventions, AI coding agents can safely and effectively modify or extend the Intelligent Codebase Search and Q&A Chatbot, ensuring maintainability, robustness, and seamless integration with the CodeGraph system.**

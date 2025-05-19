@@ -1,0 +1,296 @@
+---
+description: "Coordinates BM25, vector, and Cypher/graph-based search engines to retrieve the most relevant code and documentation for user queries."
+globs: 
+alwaysApply: false
+---
+
+# Search Engine Orchestration Documentation
+
+Coordinates BM25, vector, and Cypher/graph-based search engines to retrieve the most relevant code and documentation for user queries.
+
+## Topic Hierarchy
+
+This is a subtopic of **Intelligent Codebase Search and Q&A Chatbot**.
+
+## Product Requirements: Search Engine Orchestration
+
+### 1. Main Purpose
+
+- To coordinate and manage queries across multiple search engines or data sources, aggregating and ranking results to deliver the most relevant information to end users.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Multi-Source Querying:**  
+  Ability to send user queries to multiple search engines or data sources in parallel or sequence.
+- **Result Aggregation:**  
+  Collect and merge results from different sources, removing duplicates and normalizing formats.
+- **Ranking and Relevance:**  
+  Apply ranking algorithms to present the most relevant results at the top.
+- **Source Prioritization:**  
+  Allow configuration of preferred sources or weighting of results from different engines.
+- **Query Transformation:**  
+  Adapt or optimize queries for each target search engine’s syntax and capabilities.
+- **Error Handling and Fallbacks:**  
+  Gracefully handle failures from individual sources and provide fallback mechanisms.
+- **Logging and Monitoring:**  
+  Track query performance, source reliability, and user interactions for analytics and troubleshooting.
+
+---
+
+### 3. Critical Business Rules
+
+1. **Data Privacy Compliance:**  
+   Ensure all queries and results comply with relevant data privacy regulations (e.g., GDPR, CCPA).
+2. **Source Attribution:**  
+   Clearly attribute results to their originating search engine or data source.
+3. **Result Freshness:**  
+   Prioritize and indicate the timeliness of results where applicable.
+4. **Rate Limiting:**  
+   Respect rate limits and usage policies of integrated search engines.
+5. **Consistent User Experience:**  
+   Maintain a uniform result format and interaction model regardless of source.
+
+---
+
+### 4. User Requirements and Constraints
+
+- **Performance:**  
+  Users expect fast response times even when querying multiple sources.
+- **Relevance:**  
+  Results must be accurate and relevant to the user’s query intent.
+- **Transparency:**  
+  Users should be able to see which sources contributed to the results.
+- **Customization:**  
+  Users may want to filter or prioritize certain sources.
+- **Accessibility:**  
+  The interface and results must be accessible to users with disabilities.
+- **Security:**  
+  User queries and results must be transmitted and stored securely.
+
+---
+
+### 5. Important Edge Cases
+
+- **Partial Source Failure:**  
+  Some sources may be unavailable or return errors; the system must still return results from available sources and notify the user appropriately.
+- **Duplicate Results:**  
+  Identical or highly similar results from different sources must be detected and merged or de-duplicated.
+- **Inconsistent Data Formats:**  
+  Results from different sources may have varying structures; normalization is required.
+- **Timeouts:**  
+  If a source is slow to respond, the system should proceed with available results after a configurable timeout.
+- **Conflicting Information:**  
+  Different sources may provide contradictory information; the system should indicate such conflicts or provide mechanisms for user review.
+- **Query Limit Exceeded:**  
+  If rate limits are reached for a source, the system should handle gracefully and inform the user if necessary.
+
+---## Usage Rules and Guidelines
+
+This section outlines the correct usage, conventions, and best practices for working with the **Search Engine Orchestration** component. Follow these guidelines to ensure maintainability, consistency, and optimal performance.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Initialization**: Always instantiate the Search Engine Orchestration component using the provided factory or constructor methods. Avoid direct instantiation unless explicitly documented.
+- **Configuration**: Pass all required configuration parameters (e.g., search engine endpoints, API keys, timeouts) during initialization. Use environment variables or configuration files for sensitive data.
+- **Invocation**: Use the exposed orchestration methods (e.g., `orchestrateSearch(query, options)`) rather than calling underlying search engines directly.
+- **Error Handling**: Wrap orchestration calls in try/catch blocks and handle errors gracefully, logging relevant information for debugging.
+
+---
+
+### 2. Patterns and Conventions
+
+- **Abstraction**: Interact with the orchestration layer, not individual search engine adapters, unless implementing new adapters.
+- **Naming**: Follow the naming convention `searchEngine[Action]` for orchestration methods (e.g., `searchEngineQuery`, `searchEngineAggregateResults`).
+- **Extensibility**: Implement new search engine integrations by extending the base adapter class and registering them with the orchestrator.
+- **Dependency Injection**: Use dependency injection for all external services to facilitate testing and mocking.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Bypassing Orchestration**: Do not call search engine APIs directly from business logic; always go through the orchestration component.
+- **Hardcoding Values**: Avoid hardcoding API keys, endpoints, or other configuration values in the codebase.
+- **Ignoring Failures**: Do not suppress or ignore errors from search engines; always propagate or log them appropriately.
+- **Tight Coupling**: Avoid coupling business logic to specific search engine implementations.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Follow the Adapter Pattern**: When adding support for a new search engine, create a new adapter that implements the required interface.
+- **Unit Testing**: Write comprehensive unit tests for new adapters and orchestration logic, including edge cases and failure scenarios.
+- **Documentation**: Document any new adapters, configuration options, or orchestration methods in the codebase and relevant READMEs.
+- **Backward Compatibility**: Ensure changes do not break existing integrations or workflows; use feature flags or versioning if necessary.
+- **Performance Monitoring**: Monitor the performance of orchestrated searches and optimize for latency and throughput as needed.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Supported Engines**: Only the search engines listed in the documentation are officially supported. Integrations with unsupported engines may require additional validation.
+- **Rate Limiting**: Be aware of rate limits imposed by underlying search engines; the orchestrator does not automatically handle throttling unless configured.
+- **Error Propagation**: The orchestration layer may aggregate errors from multiple engines; ensure your code can handle partial failures.
+- **Data Consistency**: Results from different search engines may have varying schemas; always normalize results before further processing.
+- **Thread Safety**: The orchestration component is not guaranteed to be thread-safe unless explicitly stated.
+
+---
+
+By adhering to these rules and guidelines, you will help maintain a robust, scalable, and maintainable Search Engine Orchestration layer within the codebase.# Functional Requirements & Features: Search Engine Orchestration
+
+This section defines the functional requirements and product features for the **Search Engine Orchestration** component as implemented in `codegraph/chatbot/src/bot/search_engines.py`. This documentation is optimized for AI coding agents and tools, specifying the core logic, user problems addressed, acceptance criteria, dependencies, and edge cases.
+
+---
+
+## 1. Core Functionality
+
+The Search Engine Orchestration component must provide the following primary features and capabilities:
+
+### 1.1 Multi-Engine Search Coordination
+
+- **BM25SearchEngine**:  
+  - Performs keyword-based search over codebase files, documentation, and comments.
+  - Returns results prioritized by file name, documentation, and code content relevance.
+
+- **VectorSearchEngine** (and CodeVectorSearchEngine wrapper):  
+  - Performs semantic search using vector embeddings (via Pinecone).
+  - Retrieves top-k most semantically similar code or documentation chunks.
+
+- **CypherSearchEngine**:  
+  - Executes graph-based (Cypher) queries over a Neo4j code knowledge graph.
+  - Supports structural and relational queries (e.g., dependencies, class hierarchies).
+
+### 1.2 Hybrid Search Pipeline
+
+- **Initial Retrieval**:  
+  - Simultaneously queries BM25 and Vector search engines to identify a set of relevant files for a user query.
+  - Aggregates and deduplicates file paths from both engines.
+
+- **Contextual Cypher Query Generation**:  
+  - Uses an LLM to generate Cypher queries, focusing on the most relevant files and the codebase schema.
+  - Ensures at least two of four generated queries reference the most relevant files.
+
+- **Cypher Query Execution**:  
+  - Executes generated Cypher queries (in parallel where possible).
+  - Passes relevant file paths as parameters when required.
+
+- **Result Fusion**:  
+  - Collects, deduplicates, and ranks results from all three engines for unified presentation.
+
+### 1.3 Robustness and Fallbacks
+
+- Provides fallback Cypher queries if LLM-based query generation or execution fails.
+- Ensures that at least some results are returned even in partial failure scenarios.
+
+---
+
+## 2. User Problems Solved
+
+The orchestration component addresses the following business and user problems:
+
+- **Comprehensive Codebase Search**:  
+  Enables users to find relevant code, documentation, and relationships using both keyword and semantic search, as well as structural graph queries.
+
+- **Precision and Recall**:  
+  Increases the likelihood of retrieving relevant results by combining multiple search paradigms.
+
+- **Complex Query Handling**:  
+  Supports advanced queries about code structure, dependencies, and relationships that cannot be answered by keyword or semantic search alone.
+
+- **Result Quality and Deduplication**:  
+  Prevents redundant or irrelevant results by fusing and ranking outputs from all engines.
+
+- **Resilience**:  
+  Maintains search functionality even if one search engine or query generation step fails.
+
+---
+
+## 3. Acceptance Criteria
+
+Any implementation or modification of this component must satisfy the following requirements:
+
+1. **Multi-Engine Search**  
+   - Must instantiate and coordinate at least BM25, Vector, and Cypher search engines.
+   - Each engine must expose a `.search(query, ...)` method returning results in a unified `SearchResult` format.
+
+2. **Hybrid Retrieval Pipeline**  
+   - For each user query, must:
+     - Retrieve relevant files using both BM25 and Vector search.
+     - Aggregate and deduplicate file paths from both engines.
+     - Pass these file paths as context to Cypher query generation.
+
+3. **Cypher Query Generation**  
+   - Must use an LLM to generate exactly four concise Cypher queries per user query.
+   - At least two queries must reference the most relevant files.
+   - If LLM generation fails, must provide fallback Cypher queries.
+
+4. **Cypher Query Execution**  
+   - Must execute all generated Cypher queries (in parallel if possible).
+   - If a query references `$file_paths`, must pass the relevant files as parameters.
+
+5. **Result Fusion**  
+   - Must collect, deduplicate, and rank results from all engines before returning to the user.
+   - Must ensure no duplicate file paths or content in the final result set.
+
+6. **Error Handling and Fallbacks**  
+   - If any engine or query step fails, must log the error and attempt to return partial results.
+   - Must never return an empty result set unless all engines fail.
+
+7. **Extensibility**  
+   - Must allow for easy addition of new search engines or modification of orchestration logic.
+
+---
+
+## 4. Feature Dependencies
+
+The orchestration component depends on the following system components:
+
+- **BM25SearchEngine**:  
+  - Requires access to a Neo4j database and codebase metadata.
+
+- **VectorSearchEngine**:  
+  - Requires access to a vector database (Pinecone) and embedding generation service.
+
+- **CypherSearchEngine**:  
+  - Requires access to a Neo4j database and an LLM for query generation.
+
+- **LLM Service**:  
+  - Required for generating Cypher queries based on user input and relevant files.
+
+- **Result Fusion Module** (`result_fusion.py`):  
+  - Required for deduplication and ranking of search results.
+
+---
+
+## 5. Edge Cases
+
+The implementation must handle the following edge cases:
+
+1. **No Results from One or More Engines**  
+   - If BM25 or Vector search returns no relevant files, Cypher query generation must proceed with available context or use fallback queries.
+
+2. **LLM Query Generation Failure**  
+   - If the LLM fails to generate Cypher queries, must use predefined fallback Cypher queries.
+
+3. **Cypher Query Execution Failure**  
+   - If one or more Cypher queries fail to execute, must continue with successful queries and return partial results.
+
+4. **Duplicate Results Across Engines**  
+   - Must deduplicate results that appear in multiple engines before presenting to the user.
+
+5. **Parameter Mismatch in Cypher Queries**  
+   - If a generated Cypher query references `$file_paths` but no relevant files are available, must skip or modify the query to avoid execution errors.
+
+6. **Large Result Sets**  
+   - Must limit the number of results returned from each engine to prevent overwhelming the user or exceeding system limits.
+
+7. **Unsupported Query Types**  
+   - If a user query cannot be mapped to any supported search paradigm, must return a clear error or fallback response.
+
+---
+
+**Note:**  
+For advanced result fusion and presentation logic, refer to the requirements in `result_fusion.py`. All orchestration logic must preserve the ability to combine, deduplicate, and rank results from multiple search engines.

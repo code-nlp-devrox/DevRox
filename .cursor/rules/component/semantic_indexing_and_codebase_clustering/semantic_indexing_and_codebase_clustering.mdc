@@ -1,0 +1,282 @@
+---
+description: "Enables semantic understanding and organization of codebases through vector embeddings, relevance scoring, and clustering, supporting advanced documentation and search workflows."
+globs: 
+alwaysApply: false
+---
+
+# Semantic Indexing and Codebase Clustering Documentation
+
+Enables semantic understanding and organization of codebases through vector embeddings, relevance scoring, and clustering, supporting advanced documentation and search workflows.
+
+## Subtopics
+
+- Vector Indexing and Embedding Infrastructure
+- File Relevance Scoring and Clustering
+
+## Product Requirements: Semantic Indexing and Codebase Clustering
+
+### 1. Main Purpose
+
+- Enable efficient semantic search, navigation, and analysis of large codebases by automatically indexing code and clustering related components based on meaning and context.
+- Facilitate discovery of code patterns, dependencies, and reusable modules for developers and automated tools.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Automated Semantic Indexing**
+  - Parse and analyze code to extract semantic information (e.g., function/class names, documentation, relationships).
+  - Support for multiple programming languages.
+- **Codebase Clustering**
+  - Group related files, modules, or functions based on semantic similarity.
+  - Visualize clusters and their relationships.
+- **Search and Query Interface**
+  - Allow users to search for code snippets, modules, or patterns using natural language or code-based queries.
+- **Incremental Updates**
+  - Update indices and clusters as code changes, with minimal latency.
+- **Integration APIs**
+  - Provide APIs for integration with IDEs, CI/CD pipelines, and other developer tools.
+
+---
+
+### 3. Critical Business Rules
+
+- **Data Privacy and Security**
+  - Indexing and clustering must not expose sensitive code or proprietary information.
+- **Accuracy**
+  - Clustering must reflect true semantic relationships; false positives/negatives should be minimized.
+- **Performance**
+  - Indexing and clustering operations must not significantly degrade developer workflow or system performance.
+- **Auditability**
+  - All indexing and clustering actions must be logged for traceability.
+
+---
+
+### 4. User Requirements and Constraints
+
+- **Multi-language Support**
+  - Users must be able to index and cluster codebases containing multiple programming languages.
+- **Customizable Clustering**
+  - Users can adjust clustering granularity and parameters.
+- **Access Control**
+  - Only authorized users can view or modify semantic indices and clusters.
+- **Scalability**
+  - Must handle codebases ranging from small projects to large enterprise repositories.
+- **Minimal Setup**
+  - Should require minimal configuration to get started.
+
+---
+
+### 5. Important Edge Cases
+
+- **Ambiguous or Poorly Documented Code**
+  - Handle files with minimal comments or unclear naming conventions.
+- **Large Binary or Generated Files**
+  - Exclude or appropriately handle non-source code files.
+- **Circular Dependencies**
+  - Correctly cluster code with circular or complex dependency graphs.
+- **Frequent Code Changes**
+  - Efficiently re-index and re-cluster in environments with high commit frequency.
+- **Partial or Corrupted Repositories**
+  - Gracefully handle incomplete or partially corrupted codebases without failing the entire process.## Usage Rules and Guidelines
+
+This section provides practical guidance for developers working with the **Semantic Indexing and Codebase Clustering** component. Follow these rules and best practices to ensure correct usage, maintainability, and extensibility.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Initialization**: Always initialize the semantic indexer with the full set of source files or modules you intend to cluster.
+- **Data Consistency**: Ensure that the input data (e.g., code files, documentation) is up-to-date and consistent before running the indexing process.
+- **API Usage**: Use the provided public methods (e.g., `indexCodebase()`, `clusterModules()`) rather than accessing internal data structures directly.
+- **Integration Points**: Integrate the component at the analysis or build stage, not during runtime execution of the main application logic.
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Naming Conventions**: Follow the established naming conventions for clusters and semantic tags (e.g., `cluster_<feature>`, `tag_<domain>`).
+- **Configuration**: Store configuration files (e.g., for similarity thresholds, ignored files) in the designated `config/` directory.
+- **Logging**: Use the built-in logging utilities for traceability; avoid using `print` statements for debugging.
+- **Extensibility**: When adding new clustering strategies, subclass the `BaseClusteringStrategy` and register it via the factory method.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Direct Data Manipulation**: Do **not** modify the internal index or cluster assignments directly; always use the provided interfaces.
+- **Hardcoding Paths**: Avoid hardcoding file paths or project-specific details; use relative paths and configuration files.
+- **Ignoring Updates**: Failing to re-index after significant codebase changes can lead to stale or inaccurate clusters.
+- **Overfitting Clusters**: Creating too many fine-grained clusters can reduce the usefulness of the semantic grouping.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Modular Design**: Implement new features as separate modules or strategies to keep the core component clean.
+- **Unit Testing**: Write comprehensive tests for any new indexing or clustering logic, especially for edge cases.
+- **Documentation**: Document any new configuration options or extension points in the main README and code comments.
+- **Performance Considerations**: Profile new algorithms for scalability on large codebases before merging changes.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Scalability**: The component may have performance limitations on codebases exceeding 100,000 files; consider batch processing or sampling.
+- **Language Support**: Out-of-the-box, only supports Python and JavaScript; extending to other languages requires additional parsing logic.
+- **External Dependencies**: Relies on third-party libraries for semantic analysis (e.g., NLP toolkits); ensure compatibility and version alignment.
+- **Cluster Interpretability**: Automated clusters may not always align with human intuition; manual review is recommended for critical refactoring.
+
+---
+
+**Note:** For further details or to propose changes, refer to the `CONTRIBUTING.md` and contact the maintainers.# Functional Requirements & Features: Semantic Indexing and Codebase Clustering
+
+This section defines the functional requirements and product features for the Semantic Indexing and Codebase Clustering components, as implemented in `codegraph/chatbot/vector_index.py` and `codegraph/codegraph/topological_order.py`. These requirements are optimized for AI coding agents and tools to ensure correct, robust, and maintainable implementation.
+
+---
+
+## 1. Core Functionality
+
+### 1.1. Semantic Indexing
+
+- **Vector Embedding Generation**
+  - Generate high-dimensional vector embeddings for both code and documentation using OpenAI’s `text-embedding-3-small` model.
+  - Support batching and chunking of input texts to respect model token limits.
+  - Truncate and split large code or documentation blocks, preserving both the start and end of the text.
+
+- **Vector Index Management**
+  - Create, clear, and manage a Pinecone vector index for storing embeddings.
+  - Support index recreation (with optional clearing) and reuse of existing indices.
+  - Store vectors with rich metadata (type, file path, document, code/docs presence flags).
+
+- **Data Extraction**
+  - Fetch all code modules and their documentation from a Neo4j graph database.
+  - Truncate large code or documentation blocks to fit embedding model limits.
+
+- **Dual Indexing**
+  - Index code and documentation separately, each with unique vector IDs (`file_path::code` and `file_path::docs`).
+
+### 1.2. Codebase Clustering
+
+- **File Relevance Scoring**
+  - Compute a normalized, weighted relevance score for each file based on:
+    - In-degree (incoming dependencies)
+    - Out-degree (outgoing dependencies)
+    - Content richness (number of classes/functions)
+    - Line count
+  - Adapt scoring logic for different languages (e.g., Python, JavaScript).
+
+- **Embedding Retrieval & Dimensionality Reduction**
+  - Retrieve file embeddings from Pinecone.
+  - Apply PCA for dimensionality reduction before clustering.
+
+- **Hierarchical Clustering**
+  - Group files into clusters using adaptive, multi-layered hierarchical clustering (AgglomerativeClustering).
+  - Dynamically tune clustering parameters based on codebase size and language.
+  - Assign files not fitting any cluster to a "noise" cluster.
+
+- **Key File Selection**
+  - Select key files per cluster based on relevance scores and cluster characteristics.
+  - Apply language-specific scaling and ensure minimum coverage.
+
+- **Cluster Analysis & Reporting**
+  - Provide detailed summaries of clusters, including size, average score, and key files.
+  - Output human-readable and machine-parseable reports.
+
+---
+
+## 2. User Problems Solved
+
+- **Semantic Search & Retrieval**
+  - Enables fast, accurate semantic search across code and documentation, improving developer productivity.
+
+- **Codebase Understanding**
+  - Organizes large codebases into meaningful clusters, aiding onboarding, review, and documentation.
+
+- **Prioritization**
+  - Identifies and surfaces the most important files for review, documentation, or refactoring.
+
+- **Scalability**
+  - Efficiently handles large codebases through batching, chunking, and adaptive clustering.
+
+- **Cross-modal Retrieval**
+  - Supports use cases that require searching across both code and documentation.
+
+---
+
+## 3. Acceptance Criteria
+
+### 3.1. Semantic Indexing
+
+1. **Embeddings must be generated for all code and documentation blocks, with truncation and chunking applied as needed to fit model token limits.**
+2. **All embeddings must be stored in Pinecone with unique IDs and complete metadata.**
+3. **Index creation must support clearing and recreation via a flag.**
+4. **Batch processing must be used for embedding generation and upsert operations (minimum batch size: 20 for embeddings, 50 for upserts).**
+5. **Text truncation must preserve both the start and end of the text (60/40 split).**
+6. **If embedding generation fails for a text, the failure must be logged and the process must continue for other texts.**
+7. **Environment variables must be used for all API keys and configuration.**
+
+### 3.2. Codebase Clustering
+
+1. **File relevance scores must be computed using the specified weighted formula and normalized across the codebase.**
+2. **Clustering must adapt parameters (number of clusters, depth, etc.) based on codebase size and language.**
+3. **Files not fitting into any cluster must be assigned to a "noise" cluster (`-1`).**
+4. **Key file selection per cluster must follow business rules for high, low, and normal relevance clusters, with language-specific scaling.**
+5. **A minimum number of key files must be selected across all clusters, with fallback to file path length if all scores are zero.**
+6. **Cluster analysis output must include parameters, cluster counts, noise counts, and per-cluster details (size, average score, key files).**
+7. **All logic must be language-agnostic and configurable for future language support.**
+
+---
+
+## 4. Feature Dependencies
+
+- **Neo4j Database**
+  - Required for fetching code modules, documentation, and dependency information.
+
+- **Pinecone Vector Database**
+  - Required for storing and retrieving vector embeddings.
+
+- **OpenAI Embedding API**
+  - Required for generating semantic embeddings.
+
+- **tiktoken Library**
+  - Required for accurate token counting and text truncation.
+
+- **scikit-learn (PCA, AgglomerativeClustering)**
+  - Required for dimensionality reduction and clustering.
+
+- **Environment Configuration**
+  - All API keys, cloud/region info, and other secrets must be provided via environment variables.
+
+---
+
+## 5. Edge Cases
+
+- **Large Code/Documentation Blocks**
+  - Must be truncated and/or chunked to fit within embedding model token limits.
+  - If truncation fails, fallback to character-based truncation.
+
+- **Missing Embeddings**
+  - If an embedding is missing for a file, generate a synthetic embedding or skip with a warning.
+
+- **Scoring Failures**
+  - If file relevance scoring fails (e.g., due to missing data), assign a default score of 1.0 to all files.
+
+- **Zero Scores**
+  - If all files in a cluster have zero relevance scores, select key files based on shortest file path.
+
+- **Empty Code or Documentation**
+  - Skip indexing for modules with empty code or documentation.
+
+- **Cluster Noise**
+  - Files not fitting into any cluster must be assigned to a noise cluster, and the system should attempt to minimize noise.
+
+- **API Failures**
+  - If OpenAI or Pinecone APIs fail, log the error and continue processing other items.
+
+- **Language-Specific Adjustments**
+  - Adjust clustering and key file selection logic for different languages (e.g., more clusters for JavaScript).
+
+---
+
+**Note:** All requirements must be preserved and validated by AI coding tools when modifying or refactoring the relevant code. Any changes must not break the semantic indexing, clustering, or key file selection logic as described above.

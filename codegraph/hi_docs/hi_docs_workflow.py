@@ -65,28 +65,55 @@ def memory_monitored(func):
         return result
     return wrapper
 
-def update_doc_status(cognito_user_id, status):
-    """Update documentation status in DynamoDB"""
-    if not cognito_user_id:
+def update_doc_status(cognito_user_id: str, update_dict: dict):
+    """Generic status updater used by multiple workflows to keep DynamoDB record in sync.
+
+    Args:
+        cognito_user_id: The user identifier (partition key).
+        update_dict: Dictionary of attribute names → values to set. Each call automatically
+                     updates the `updatedAt` timestamp as well.
+    """
+    if not cognito_user_id or not isinstance(cognito_user_id, str):
+        logger.warning("update_doc_status called with empty/invalid cognito_user_id")
         return
-        
+
     try:
-        # Initialize DynamoDB status table
         dynamodb = boto3.resource('dynamodb')
         status_table = dynamodb.Table("docsWorkflowStatus")
-        
-        # Update the record
-        status_table.update_item(
-            Key={'COGNITO_USER_ID': cognito_user_id},
-            UpdateExpression="SET docGenJobStatus = :status, updatedAt = :time",
-            ExpressionAttributeValues={
-                ':status': status,
-                ':time': datetime.utcnow().isoformat() + 'Z'
-            }
-        )
-        logger.info(f"Updated documentation status for {cognito_user_id}: {status}")
+
+        # Always add updatedAt timestamp
+        update_dict = update_dict.copy()
+        update_dict['updatedAt'] = datetime.utcnow().isoformat() + 'Z'
+
+        # Build UpdateExpression
+        update_expression_parts = []
+        expr_attr_values = {}
+        expr_attr_names = {}
+
+        for k, v in update_dict.items():
+            safe_key = k
+            # # and . not allowed directly in expression names
+            if any(c in k for c in ['.', '#']):
+                placeholder = f"#{k.replace('.', '_').replace('#', '_')}"
+                expr_attr_names[placeholder] = k
+                safe_key = placeholder
+            update_expression_parts.append(f"{safe_key} = :{k}")
+            expr_attr_values[f":{k}"] = v
+
+        update_expression = "SET " + ", ".join(update_expression_parts)
+
+        update_params = {
+            "Key": {"COGNITO_USER_ID": cognito_user_id},
+            "UpdateExpression": update_expression,
+            "ExpressionAttributeValues": expr_attr_values,
+        }
+        if expr_attr_names:
+            update_params["ExpressionAttributeNames"] = expr_attr_names
+
+        status_table.update_item(**update_params)
+        logger.info(f"Updated documentation status for {cognito_user_id}: {update_dict}")
     except Exception as e:
-        logger.error(f"Error updating documentation status: {e}")
+        logger.error(f"Error updating documentation status: {e}", exc_info=True)
 
 def load_language_info():
     """Load language information from environment variables"""
@@ -254,7 +281,10 @@ class DocumentationWorkflow:
         
         # Update status to processing
         if self.cognito_user_id:
-            update_doc_status(self.cognito_user_id, "PROCESSING")
+            update_doc_status(self.cognito_user_id, {
+                'docGenJobStatus': 'PROCESSING',
+                'overallDocsStatus': 'PROCESSING'
+            })
         
         # Initialize the base state with required values
         initial_state = {
@@ -422,7 +452,10 @@ class DocumentationWorkflow:
             
             # Update status to completed
             if self.cognito_user_id:
-                update_doc_status(self.cognito_user_id, "COMPLETED")
+                update_doc_status(self.cognito_user_id, {
+                    'docGenJobStatus': 'PROCESSING',  # overall job still in progress
+                    'overallDocsStatus': 'COMPLETED'
+                })
             
             # Clean up references to reduce memory leaks
             if hasattr(self, 'cluster_summaries'):
@@ -455,7 +488,10 @@ class DocumentationWorkflow:
             
             # Update status to failed
             if self.cognito_user_id:
-                update_doc_status(self.cognito_user_id, "FAILED")
+                update_doc_status(self.cognito_user_id, {
+                    'docGenJobStatus': 'FAILED',
+                    'overallDocsStatus': 'FAILED'
+                })
             
             # Clean up references to reduce memory leaks
             if hasattr(self, 'cluster_summaries'):

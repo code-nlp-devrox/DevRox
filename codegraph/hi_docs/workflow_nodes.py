@@ -908,6 +908,13 @@ Documentation content unavailable.
                 subtopic_summary = subtopic.get("summary", "")
                 subtopic_files = subtopic.get("files", []) or []
                 
+                # Start with files provided directly
+                subtopic_files = subtopic.get("files", []).copy()
+
+                # Augment from summary IDs if supplied
+                for summary_id in subtopic.get("summaries", []):
+                    subtopic_files.extend(summary_id_to_files.get(summary_id, []))
+                
                 subtopic_entry = {
                     "sub_topic": subtopic_name,
                     "summary": subtopic_summary,
@@ -915,6 +922,21 @@ Documentation content unavailable.
                 }
                 
                 topic_entry["sub_topics"].append(subtopic_entry)
+            
+            # Add all files from subtopics to topic files (ensuring parent includes all child files)
+            for subtopic in subtopics:
+                topic_files.extend(subtopic.get("files", []))
+            
+            # Remove duplicates
+            topic_files = list(set(topic_files))
+            
+            # Add to topics list
+            topic_entry = {
+                "topic": topic_name,
+                "summary": topic_summary,
+                "files": topic_files,
+                "sub_topics": subtopics
+            }
             
             topics_structure.append(topic_entry)
         
@@ -1351,123 +1373,155 @@ def categorize_summaries(state: DocumentationState) -> DocumentationState:
         Code Group Summaries:
         {summaries_context}
         
-        Please respond with a JSON structure using this exact format:
+        Your reply **must** be valid JSON in this exact shape (no extra keys):
         ```json
-        {{
+        {
           "topics": [
-            {{
-              "topic": "Feature Name 1",
-              "summary": "Brief description of this feature's purpose and business value",
-              "summaries": ["Summary_1", "Summary_5"],
+            {
+              "topic": "<Feature Name>",
+              "summary": "<one-line blurb>",
+              "files": ["path/a.py", "path/b.py"],
+              "summaries": ["Summary_1", "Summary_5"],  // keep for traceability
               "sub_topics": [
-                {{
-                  "sub_topic": "Sub-feature Name 1-A",
-                  "summary": "Brief description of this sub-feature's purpose",
-                  "summaries": ["Summary_2", "Summary_3"]
-                }},
-                // Additional sub-topics as needed
+                {
+                  "sub_topic": "<Sub-feature Name>",
+                  "summary": "<blurb>",
+                  "files": ["path/c.py"],
+                  "summaries": ["Summary_2"]
+                }
               ]
-            }},
-            // Additional topics as needed
+            }
           ]
-        }}
+        }
         ```
         
-        Make sure:
-        1. Each summary ID is correctly assigned to exactly one topic or sub-topic
-        2. Every summary is included somewhere in the structure
-        3. Topics and sub-topics have concise, meaningful names and descriptions
+        **MANDATORY RULES**
+        1. Every "files" array must contain at least one entry.
+        2. A file path may appear under exactly one topic or sub-topic.
+        3. Every cluster summary ID listed in "summaries" must come from the list above.
+        4. Do not wrap the JSON in markdown except for the ```json block shown above.
         """
         
-        # Generate the categorization 
-        response = llm.invoke(categorization_prompt)
-        categorization_text = response.content.strip()
-        
-        # Extract the JSON from the response
-        json_matches = re.findall(r'```(?:json)?\s*([\s\S]*?)\s*```', categorization_text)
-        if json_matches:
-            json_str = json_matches[0]
-        else:
-            # Try to find JSON without the code block markers
-            json_match = re.search(r'(\{\s*"topics"\s*:\s*\[[\s\S]*\]\s*\})', categorization_text)
-            if json_match:
-                json_str = json_match.group(1)
+        # -------------------------
+        #  LLM + STRICT VALIDATION
+        # -------------------------
+
+        def _extract_json_block(text: str) -> Optional[str]:
+            """Return the first JSON block found in text (inside ```), else None."""
+            match = re.findall(r'```(?:json)?\s*([\s\S]*?)\s*```', text)
+            if match:
+                return match[0]
+            alt = re.search(r'(\{\s*"topics"[\s\S]*?\})', text)
+            return alt.group(1) if alt else None
+
+        categorization = None
+        for attempt in range(2):
+            logger.info(f"Categorisation LLM call attempt {attempt+1}/2")
+            response = llm.invoke(categorization_prompt)
+            cat_text = response.content.strip()
+            json_block = _extract_json_block(cat_text)
+            if not json_block:
+                logger.warning("No JSON block found in LLM response")
+                continue  # retry
+
+            try:
+                categorization_candidate = json.loads(json_block)
+            except json.JSONDecodeError as e:
+                logger.warning(f"JSON decode error: {e}")
+                continue  # retry
+
+            # ----- validation: every topic & sub-topic must have files -----
+            def _has_files(topic_obj):
+                return bool(topic_obj.get("files"))
+
+            valid = True
+            for t in categorization_candidate.get("topics", []):
+                if not _has_files(t):
+                    valid = False; break
+                for st in t.get("sub_topics", []):
+                    if not _has_files(st):
+                        valid = False; break
+                if not valid:
+                    break
+
+            if valid:
+                categorization = categorization_candidate
+                break  # success
             else:
-                logger.error("Could not extract JSON from categorization response")
-                updated_state["identified_topics"] = []
-                return updated_state
-        
-        try:
-            categorization = json.loads(json_str)
-            
-            # Create a mapping from summary ID to files
-            summary_id_to_files = {summary.get("temp_id", f"Summary_{i}"): summary.get("files", []) 
-                                   for i, summary in enumerate(cluster_summaries)}
-            
-            # Create the final topics structure
-            identified_topics = []
-            
-            for topic in categorization.get("topics", []):
-                topic_name = topic.get("topic", "")
-                topic_summary = topic.get("summary", "")
-                summary_ids = topic.get("summaries", [])
-                
-                # Collect all files for this topic
-                topic_files = []
-                for summary_id in summary_ids:
-                    topic_files.extend(summary_id_to_files.get(summary_id, []))
-                
-                # Process subtopics
-                sub_topics = []
-                for subtopic in topic.get("sub_topics", []):
-                    subtopic_name = subtopic.get("sub_topic", "")
-                    subtopic_summary = subtopic.get("summary", "")
-                    subtopic_summary_ids = subtopic.get("summaries", [])
-                    
-                    # Collect files for this subtopic
-                    subtopic_files = []
-                    for summary_id in subtopic_summary_ids:
-                        subtopic_files.extend(summary_id_to_files.get(summary_id, []))
-                    
-                    # Add to subtopics list
-                    sub_topics.append({
-                        "sub_topic": subtopic_name,
-                        "summary": subtopic_summary,
-                        "files": subtopic_files
-                    })
-                
-                # Add all files from subtopics to topic files (ensuring parent includes all child files)
-                for subtopic in sub_topics:
-                    topic_files.extend(subtopic.get("files", []))
-                
-                # Remove duplicates
-                topic_files = list(set(topic_files))
-                
-                # Add to topics list
-                identified_topics.append({
-                    "topic": topic_name,
-                    "summary": topic_summary,
-                    "files": topic_files,
-                    "sub_topics": sub_topics
-                })
-            
-            # Update state with identified topics
-            updated_state["identified_topics"] = identified_topics
-            
-            # Ensure cluster_summaries are preserved in the state for future nodes
-            if cluster_summaries and "cluster_summaries" not in updated_state:
-                updated_state["cluster_summaries"] = cluster_summaries
-            
-            logger.info(f"Successfully categorized summaries into {len(identified_topics)} topics")
-            topic_names = [topic.get("topic") for topic in identified_topics]
-            logger.info(f"Identified topics: {topic_names}")
-            
-            return updated_state
-            
-        except json.JSONDecodeError as json_err:
-            logger.error(f"Error decoding categorization JSON: {json_err}")
+                logger.warning("Validation failed – some topics have empty 'files'; retrying once")
+
+        if categorization is None:
+            logger.error("Categorisation failed after 2 attempts – aborting workflow")
             updated_state["identified_topics"] = []
             return updated_state
+
+        # Create a mapping from summary ID to files
+        summary_id_to_files = {summary.get("temp_id", f"Summary_{i}"): summary.get("files", []) 
+                               for i, summary in enumerate(cluster_summaries)}
+        
+        # Create the final topics structure
+        identified_topics = []
+        
+        for topic in categorization.get("topics", []):
+            topic_name = topic.get("topic", "")
+            topic_summary = topic.get("summary", "")
+            summary_ids = topic.get("summaries", [])
+            
+            # Start with any files the LLM already supplied
+            topic_files = topic.get("files", []).copy()
+
+            # If the schema still includes mapping by summary IDs, augment from those
+            for summary_id in summary_ids:
+                topic_files.extend(summary_id_to_files.get(summary_id, []))
+            
+            # Process subtopics
+            sub_topics = []
+            for subtopic in topic.get("sub_topics", []):
+                subtopic_name = subtopic.get("sub_topic", "")
+                subtopic_summary = subtopic.get("summary", "")
+                subtopic_summary_ids = subtopic.get("summaries", [])
+                
+                # Start with files provided directly
+                subtopic_files = subtopic.get("files", []).copy()
+
+                # Augment from summary IDs if supplied
+                for summary_id in subtopic_summary_ids:
+                    subtopic_files.extend(summary_id_to_files.get(summary_id, []))
+                
+                # Add to subtopics list
+                sub_topics.append({
+                    "sub_topic": subtopic_name,
+                    "summary": subtopic_summary,
+                    "files": subtopic_files
+                })
+            
+            # Add all files from subtopics to topic files (ensuring parent includes all child files)
+            for subtopic in sub_topics:
+                topic_files.extend(subtopic.get("files", []))
+            
+            # Remove duplicates
+            topic_files = list(set(topic_files))
+            
+            # Add to topics list
+            identified_topics.append({
+                "topic": topic_name,
+                "summary": topic_summary,
+                "files": topic_files,
+                "sub_topics": sub_topics
+            })
+        
+        # Update state with identified topics
+        updated_state["identified_topics"] = identified_topics
+        
+        # Ensure cluster_summaries are preserved in the state for future nodes
+        if cluster_summaries and "cluster_summaries" not in updated_state:
+            updated_state["cluster_summaries"] = cluster_summaries
+        
+        logger.info(f"Successfully categorized summaries into {len(identified_topics)} topics")
+        topic_names = [topic.get("topic") for topic in identified_topics]
+        logger.info(f"Identified topics: {topic_names}")
+        
+        return updated_state
             
     except Exception as e:
         logger.error(f"Error categorizing summaries: {e}")

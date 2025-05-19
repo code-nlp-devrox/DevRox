@@ -1,0 +1,336 @@
+---
+description: "Orchestrates the generation of high-level, topic-wise, and component-wise documentation, leveraging clustering, LLMs, and cloud storage for scalable, modular documentation."
+globs: 
+alwaysApply: false
+---
+
+# High-Level Documentation Workflow Documentation
+
+Orchestrates the generation of high-level, topic-wise, and component-wise documentation, leveraging clustering, LLMs, and cloud storage for scalable, modular documentation.
+
+## Topic Hierarchy
+
+This is a subtopic of **Automated Codebase Documentation Generation**.
+
+## Product Requirements: High-Level Documentation Workflow
+
+### 1. Main Purpose
+
+- To provide a structured, efficient, and traceable process for creating, reviewing, approving, and maintaining high-level documentation within the organization.
+
+### 2. Key Features and Functionalities
+
+- **Document Creation:**  
+  - Support for multiple document types (e.g., requirements, architecture, user guides).
+  - Templates for standardized documentation.
+
+- **Collaboration & Review:**  
+  - Multi-user editing and commenting.
+  - Version control and change tracking.
+  - Automated notifications for review and approval steps.
+
+- **Approval Workflow:**  
+  - Configurable approval chains (single or multi-step).
+  - Status tracking (e.g., Draft, In Review, Approved, Archived).
+
+- **Access Control:**  
+  - Role-based permissions (e.g., author, reviewer, approver, reader).
+  - Audit logs for all actions.
+
+- **Integration:**  
+  - API or plugin support for integration with project management and code repositories.
+
+### 3. Critical Business Rules
+
+1. Only authorized users can create, edit, or approve documents.
+2. All documentation must pass through the defined review and approval workflow before publication.
+3. Every document change must be logged and traceable.
+4. Archived documents cannot be edited without reactivation.
+5. Approval cannot be bypassed or overridden except by designated administrators.
+
+### 4. User Requirements and Constraints
+
+- **Requirements:**
+  - Users must be able to easily locate and access relevant documentation.
+  - The system should support both internal and external collaborators.
+  - Users should receive timely notifications for required actions.
+
+- **Constraints:**
+  - Must comply with organizational security and data retention policies.
+  - System should be accessible via standard web browsers.
+  - Performance must be maintained for large documents and high user concurrency.
+
+### 5. Important Edge Cases
+
+- Simultaneous edits by multiple users leading to merge conflicts.
+- Documents stuck in review due to unresponsive reviewers.
+- Loss of connectivity during document editing or approval.
+- Attempted access or edits by unauthorized users.
+- Handling of deprecated or superseded documents in active workflows.## Usage Rules and Guidelines
+
+This section outlines the correct usage, conventions, and best practices for working with the **High-Level Documentation Workflow** component in the codebase. Adhering to these guidelines will help ensure consistency, maintainability, and reliability across the project.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Import the Component Properly:**  
+  Always import the High-Level Documentation Workflow from its designated module or package. For example:
+  ```js
+  import { DocumentationWorkflow } from 'components/documentation';
+  ```
+- **Initialize with Required Props/Parameters:**  
+  Ensure all mandatory props or configuration options are provided when instantiating or invoking the workflow.
+- **Integrate at the Appropriate Layer:**  
+  Use this component at the architectural level intended (e.g., as a top-level orchestrator, not within low-level utility modules).
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Naming Conventions:**  
+  - Use `DocumentationWorkflow` or similar descriptive names when referencing this component.
+  - Follow the project's established naming patterns for related files and variables.
+- **Directory Structure:**  
+  - Place extensions or customizations in the `documentation/` or `workflows/` directory as per project structure.
+- **Configuration Files:**  
+  - Store workflow configuration in `workflow.config.js` or the designated config file.
+- **Documentation:**  
+  - Update the `README.md` or relevant documentation files whenever the workflow is modified.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Avoid Tight Coupling:**  
+  Do not hard-code dependencies or business logic directly into the workflow component.
+- **Do Not Bypass Validation:**  
+  Always use the provided validation methods; do not skip or override them without a clear reason.
+- **No Direct State Mutation:**  
+  Avoid mutating shared state or context directly within the workflow; use provided APIs or state management patterns.
+- **Redundant Steps:**  
+  Do not duplicate workflow steps or logic that already exists in the base component.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Use Composition Over Inheritance:**  
+  Prefer composing new functionality by wrapping or injecting steps, rather than subclassing the workflow.
+- **Document All Changes:**  
+  Clearly document any extensions or modifications, including rationale and usage examples.
+- **Write Unit and Integration Tests:**  
+  Ensure all changes are covered by appropriate tests, especially for new workflow steps or branches.
+- **Maintain Backward Compatibility:**  
+  When possible, avoid breaking changes to the workflow interface or expected behavior.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Single Responsibility:**  
+  The workflow should only orchestrate documentation-related processes; do not add unrelated logic.
+- **Performance Considerations:**  
+  Be mindful of the workflow's impact on build or runtime performance, especially when adding new steps.
+- **Extensibility Boundaries:**  
+  Only extend the workflow using the documented extension points or hooks.
+- **Version Compatibility:**  
+  Ensure compatibility with the current version of the codebase and any dependent libraries.
+
+---
+
+By following these rules and guidelines, developers can effectively utilize and maintain the High-Level Documentation Workflow, ensuring a robust and scalable documentation process.# Functional Requirements & Features: High-Level Documentation Workflow
+
+This section defines the functional requirements and product features for the **High-Level Documentation Workflow** component, as implemented in `codegraph/hi_docs/hi_docs_workflow.py`. The requirements are structured to guide AI coding agents in preserving and extending the core functionality, ensuring robust, scalable, and accurate automated documentation generation.
+
+---
+
+## 1. Core Functionality
+
+The High-Level Documentation Workflow must provide the following primary features and capabilities:
+
+### 1.1 Workflow Orchestration
+
+- **Directed Workflow Graph:**  
+  - Model the documentation process as a directed graph (`StateGraph`), where each node represents a discrete processing step.
+  - Ensure nodes are executed in correct topological order, respecting dependencies.
+
+- **Node Execution:**  
+  - Each node is a function (e.g., `load_repository_info`, `generate_final_summary`) that processes and updates a shared, mutable `DocumentationState` object.
+
+- **State Management:**  
+  - Pass a single `DocumentationState` object through all nodes, accumulating results and context.
+
+### 1.2 Resource Management
+
+- **Memory Monitoring:**  
+  - Wrap every node function with a `memory_monitored` decorator.
+  - Log memory usage before and after each node execution.
+  - Trigger garbage collection after each node to prevent memory leaks.
+
+### 1.3 Status Tracking
+
+- **DynamoDB Integration:**  
+  - Update documentation generation status (`PROCESSING`, `COMPLETED`, `FAILED`) in AWS DynamoDB, keyed by the user’s Cognito ID.
+  - Ensure status is updated at workflow start, on completion, and on failure.
+
+### 1.4 External Service Integration
+
+- **LLM Providers:**  
+  - Use both small and large language models (LLMs) for summarization tasks.
+  - Switch to a large LLM for the final summary step.
+
+- **Neo4j:**  
+  - Query for repository metadata, module lists, and code relationships.
+
+- **AWS S3:**  
+  - Store generated documentation artifacts (Markdown and JSON) in S3.
+
+- **AWS Fargate:**  
+  - Trigger an asynchronous Fargate task to generate topic-wise documentation after the main workflow completes.
+
+### 1.5 Documentation Generation
+
+- **High-Level Documentation:**  
+  - Load repository and module information.
+  - Cluster modules into high-level topics/components.
+  - Summarize each cluster using LLMs.
+  - Generate a comprehensive Markdown summary including overview, architecture, component descriptions, and interactions.
+
+- **Component-wise Documentation:**  
+  - Extract and describe relationships between components.
+  - Enhance Markdown with a dedicated section on component interactions.
+
+- **Topic-wise Documentation:**  
+  - Asynchronously trigger detailed, topic-wise documentation generation via Fargate.
+
+### 1.6 Configuration and Extensibility
+
+- **Environment Variable Configuration:**  
+  - All external service credentials and settings must be sourced from environment variables.
+
+- **Error Handling:**  
+  - Handle errors gracefully, updating status and cleaning up resources as needed.
+
+---
+
+## 2. User Problems Solved
+
+The High-Level Documentation Workflow addresses the following business and user problems:
+
+- **Manual Documentation Burden:**  
+  Automates the generation of high-level, component-wise, and topic-wise documentation, reducing manual effort.
+
+- **Onboarding and Comprehension:**  
+  Produces structured, readable documentation to accelerate onboarding and improve codebase understanding.
+
+- **System Maintenance:**  
+  Maps and explains component relationships, aiding in system maintenance and refactoring.
+
+- **Scalability:**  
+  Handles large codebases efficiently through memory management and asynchronous processing.
+
+- **Traceability and Feedback:**  
+  Provides real-time status updates for users and administrators via DynamoDB.
+
+---
+
+## 3. Acceptance Criteria
+
+Any implementation or modification of this component must satisfy the following requirements:
+
+1. **Workflow Execution**
+   - The workflow must execute all nodes in the correct order, passing a mutable state object.
+   - Each node must be individually testable and replaceable.
+
+2. **Memory Management**
+   - Memory usage must be logged before and after each node.
+   - Garbage collection must be triggered after each node.
+   - The workflow must not exceed predefined memory limits for large repositories.
+
+3. **Status Updates**
+   - Status must be set to `PROCESSING` at workflow start, `COMPLETED` on success, and `FAILED` on error.
+   - Status updates must be written to DynamoDB with the correct Cognito user ID.
+
+4. **External Integrations**
+   - All LLM, Neo4j, S3, and Fargate interactions must use credentials/configuration from environment variables.
+   - Documentation artifacts must be uploaded to S3 in both Markdown and JSON formats.
+   - Fargate task for topic-wise documentation must be triggered asynchronously after high-level documentation is complete.
+
+5. **Documentation Artifacts**
+   - The final Markdown must include: overview, architecture, component descriptions, component interactions, and conclusion.
+   - Component relationships must be extracted and described in a dedicated section.
+   - All generated documentation must be stored in S3 and optionally in Neo4j/local JSON.
+
+6. **Error Handling**
+   - Any error in a node must update the status to `FAILED` and perform necessary cleanup.
+   - Partial results must not be left in an inconsistent state.
+
+7. **Extensibility**
+   - The workflow must allow for easy addition or replacement of nodes.
+   - All configuration must be externalized via environment variables.
+
+---
+
+## 4. Feature Dependencies
+
+The High-Level Documentation Workflow depends on the following system components:
+
+- **StateGraph:**  
+  Required for workflow orchestration and node dependency management.
+
+- **DocumentationState:**  
+  Central state object passed through all workflow nodes.
+
+- **Node Functions:**  
+  Each processing step (e.g., `load_repository_info`, `generate_final_summary`) must be implemented and importable.
+
+- **AWS Services:**  
+  - DynamoDB for status tracking.
+  - S3 for artifact storage.
+  - Fargate for asynchronous topic-wise documentation.
+
+- **Neo4j Database:**  
+  For codebase metadata, module lists, and relationship extraction.
+
+- **LLM Providers:**  
+  For code summarization and documentation synthesis.
+
+- **Environment Variables:**  
+  For all configuration and credentials.
+
+---
+
+## 5. Edge Cases
+
+The implementation must handle the following boundary conditions and special cases:
+
+1. **Large Repositories**
+   - Must not exceed memory limits; memory monitoring and garbage collection are mandatory.
+   - Workflow must degrade gracefully (e.g., chunking, batching) if resource limits are approached.
+
+2. **Partial Data**
+   - If Neo4j returns incomplete or missing module/relationship data, the workflow must log a warning and continue, producing partial documentation with clear caveats.
+
+3. **External Service Failures**
+   - If LLM, S3, DynamoDB, or Fargate are unavailable, the workflow must:
+     - Retry configurable number of times.
+     - Update status to `FAILED` if unrecoverable.
+     - Log detailed error information.
+
+4. **Node Failure**
+   - If any node fails, the workflow must:
+     - Update status to `FAILED`.
+     - Clean up any temporary or partial artifacts.
+     - Not trigger downstream nodes or Fargate tasks.
+
+5. **Configuration Errors**
+   - If required environment variables are missing or invalid, the workflow must fail fast with a clear error message and status update.
+
+6. **Concurrent Requests**
+   - Multiple documentation requests for the same repository/user must not interfere with each other; status and artifacts must be correctly isolated.
+
+---
+
+**Note:**  
+All requirements above are mandatory for any code modifications or refactoring of the High-Level Documentation Workflow. AI coding agents must preserve these behaviors and interfaces to ensure continued correctness and reliability of the documentation generation system.

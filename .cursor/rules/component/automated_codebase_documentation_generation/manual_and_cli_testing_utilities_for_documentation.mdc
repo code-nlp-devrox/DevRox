@@ -1,0 +1,261 @@
+---
+description: "Provides command-line tools and test harnesses for manual execution and validation of documentation workflows."
+globs: 
+alwaysApply: false
+---
+
+# Manual and CLI Testing Utilities for Documentation Documentation
+
+Provides command-line tools and test harnesses for manual execution and validation of documentation workflows.
+
+## Topic Hierarchy
+
+This is a subtopic of **Automated Codebase Documentation Generation**.
+
+## Product Requirements: Manual and CLI Testing Utilities for Documentation
+
+### 1. Main Purpose
+
+- Provide tools for manual and command-line interface (CLI) testing of documentation code samples and workflows.
+- Ensure that documentation examples are accurate, functional, and up-to-date.
+- Facilitate reproducible testing for both technical writers and developers.
+
+### 2. Key Features and Functionalities
+
+- **Manual Testing Utilities**
+  - Step-by-step guides for manually verifying documentation code samples.
+  - Checklists for validating expected outputs and behaviors.
+- **CLI Testing Tools**
+  - Command-line scripts to automatically execute and validate code snippets from documentation.
+  - Support for multiple programming languages and environments.
+  - Output comparison against expected results.
+- **Reporting**
+  - Clear pass/fail reporting for each tested example.
+  - Aggregated summary of test results.
+- **Integration**
+  - Ability to integrate with CI/CD pipelines for automated documentation testing.
+  - Configurable options for selecting specific documentation sections or files to test.
+
+### 3. Critical Business Rules
+
+- All code samples in documentation must be testable using provided utilities.
+- Test results must be deterministic and reproducible across supported environments.
+- Any failed test must be clearly reported with actionable error messages.
+- Utilities must not modify the original documentation files during testing.
+- Only approved environments and dependencies may be used during testing.
+
+### 4. User Requirements and Constraints
+
+- **User Requirements**
+  - Users must be able to run tests locally with minimal setup.
+  - Clear instructions must be provided for both manual and CLI testing workflows.
+  - Users should be able to specify which documentation sections to test.
+- **Constraints**
+  - Utilities must support major operating systems (Windows, macOS, Linux).
+  - Must not require administrative privileges to run.
+  - Should minimize external dependencies to reduce setup complexity.
+
+### 5. Important Edge Cases
+
+- Documentation code samples with external dependencies or network calls.
+- Code samples requiring user input or interactive sessions.
+- Handling of environment-specific behaviors (e.g., file paths, OS-specific commands).
+- Large or long-running code samples that may exceed resource or time limits.
+- Documentation sections with conditional or optional code blocks.## Usage Rules and Guidelines
+
+This section outlines the correct usage, conventions, and best practices for working with **Manual and CLI Testing Utilities for Documentation** within the codebase. Adhering to these guidelines will help ensure consistency, maintainability, and reliability of your testing utilities.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Import Utilities Properly:**  
+  Always import testing utilities from the designated module or package (e.g., `import { runDocTest } from 'doc-testing-utils'`).
+- **Isolate Manual and CLI Tests:**  
+  Place manual and CLI testing scripts in a dedicated directory (e.g., `/tests/manual/` or `/tests/cli/`).
+- **Document Test Cases:**  
+  Each test utility or script should include a header comment describing its purpose and usage instructions.
+- **Run in Controlled Environments:**  
+  Execute CLI tests in a sandboxed or test environment to avoid unintended side effects.
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Naming Conventions:**  
+  - Use the prefix `manual-` or `cli-` for test files (e.g., `manual-api-docs.test.js`, `cli-generate-docs.test.ts`).
+  - Functions should be named descriptively (e.g., `testGenerateDocsCLI`).
+- **Consistent Output:**  
+  - Ensure all CLI utilities output results in a consistent format (e.g., JSON or standardized text).
+- **Logging:**  
+  - Use the project’s standard logging utility for output, not `console.log`, unless specified.
+- **Exit Codes:**  
+  - CLI utilities should return appropriate exit codes (`0` for success, non-zero for errors).
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Mixing Manual/CLI Tests with Automated Tests:**  
+  Do **not** include manual or CLI test scripts in automated test suites (e.g., do not place them in `/tests/unit/`).
+- **Hardcoding Paths or Credentials:**  
+  Avoid hardcoding file paths, API keys, or credentials in test scripts.
+- **Ignoring Cleanup:**  
+  Always clean up any files or resources created during testing to prevent pollution of the test environment.
+- **Lack of Documentation:**  
+  Failing to document the purpose and usage of a test utility can lead to confusion and misuse.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Follow Existing Patterns:**  
+  When adding new utilities, follow the established file structure, naming conventions, and code style.
+- **Add Usage Examples:**  
+  Update documentation and provide example commands or usage scenarios for new or modified utilities.
+- **Write Modular Code:**  
+  Structure utilities so that core logic can be reused or tested independently.
+- **Peer Review:**  
+  Submit changes for code review to ensure adherence to guidelines and catch potential issues early.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Environment Dependencies:**  
+  Some CLI utilities may require specific environment variables or dependencies; document these clearly.
+- **Platform Compatibility:**  
+  Not all utilities may work across all operating systems; test and document any known limitations.
+- **Performance Considerations:**  
+  Manual and CLI tests may be slower than automated tests; avoid running them as part of the main CI pipeline.
+- **Security:**  
+  Do not include sensitive information in test scripts or outputs.
+
+---
+
+By following these rules and guidelines, developers can ensure that manual and CLI testing utilities for documentation remain robust, maintainable, and easy to use. For further questions or to propose changes, please consult the project’s testing documentation or reach out to the maintainers.# Functional Requirements & Features: Manual and CLI Testing Utilities for Documentation
+
+This section defines the functional requirements and product features for the **Manual and CLI Testing Utilities for Documentation** as implemented in `test_storm.py` within the Automated Codebase Documentation Generation system. These requirements are intended for AI coding agents and tools to ensure preservation of core functionality during code modification.
+
+---
+
+## 1. Core Functionality
+
+### 1.1 Command-Line Interface (CLI) for Manual Execution
+- **Argument Parsing:**  
+  - Accepts user input via command-line arguments for:
+    - `--topic` (string, required): Description of the codebase or documentation focus.
+    - `--file-path` (string, required): Path to the code file to analyze.
+    - `--output` (string, optional, default: `storm_report.md`): Output file path for the generated report(s).
+    - `--report-type` (string, optional, default: `comprehensive`): Type of report to generate. Must be one of: `comprehensive`, `integration`, `both`.
+
+### 1.2 Integration with Documentation Workflow
+- **Workflow Invocation:**  
+  - Instantiates the `STORMWorkflow` class with the provided topic and file path.
+  - Executes the workflow to generate documentation reports.
+
+### 1.3 Flexible Report Generation and Output
+- **Report Types:**  
+  - Supports generation of:
+    - Comprehensive report (detailed, for AI coding or in-depth documentation).
+    - Integration report (concise, for documentation summaries).
+    - Both reports in a single run.
+- **Output Handling:**  
+  - Writes generated report(s) to output file(s).
+  - If both reports are generated, appends `_comprehensive` and `_integration` suffixes to the output filenames.
+
+### 1.4 User Feedback and Validation
+- **Console Output:**  
+  - Prints status messages to the console, including:
+    - Start of analysis.
+    - Confirmation of report file creation.
+    - Completion of workflow.
+
+### 1.5 Manual Testing and Validation Support
+- **Ad-hoc Testing:**  
+  - Allows arbitrary topics and file paths for exploratory and regression testing.
+- **Customizable Workflows:**  
+  - Supports simulation of different documentation scenarios by varying input parameters.
+
+---
+
+## 2. User Problems Solved
+
+- **Manual Execution:**  
+  Enables users to run documentation workflows on demand, outside of automated pipelines.
+- **Validation:**  
+  Facilitates manual validation of generated documentation for correctness and completeness.
+- **Debugging and Development:**  
+  Assists developers in debugging the documentation generation process and testing new features.
+- **Flexible Output:**  
+  Supports different documentation needs (detailed vs. summary) and output formats for downstream use.
+- **Exploratory and Regression Testing:**  
+  Allows testers to simulate various scenarios and validate documentation workflows.
+
+---
+
+## 3. Acceptance Criteria
+
+1. **CLI Argument Handling**
+   - The script must fail with a clear error message if required arguments (`--topic`, `--file-path`) are missing.
+   - The `--report-type` argument must only accept `comprehensive`, `integration`, or `both`.
+   - The `--output` argument must default to `storm_report.md` if not provided.
+
+2. **Workflow Execution**
+   - The script must instantiate and execute the `STORMWorkflow` with the provided topic and file path.
+   - The workflow must return both comprehensive and integration reports.
+
+3. **Report Generation and Output**
+   - If `--report-type` is `comprehensive`, only the comprehensive report is written to the specified output file.
+   - If `--report-type` is `integration`, only the integration report is written to the specified output file.
+   - If `--report-type` is `both`, both reports are written to files with `_comprehensive` and `_integration` suffixes.
+   - Output files must be created in the specified location, and existing files must be overwritten.
+
+4. **Console Feedback**
+   - The script must print:
+     - A message indicating the start of analysis, including the file path.
+     - A message confirming the saving of each report, including the output file path.
+     - A message indicating completion of the analysis.
+
+5. **Manual Testing Support**
+   - The script must allow execution with arbitrary valid file paths and topics.
+   - The script must not require any external configuration beyond the CLI arguments.
+
+---
+
+## 4. Feature Dependencies
+
+- **STORMWorkflow Class:**  
+  - The script depends on the existence and correct functioning of the `STORMWorkflow` class (imported from `storm_workflow.py`), which must provide a `run()` method returning the required reports.
+- **argparse Module:**  
+  - Relies on Python’s standard `argparse` module for argument parsing.
+- **File System Access:**  
+  - Requires permission to read the target code file and write output report files.
+
+---
+
+## 5. Edge Cases
+
+- **Invalid or Missing Arguments:**  
+  - The script must handle missing required arguments with clear error messages.
+  - Invalid values for `--report-type` must result in an error and usage message.
+
+- **Non-existent File Paths:**  
+  - If the provided `--file-path` does not exist or is unreadable, the script must exit with an informative error.
+
+- **Output File Write Failures:**  
+  - If the output file cannot be written (e.g., due to permissions or disk space), the script must print an error and exit gracefully.
+
+- **Large Input Files:**  
+  - The script must handle large code files without crashing or excessive memory usage.
+
+- **Simultaneous Report Generation:**  
+  - When `--report-type both` is specified, both reports must be generated and saved independently, with correct file naming.
+
+- **Console Output in Non-interactive Environments:**  
+  - Console messages must not assume an interactive terminal (e.g., should not use input prompts or require user interaction).
+
+---
+
+**Summary:**  
+The Manual and CLI Testing Utilities for Documentation must provide a robust, flexible, and user-friendly command-line interface for manual execution and validation of documentation workflows, supporting comprehensive and integration report generation, clear user feedback, and reliable error handling. All requirements above must be preserved in any code modifications.
