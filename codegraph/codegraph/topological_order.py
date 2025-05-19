@@ -11,6 +11,7 @@ from neo4j import GraphDatabase
 from pinecone import Pinecone
 from codegraph.codegraph.config import get_language_type
 import dotenv
+from codegraph.kg_gen_workflow.neo4j_utils import get_neo4j_driver
 
 dotenv.load_dotenv()
 
@@ -1937,12 +1938,11 @@ def get_key_files_by_cluster(neo4j_uri, neo4j_user, neo4j_password,
     if scaling_factor < 0:
         raise ValueError("scaling_factor must be non-negative")
     
-    # Connect to Neo4j
-    logger.info(f"Connecting to Neo4j at {neo4j_uri}...")
-    driver = GraphDatabase.driver(
-        neo4j_uri,
-        auth=(neo4j_user, neo4j_password)
-    )
+    # Connect to Neo4j via shared helper
+    logger.info(f"Connecting to Neo4j at {neo4j_uri} …")
+    driver = get_neo4j_driver(neo4j_uri, neo4j_user, neo4j_password)
+    if driver is None:
+        raise RuntimeError("Unable to establish Neo4j connection in __main__ block")
     
     try:
         # Initialize clusterer and analyze
@@ -2056,11 +2056,10 @@ if __name__ == "__main__":
         neo4j_password = os.environ.get("NEO4J_PASSWORD")
         pinecone_index = os.environ.get("PINECONE_INDEX", "codegraph-code")
         
-        # Connect to Neo4j
-        driver = GraphDatabase.driver(
-            neo4j_uri,
-            auth=(neo4j_user, neo4j_password)
-        )
+        # Connect to Neo4j via shared helper
+        driver = get_neo4j_driver(neo4j_uri, neo4j_user, neo4j_password)
+        if driver is None:
+            raise RuntimeError("Unable to establish Neo4j connection in __main__ block")
         
         # Detect graph type for appropriate handling
         with driver.session() as session:

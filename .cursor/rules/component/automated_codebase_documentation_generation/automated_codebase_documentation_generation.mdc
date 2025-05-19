@@ -1,0 +1,423 @@
+---
+description: "End-to-end, multi-stage system for generating, organizing, and storing comprehensive documentation for large codebases, supporting multiple abstraction levels and integration with cloud services."
+globs: 
+alwaysApply: false
+---
+
+# Automated Codebase Documentation Generation Documentation
+
+End-to-end, multi-stage system for generating, organizing, and storing comprehensive documentation for large codebases, supporting multiple abstraction levels and integration with cloud services.
+
+## Subtopics
+
+- High-Level Documentation Workflow
+- Filewise Documentation Generation
+- Topicwise Documentation Generation
+- Documentation Pipeline Orchestration & Initialization
+- Manual and CLI Testing Utilities for Documentation
+
+## Product Requirements: Automated Codebase Documentation Generation
+
+### 1. Main Purpose
+
+- Automatically generate up-to-date, comprehensive documentation for the codebase to improve maintainability, onboarding, and knowledge sharing.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Automated Parsing:** Analyze source code to extract classes, functions, methods, and their docstrings/comments.
+- **Multi-language Support:** Support for multiple programming languages (e.g., Python, JavaScript, Java).
+- **Customizable Output:** Generate documentation in various formats (Markdown, HTML, PDF).
+- **Incremental Updates:** Detect code changes and update only affected documentation sections.
+- **Integration:** Seamless integration with CI/CD pipelines and version control systems (e.g., GitHub Actions).
+- **Search and Navigation:** Provide searchable, navigable documentation with cross-references.
+- **Annotation Support:** Recognize and include custom annotations or tags.
+- **Error Reporting:** Log and report issues encountered during documentation generation.
+
+---
+
+### 3. Critical Business Rules
+
+- **Accuracy:** Documentation must accurately reflect the current state of the codebase.
+- **Security:** Sensitive information (e.g., secrets, credentials) must never be included in generated documentation.
+- **Consistency:** Formatting and structure must be consistent across all generated documentation.
+- **Versioning:** Documentation must be versioned in sync with codebase releases.
+- **Accessibility:** Generated documentation must meet accessibility standards (e.g., WCAG 2.1).
+
+---
+
+### 4. User Requirements and Constraints
+
+- **Configurability:** Users must be able to configure which files, directories, or modules are included/excluded.
+- **Minimal Setup:** Easy installation and minimal configuration required for first-time setup.
+- **Performance:** Documentation generation should not significantly impact build or deployment times.
+- **Customization:** Users can define templates or themes for documentation appearance.
+- **Permissions:** Only authorized users can trigger or modify documentation generation settings.
+
+---
+
+### 5. Important Edge Cases
+
+- **Unsupported Code Constructs:** Handle or gracefully skip code constructs not supported by the parser.
+- **Incomplete or Missing Docstrings:** Flag or provide placeholders for undocumented code elements.
+- **Circular Dependencies:** Detect and handle circular references in codebase navigation.
+- **Large Codebases:** Efficiently process and generate documentation for very large projects.
+- **Merge Conflicts:** Handle documentation updates during concurrent codebase changes (e.g., during merges).
+- **Non-standard File Structures:** Support projects with unconventional directory layouts or mixed languages.
+
+---## Usage Rules and Guidelines
+
+This section outlines the correct usage, conventions, and best practices for integrating and maintaining the **Automated Codebase Documentation Generation** component within your project.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Integration**:  
+  - Import and configure the documentation generator in your build or CI pipeline (e.g., as a script in `package.json` or a CI workflow step).
+  - Ensure the tool is run after code changes and before releases to keep documentation up-to-date.
+- **Source Annotation**:  
+  - Use standardized docstring or comment formats (e.g., JSDoc, reStructuredText, or Sphinx) as required by the generator.
+  - Place documentation comments directly above the relevant classes, functions, or modules.
+- **Output Management**:  
+  - Commit generated documentation to a dedicated directory (e.g., `/docs`).
+  - Exclude generated files from manual edits to prevent merge conflicts.
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Comment Style**:  
+  - Follow the prescribed comment style (e.g., `/** ... */` for JSDoc) consistently throughout the codebase.
+- **Tag Usage**:  
+  - Use required tags (e.g., `@param`, `@returns`, `@example`) for all public APIs.
+- **File Structure**:  
+  - Maintain a clear and consistent directory structure for source and documentation files.
+- **Naming Conventions**:  
+  - Use descriptive and consistent names for modules, classes, and functions to improve generated documentation clarity.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Incomplete Documentation**:  
+  - Avoid leaving public APIs undocumented; this leads to incomplete or misleading generated docs.
+- **Outdated Comments**:  
+  - Do not let code and comments drift out of sync; always update documentation when code changes.
+- **Manual Edits to Generated Files**:  
+  - Never manually edit generated documentation files; changes will be overwritten.
+- **Ignoring Build Failures**:  
+  - Do not ignore documentation generation errors or warnings in CI; address them promptly.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Custom Templates**:  
+  - When customizing output, use the tool’s supported template or theme system rather than modifying generated files directly.
+- **Plugin Usage**:  
+  - Leverage official plugins or extensions for additional features (e.g., diagrams, code examples).
+- **Testing**:  
+  - After changes, regenerate documentation and review for formatting or content issues.
+- **Documentation for Extensions**:  
+  - Document any custom extensions or configuration changes for future maintainers.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Language/Framework Support**:  
+  - The generator may only support specific languages or frameworks; verify compatibility before use.
+- **Performance**:  
+  - Large codebases may result in slow documentation generation; consider incremental builds if supported.
+- **Complex Code Constructs**:  
+  - Some advanced language features (e.g., dynamic code, metaprogramming) may not be fully documented.
+- **Dependency on Comment Quality**:  
+  - The quality of generated documentation is directly tied to the quality and completeness of source comments.
+
+---
+
+By following these guidelines, you can ensure that automated documentation remains accurate, useful, and maintainable throughout the lifecycle of your codebase.# Technical Analysis: Automated Codebase Documentation Generation
+
+This section provides a comprehensive technical analysis of the `codegraph/filewise_documentation/filewise_documentation_workflow.py` component, focusing on its architecture, implementation, integration points, technical rules, and example usage. The documentation is optimized for AI coding agents and tools such as Cursor, enabling safe and effective modification or extension of the workflow.
+
+---
+
+## 1. Architecture and Design Patterns
+
+### 1.1. Role in the System
+- **Central Orchestrator:**  
+  Acts as the main entrypoint for file-level documentation generation in the codegraph pipeline.
+- **Responsibilities:**  
+  - Selects relevant source files for documentation.
+  - Invokes LLM-powered workflows to generate documentation.
+  - Stores artifacts in AWS S3.
+  - Updates metadata/status in Neo4j and DynamoDB.
+  - Indexes code and documentation for vector search.
+  - Triggers downstream workflows (e.g., high-level documentation) via AWS ECS Fargate.
+
+### 1.2. Design Patterns
+- **Functional Orchestration:**  
+  The workflow is implemented as a set of top-level functions (no classes), each with a single responsibility.
+- **Explicit Dependency Injection:**  
+  All external service clients (Neo4j, S3, DynamoDB, ECS) are initialized in `main()` and passed explicitly to functions.
+- **Parallel Processing:**  
+  Uses `ThreadPoolExecutor` for concurrent file processing.
+- **Status Tracking:**  
+  Status is updated in DynamoDB and Neo4j at key workflow points.
+- **Environment-Driven Configuration:**  
+  All resource identifiers are loaded from environment variables.
+
+---
+
+## 2. Technical Implementation
+
+### 2.1. Code Organization
+- **Entrypoint:**  
+  The script is intended to be run directly, with orchestration logic in `main()`:
+  ```python
+  if __name__ == "__main__":
+      main()
+  ```
+- **No Class Abstractions:**  
+  All logic is implemented as top-level functions.
+
+### 2.2. Key Functions
+
+| Function Name                | Responsibility                                                                 |
+|------------------------------|-------------------------------------------------------------------------------|
+| `main()`                     | Orchestrates the entire workflow, from setup to downstream triggering         |
+| `get_relevant_files()`       | Selects and ranks files for documentation                                     |
+| `process_file()`             | Generates documentation, uploads to S3, updates Neo4j                         |
+| `update_doc_status()`        | Updates DynamoDB with workflow status                                         |
+| `calculate_max_files_limit()`| Determines how many files to process based on codebase size/language          |
+| `detect_file_language()`     | Determines file language for correct processing                               |
+
+#### 2.2.1. File Selection
+- **`get_relevant_files(driver, max_total_files)`**  
+  Uses `FileRelevanceScorer` to rank files, applies language-specific filters, and returns a list of `(file_path, node_id)` tuples.
+
+- **`is_relevant_file(file_path)`**  
+  Filters out non-code files and files in excluded directories.
+
+- **`calculate_max_files_limit(driver, language_type)`**  
+  Dynamically determines the maximum number of files to process, based on codebase size and language.
+
+#### 2.2.2. Documentation Generation
+- **`process_file(file_path, node_id, driver, s3_client, bucket, s3_prefix, codebase_path, provider)`**  
+  - Detects file language.
+  - Runs `STORMWorkflow` to generate documentation.
+  - Uploads documentation to S3 (human- and tool-oriented formats).
+  - Updates Neo4j node with generated documentation.
+
+#### 2.2.3. Status and Metadata Updates
+- **`update_doc_status(status_table, cognito_user_id, update_dict)`**  
+  Updates DynamoDB with the current status of the documentation workflow.
+
+#### 2.2.4. Indexing
+- **`index_module_code(clear_if_exists=True)`**  
+  Indexes code for vector search.
+- **`index_module_documentation()`**  
+  Indexes generated documentation for retrieval.
+
+#### 2.2.5. Downstream Workflow Triggering
+- Triggers the next documentation stage via ECS Fargate if at least 70% of files were processed.
+
+---
+
+## 3. Integration Points
+
+### 3.1. Internal Dependencies
+- **`FileRelevanceScorer`**: Ranks files by importance.
+- **`STORMWorkflow`**: LLM-based documentation generation.
+- **`get_language_type`**: Detects codebase language.
+- **`index_module_code`, `index_module_documentation`**: Vector indexing.
+
+### 3.2. External Services
+- **Neo4j**: Stores file metadata and documentation.
+- **AWS S3**: Stores generated documentation artifacts.
+- **AWS DynamoDB**: Tracks workflow status.
+- **AWS ECS**: Triggers downstream workflows.
+- **dotenv**: Loads environment variables.
+
+### 3.3. Data Flow
+1. **Input**: Source code files, environment configuration.
+2. **Processing**: File selection, documentation generation, artifact storage, status updates.
+3. **Output**: Documentation artifacts in S3, metadata in Neo4j, status in DynamoDB, downstream workflow trigger.
+
+---
+
+## 4. Technical Rules
+
+### 4.1. Entrypoint and Structure
+- The file must be run as a script, not imported as a library.
+- All orchestration logic must reside in `main()` and be guarded by:
+  ```python
+  if __name__ == "__main__":
+      main()
+  ```
+- Do **not** introduce classes unless refactoring for modularity with strong justification.
+
+### 4.2. External Resource Management
+- All service clients must be initialized at the start of `main()` and passed explicitly to functions.
+- **Never hardcode** resource identifiers; always use environment variables.
+- Always close the Neo4j driver at the end of the workflow:
+  ```python
+  driver.close()
+  ```
+
+### 4.3. Concurrency
+- Use `ThreadPoolExecutor` for concurrent file processing; do not spawn unmanaged threads.
+- Use `as_completed` to process results as they finish.
+- Always handle exceptions from `future.result()` and log errors with `exc_info=True`.
+
+### 4.4. Error Handling
+- All exceptions must be caught and logged using the provided `logger`, with `exc_info=True`.
+- If a non-critical step fails, log and continue; if a critical step fails, log and raise.
+
+### 4.5. Status Updates
+- All status updates must be written to DynamoDB using `update_doc_status`.
+- Update status:
+  - At workflow start.
+  - After every 5 files processed.
+  - On completion or failure.
+- Never skip status updates.
+
+### 4.6. Artifact Storage
+- All documentation must be uploaded to S3 with a consistent prefix and naming convention:
+  - Human docs: `.human/rules/module/{file_path}.md`
+  - Coding tool docs: `.cursor/rules/module/{file_path}.mdc`
+- Use `get_content_bytes` to encode content as bytes.
+- Set the correct `ContentType` (e.g., `"text/markdown"`).
+
+### 4.7. File Selection and Limits
+- Use `FileRelevanceScorer` for file selection.
+- Only process files passing `is_relevant_file`.
+- Enforce strict min/max file limits per language:
+  - Python: min 5, max 12
+  - JavaScript/TypeScript: min 7, max 15
+- Never exceed these limits.
+
+### 4.8. Downstream Workflow Triggering
+- Trigger the next stage via ECS Fargate only if ≥70% of files were processed.
+- Otherwise, update status to `PARTIAL` or `FAILED` and do not trigger the next stage.
+
+### 4.9. Anti-Patterns to Avoid
+- Do not import this file as a library elsewhere.
+- Do not hardcode resource identifiers.
+- Do not skip status updates.
+- Do not use unmanaged concurrency.
+
+### 4.10. Testing Requirements
+- Test in a containerized environment with real or mocked AWS/Neo4j services.
+- Validate documentation generation, artifact upload, indexing, and downstream workflow triggering.
+- Ensure status consistency in DynamoDB and Neo4j.
+
+---
+
+## 5. Example Usage
+
+### 5.1. Entrypoint
+```python
+if __name__ == "__main__":
+    main()
+```
+
+### 5.2. Parallel File Processing
+```python
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+with ThreadPoolExecutor(max_workers=3) as executor:
+    futures = []
+    for file_path, node_id in files_to_process:
+        futures.append(
+            executor.submit(
+                process_file,
+                file_path,
+                node_id,
+                driver,
+                s3_client,
+                s3_bucket,
+                s3_prefix,
+                codebase_path,
+                provider
+            )
+        )
+    for future in as_completed(futures):
+        try:
+            result = future.result()
+            # ... status update logic ...
+        except Exception as e:
+            logger.error(f"Error in parallel processing: {e}", exc_info=True)
+```
+
+### 5.3. Status Update Example
+```python
+update_doc_status(status_table, cognito_user_id, {
+    'docGenJobStatus': 'PROCESSING',
+    'filewiseStatus': 'PROCESSING',
+    'overallDocsStatus': 'PENDING',
+    'topicAndSubtopicStatus': 'PENDING',
+    'zipSaved': 'PENDING',
+    'generatedFilewiseFileCount': processed_count
+})
+```
+
+### 5.4. S3 Upload Example
+```python
+s3_client.put_object(
+    Bucket=bucket,
+    Key=human_doc_key,
+    Body=human_doc_bytes,
+    ContentType="text/markdown"
+)
+```
+
+### 5.5. Neo4j Update Example
+```python
+with driver.session() as session:
+    session.run("""
+        MATCH (m:MODULE) 
+        WHERE id(m) = $node_id
+        SET m.documentation = $doc
+    """, {
+        "node_id": node_id,
+        "doc": coding_tool_doc
+    })
+```
+
+### 5.6. Downstream Workflow Triggering
+```python
+ecs_client.run_task(
+    cluster=cluster_name,
+    launchType='FARGATE',
+    taskDefinition='overall_workflow:7',
+    count=1,
+    overrides={ ... },
+    networkConfiguration={ ... }
+)
+```
+
+---
+
+## Summary Table: Key Rules and Patterns
+
+| Aspect                  | Rule/Pattern/Convention                                                                                 |
+|-------------------------|--------------------------------------------------------------------------------------------------------|
+| Entrypoint              | Only via `main()`; not importable as a library                                                         |
+| Service Initialization  | All clients at start of `main()`, passed explicitly                                                    |
+| Concurrency             | Only via `ThreadPoolExecutor`; no unmanaged threads                                                    |
+| Error Handling          | Log all exceptions with `exc_info=True`; continue or fail gracefully                                   |
+| Status Updates          | Always update DynamoDB and Neo4j at key points; never skip                                             |
+| S3 Storage              | Use consistent naming; encode as bytes; set correct content type                                       |
+| File Selection          | Use relevance scoring; enforce language-specific min/max limits                                        |
+| Downstream Trigger      | Only trigger next stage if ≥70% files processed; update status otherwise                               |
+| No Hardcoding           | All resource names/URIs from environment/config                                                        |
+| Testing                 | Integration and end-to-end testing required                                                            |
+
+---
+
+## Conclusion
+
+The `filewise_documentation_workflow.py` module is a robust, functionally organized orchestrator for file-level documentation generation. It integrates with multiple AWS and graph services, leverages LLM-based workflows, and ensures reliable, scalable, and status-tracked documentation generation. When modifying or extending this workflow, AI coding agents must strictly adhere to the outlined technical rules and patterns to maintain system integrity and correct integration with the broader documentation pipeline.

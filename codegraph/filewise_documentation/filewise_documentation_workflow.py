@@ -14,6 +14,7 @@ from codegraph.codegraph.storm_workflow import STORMWorkflow
 from codegraph.codegraph.config import get_language_type
 from neo4j import GraphDatabase
 from codegraph.chatbot.vector_index import index_module_documentation, index_module_code
+from codegraph.kg_gen_workflow.neo4j_utils import get_neo4j_driver
 
 # Define file extension sets for different language categories
 PYTHON_EXTENSIONS = {'.py', '.pyx', '.pyi', '.ipynb'}
@@ -27,48 +28,55 @@ JS_MAX_FILES = 15
 
 
 def update_doc_status(status_table, cognito_user_id, update_dict):
+    """Update documentation status helper (filewise stage).
+
+    Compatible with existing call signature that passes in a DynamoDB table
+    instance *or* None.  Internally builds a flexible UpdateExpression that
+    writes every key provided in `update_dict` plus an automatic `updatedAt`.
     """
-    Updates the documentation status in DynamoDB.
-    """
+
+    if not cognito_user_id:
+        logger.warning("update_doc_status called with empty cognito_user_id")
+        return
+
+    # If caller passed None as status_table we open it here.
+    if status_table is None:
+        try:
+            dynamodb = boto3.resource('dynamodb')
+            status_table = dynamodb.Table("docsWorkflowStatus")
+        except Exception as e:
+            logger.error(f"Unable to get DynamoDB table: {e}")
+            return
+
     try:
-        logger.info(f"Updating DynamoDB with key: COGNITO_USER_ID={cognito_user_id}")
-        
-        # Build the update expression
-        update_expression = "SET updatedAt = :updatedAt"
-        expression_values = {
-            ":updatedAt": datetime.utcnow().isoformat() + 'Z'
+        # Ensure timestamp
+        update_dict = update_dict.copy()
+        update_dict['updatedAt'] = datetime.utcnow().isoformat() + 'Z'
+
+        update_expr_parts = []
+        expr_attr_values = {}
+        expr_attr_names = {}
+
+        for k, v in update_dict.items():
+            safe_key = k
+            if any(c in k for c in ['.', '#']):
+                placeholder = f"#{k.replace('.', '_').replace('#', '_')}"
+                expr_attr_names[placeholder] = k
+                safe_key = placeholder
+            update_expr_parts.append(f"{safe_key} = :{k}")
+            expr_attr_values[f":{k}"] = v
+
+        update_expression = "SET " + ", ".join(update_expr_parts)
+
+        params = {
+            'Key': {'COGNITO_USER_ID': cognito_user_id},
+            'UpdateExpression': update_expression,
+            'ExpressionAttributeValues': expr_attr_values
         }
-        
-        # Define expression attribute names for special characters
-        expression_names = {}
-        
-        # Add each update item to the expression
-        for key, value in update_dict.items():
-            # Check if the key contains special characters
-            if any(c in key for c in ['.', '&', '-', '#']):
-                # Create a safe attribute name
-                safe_key = f"#{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"
-                update_expression += f", {safe_key} = :{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"
-                expression_names[safe_key] = key
-                expression_values[f":{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"] = value
-            else:
-                update_expression += f", {key} = :{key}"
-                expression_values[f":{key}"] = value
-        
-        # Update the record
-        update_params = {
-            "Key": {
-                'COGNITO_USER_ID': cognito_user_id
-            },
-            "UpdateExpression": update_expression,
-            "ExpressionAttributeValues": expression_values
-        }
-        
-        # Add expression attribute names if any
-        if expression_names:
-            update_params["ExpressionAttributeNames"] = expression_names
-            
-        status_table.update_item(**update_params)
+        if expr_attr_names:
+            params['ExpressionAttributeNames'] = expr_attr_names
+
+        status_table.update_item(**params)
         logger.info(f"Updated documentation status for {cognito_user_id}: {update_dict}")
     except Exception as e:
         logger.error(f"Error updating documentation status: {e}", exc_info=True)
@@ -486,7 +494,10 @@ def main():
     
     # Initialize S3 client
     s3_client = boto3.client('s3')
-    driver = GraphDatabase.driver(neo4j_uri, auth=(neo4j_user, neo4j_pass), max_connection_lifetime=200)
+    driver = get_neo4j_driver(neo4j_uri, neo4j_user, neo4j_pass)
+    if driver is None:
+        logger.error("Unable to establish Neo4j connection – aborting filewise documentation workflow")
+        return
 
     # Generate vector index for code
     try:

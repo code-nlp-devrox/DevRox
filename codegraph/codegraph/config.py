@@ -6,6 +6,7 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 import logging
 from neo4j import GraphDatabase
 from functools import lru_cache
+from codegraph.kg_gen_workflow.neo4j_utils import get_neo4j_driver
 
 load_dotenv()
 
@@ -70,58 +71,64 @@ def get_schema_info():
         return _SCHEMA_INFO_CACHE
         
     try:
-        with GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD)) as driver:
-            with driver.session() as session:
-                # First: check repository language property
-                lang_query = """
-                MATCH (repo:REPOSITORY)
-                RETURN repo.language as language
-                LIMIT 1
-                """
-                lang_result = session.run(lang_query)
-                record = lang_result.single() if lang_result.peek() else None
+        # Use the shared helper to establish a robust Neo4j connection
+        driver = get_neo4j_driver(NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD)
+
+        # If the driver could not be created, fall back to Python schema
+        if driver is None:
+            raise RuntimeError("Unable to establish Neo4j connection – check credentials or URI.")
+
+        with driver.session() as session:
+            # First: check repository language property
+            lang_query = """
+            MATCH (repo:REPOSITORY)
+            RETURN repo.language as language
+            LIMIT 1
+            """
+            lang_result = session.run(lang_query)
+            record = lang_result.single() if lang_result.peek() else None
+            
+            if record and record["language"]:
+                language = record["language"].lower()
                 
-                if record and record["language"]:
-                    language = record["language"].lower()
-                    
-                    # Map language to schema
-                    js_languages = ["javascript", "typescript", "jsx", "tsx"]
-                    if language in js_languages:
-                        logger.info(f"Using JavaScript/TypeScript schema (Repository language: {language})")
-                        _SCHEMA_INFO_CACHE = JS_TS_SCHEMA_INFO
-                        return _SCHEMA_INFO_CACHE
-                    elif language == "python":
-                        logger.info(f"Using Python schema (Repository language: {language})")
-                        _SCHEMA_INFO_CACHE = SCHEMA_INFO
-                        return _SCHEMA_INFO_CACHE
-                
-                # Fallback: Check relationships
-                js_query = """
-                MATCH ()-[r:IMPORTS_FROM]->()
-                RETURN count(r) as count
-                LIMIT 1
-                """
-                js_result = session.run(js_query)
-                js_count = js_result.single()["count"] if js_result.peek() else 0
-                
-                py_query = """
-                MATCH ()-[r:DEPENDS_ON]->()
-                RETURN count(r) as count
-                LIMIT 1
-                """
-                py_result = session.run(py_query)
-                py_count = py_result.single()["count"] if py_result.peek() else 0
-                
-                # Determine schema type
-                if js_count > 0 and py_count == 0:
-                    logger.info("Using JavaScript/TypeScript schema (based on relationships)")
+                # Map language to schema
+                js_languages = ["javascript", "typescript", "jsx", "tsx"]
+                if language in js_languages:
+                    logger.info(f"Using JavaScript/TypeScript schema (Repository language: {language})")
                     _SCHEMA_INFO_CACHE = JS_TS_SCHEMA_INFO
-                else:
-                    logger.info("Using Python schema (based on relationships)")
+                    return _SCHEMA_INFO_CACHE
+                elif language == "python":
+                    logger.info(f"Using Python schema (Repository language: {language})")
                     _SCHEMA_INFO_CACHE = SCHEMA_INFO
-                    
-                return _SCHEMA_INFO_CACHE
+                    return _SCHEMA_INFO_CACHE
+            
+            # Fallback: Check relationships
+            js_query = """
+            MATCH ()-[r:IMPORTS_FROM]->()
+            RETURN count(r) as count
+            LIMIT 1
+            """
+            js_result = session.run(js_query)
+            js_count = js_result.single()["count"] if js_result.peek() else 0
+            
+            py_query = """
+            MATCH ()-[r:DEPENDS_ON]->()
+            RETURN count(r) as count
+            LIMIT 1
+            """
+            py_result = session.run(py_query)
+            py_count = py_result.single()["count"] if py_result.peek() else 0
+            
+            # Determine schema type
+            if js_count > 0 and py_count == 0:
+                logger.info("Using JavaScript/TypeScript schema (based on relationships)")
+                _SCHEMA_INFO_CACHE = JS_TS_SCHEMA_INFO
+            else:
+                logger.info("Using Python schema (based on relationships)")
+                _SCHEMA_INFO_CACHE = SCHEMA_INFO
                 
+            return _SCHEMA_INFO_CACHE
+            
     except Exception as e:
         logger.warning(f"Error detecting schema type: {str(e)}. Defaulting to Python schema.")
         _SCHEMA_INFO_CACHE = SCHEMA_INFO

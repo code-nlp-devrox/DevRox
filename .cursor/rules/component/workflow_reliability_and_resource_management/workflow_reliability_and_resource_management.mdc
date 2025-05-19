@@ -1,0 +1,284 @@
+---
+description: "Ensures the stability, scalability, and correctness of documentation workflows through robust memory management and safe resource handling."
+globs: 
+alwaysApply: false
+---
+
+# Workflow Reliability and Resource Management Documentation
+
+Ensures the stability, scalability, and correctness of documentation workflows through robust memory management and safe resource handling.
+
+## Subtopics
+
+- Memory Usage Monitoring and Content Trimming
+- Driver Serialization and Resource Safety
+
+## Product Requirements: Workflow Reliability and Resource Management
+
+### 1. Main Purpose
+
+- Ensure that automated workflows execute reliably, with minimal failures or interruptions.
+- Optimize allocation and utilization of system resources (CPU, memory, storage, network) to maximize throughput and efficiency.
+- Provide visibility and control over workflow execution and resource consumption.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Workflow Monitoring and Health Checks**
+  - Real-time status tracking of workflow execution.
+  - Automated detection and alerting of workflow failures or bottlenecks.
+- **Resource Allocation and Scheduling**
+  - Dynamic assignment of resources based on workflow priority and requirements.
+  - Support for resource quotas and limits per workflow or user.
+- **Failure Recovery and Retry Mechanisms**
+  - Automatic retries for transient errors with configurable backoff strategies.
+  - Checkpointing and resume capabilities for long-running workflows.
+- **Concurrency and Throttling Controls**
+  - Configurable limits on concurrent workflow executions.
+  - Throttling to prevent resource exhaustion.
+- **Audit Logging and Reporting**
+  - Detailed logs of workflow execution, resource usage, and failure events.
+  - Usage reports for capacity planning and optimization.
+
+---
+
+### 3. Critical Business Rules
+
+1. **No Workflow Starvation:** All workflows must eventually receive the resources needed to execute; high-priority workflows may preempt lower-priority ones, but starvation is not allowed.
+2. **Resource Isolation:** Workflows from different users or projects must not interfere with each other’s resource allocations.
+3. **Guaranteed Recovery:** In the event of a system failure, workflows must be recoverable to their last successful checkpoint.
+4. **Data Integrity:** No data loss or corruption is permitted during workflow execution or recovery.
+5. **Compliance:** All resource usage and workflow execution must be auditable for compliance purposes.
+
+---
+
+### 4. User Requirements and Constraints
+
+- **User Requirements**
+  - Users must be able to view the status and history of their workflows.
+  - Users should be able to set resource requirements and priorities for their workflows.
+  - Users need notifications for workflow failures, delays, or resource contention.
+- **Constraints**
+  - Maximum resource limits per user, team, or workflow as defined by system policy.
+  - Only authorized users can modify workflow priorities or resource allocations.
+  - System must support integration with existing authentication and authorization mechanisms.
+
+---
+
+### 5. Important Edge Cases to Handle
+
+- **Resource Exhaustion:** System must gracefully handle scenarios where available resources are insufficient for new or running workflows.
+- **Partial Failures:** If a workflow partially completes before failure, system must resume from the last successful checkpoint without duplicating work.
+- **Simultaneous High Load:** Multiple high-priority workflows submitted at once should not cause system instability or deadlocks.
+- **Orphaned Workflows:** Detect and clean up workflows left in an indeterminate state due to unexpected system crashes or network partitions.
+- **Quota Violations:** Prevent and alert when users or workflows attempt to exceed their allocated resource quotas.
+
+---## Usage Rules and Guidelines
+
+This section outlines the essential rules, conventions, and best practices for using and maintaining the **Workflow Reliability and Resource Management** component. Adhering to these guidelines will help ensure robust, maintainable, and efficient workflow execution within the codebase.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Initialization:**  
+  Always initialize the component using the provided factory or constructor methods. Avoid direct instantiation unless explicitly documented.
+- **Integration:**  
+  Integrate the component at the workflow orchestration layer. Do not embed resource management logic directly within business logic modules.
+- **Configuration:**  
+  Use the centralized configuration files or environment variables to set resource limits and reliability parameters.
+- **Error Handling:**  
+  Ensure all interactions with the component are wrapped in appropriate error handling constructs (e.g., try/catch blocks, error boundaries).
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Naming:**  
+  Follow the naming convention `workflowResource<Functionality>` for all related classes and methods.
+- **Separation of Concerns:**  
+  Keep resource management logic separate from workflow step definitions.
+- **Event Logging:**  
+  Use the standardized logging interface for all reliability and resource-related events.
+- **Dependency Injection:**  
+  Inject dependencies via the designated dependency injection framework rather than manual instantiation.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Tight Coupling:**  
+  Avoid coupling workflow steps directly to resource management internals.
+- **Hardcoding Limits:**  
+  Do not hardcode resource thresholds or retry counts; always use configuration.
+- **Ignoring Failure States:**  
+  Never suppress or ignore errors thrown by the component; always handle or propagate them appropriately.
+- **Resource Leaks:**  
+  Ensure all acquired resources (e.g., locks, connections) are released in all code paths, including error scenarios.
+
+---
+
+### 4. Best Practices for Extension and Modification
+
+- **Extending Functionality:**  
+  - Use subclassing or composition rather than modifying core classes directly.
+  - Register new resource types or reliability strategies via the extension points provided.
+- **Testing:**  
+  - Write comprehensive unit and integration tests for any changes.
+  - Use the provided test harnesses to simulate resource exhaustion and failure scenarios.
+- **Documentation:**  
+  - Document all public methods and configuration options.
+  - Update the usage examples and API references when extending functionality.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Concurrency:**  
+  The component is not guaranteed to be thread-safe unless explicitly stated. Use synchronization primitives as needed.
+- **Scalability:**  
+  Resource management policies may not scale linearly with workflow size; test under expected load.
+- **Platform Support:**  
+  Some features may be platform-dependent (e.g., OS-level resource controls).
+- **Backward Compatibility:**  
+  Modifications to core interfaces may require updates to all dependent modules.
+
+---
+
+By following these guidelines, developers can ensure that workflow reliability and resource management are handled consistently and effectively across the codebase. For further details, refer to the component’s API documentation and design specifications.# Functional Requirements & Features: Workflow Reliability and Resource Management
+
+This section defines the functional requirements and product features for **Workflow Reliability and Resource Management** as implemented in `hi_docs_workflow.py` within the `codegraph/hi_docs/` directory. These requirements are intended for AI coding agents and tools to ensure that any code modifications preserve the critical behaviors and constraints of the workflow orchestration and resource management system.
+
+---
+
+## 1. Core Functionality
+
+### 1.1 Workflow Orchestration and Reliability
+
+- **Directed Workflow Graph**
+  - The workflow must be modeled as a directed graph (`StateGraph`), where each node represents a discrete processing step.
+  - Nodes must be explicitly sequenced to enforce correct execution order.
+- **State Passing**
+  - A mutable state object (`DocumentationState`) must be passed through all nodes, accumulating results and context.
+- **Status Tracking**
+  - The workflow must update the documentation generation status in AWS DynamoDB at key points (e.g., processing, completed, failed), keyed by user/repository.
+- **Error Handling**
+  - The workflow execution must be wrapped in a try/except block. On failure, errors must be logged, the status updated to "FAILED", and the initial state returned.
+- **Asynchronous Task Triggering**
+  - After the main workflow, an AWS Fargate task must be triggered for topic-wise documentation, enabling scalable downstream processing.
+
+### 1.2 Resource Management
+
+- **Memory Monitoring**
+  - All workflow node functions must be wrapped with a `memory_monitored` decorator.
+  - The decorator must log memory usage before and after node execution and force garbage collection.
+- **Explicit Garbage Collection**
+  - Garbage collection (`gc.collect()`) must be called before and after major operations, and at workflow initialization and completion.
+- **Memory Usage Logging**
+  - Memory usage must be logged using `psutil`, tagged with the node/function name and stage.
+- **Content Trimming**
+  - Large content fields in the workflow state (e.g., raw code, cluster code) must be trimmed if they exceed a configurable size threshold, replaced with a placeholder (e.g., `"[TRIMMED]"`).
+  - Trimming must be recursive and must not affect small or necessary fields.
+
+---
+
+## 2. User Problems Solved
+
+- **Prevents Memory Leaks and OOM Errors**
+  - By monitoring and managing memory at every workflow step, the system avoids memory bloat and out-of-memory failures, especially for large or long-running jobs.
+- **Ensures Workflow Reliability**
+  - Explicit sequencing, error handling, and status tracking ensure that the workflow is robust, observable, and recoverable from failures.
+- **Supports Large Repositories**
+  - Content trimming and resource management allow the system to process very large codebases without exceeding memory limits.
+- **Facilitates Debugging and Observability**
+  - Centralized logging of memory usage and workflow status enables rapid identification and resolution of issues.
+- **Enables Scalable Processing**
+  - Asynchronous task triggering (e.g., via Fargate) allows for scalable, decoupled downstream processing.
+
+---
+
+## 3. Acceptance Criteria
+
+1. **Workflow Graph Construction**
+   - All workflow steps must be registered as nodes in a directed graph with explicit edges.
+   - No node function may be invoked directly; all must be executed via the graph to ensure decorators are applied.
+
+2. **State Management**
+   - The `DocumentationState` object must be passed and updated at every node.
+   - State must be mutable and accumulate results/context as the workflow progresses.
+
+3. **Status Updates**
+   - DynamoDB status must be updated at the start, on completion, and on failure of the workflow.
+   - Status values must include at least: "PROCESSING", "COMPLETED", "FAILED".
+
+4. **Error Handling**
+   - All exceptions during workflow execution must be caught.
+   - On error, the system must log the error, update the status to "FAILED", and return the initial state.
+
+5. **Memory Monitoring**
+   - Every node function must be wrapped with the `memory_monitored` decorator.
+   - The decorator must:
+     - Log memory usage before and after execution.
+     - Force garbage collection before and after execution.
+     - Tag logs with the function name and stage.
+
+6. **Content Trimming**
+   - Any content field in the state exceeding the configured size threshold must be replaced with a placeholder.
+   - Trimming must be recursive and must not affect small or required fields.
+
+7. **Testing**
+   - There must be automated tests (e.g., `test_memory_usage.py`) that:
+     - Validate memory monitoring and garbage collection.
+     - Verify that large content is trimmed and small content is preserved.
+
+8. **External Service Integration**
+   - All external service credentials and configuration must be sourced from environment variables.
+   - The workflow must support integration with LLM providers, Neo4j, AWS S3, DynamoDB, and Fargate.
+
+---
+
+## 4. Feature Dependencies
+
+- **StateGraph Class**
+  - Required for workflow orchestration and node sequencing.
+- **DocumentationState Object**
+  - Required for state passing and accumulation.
+- **AWS DynamoDB**
+  - Required for status tracking.
+- **psutil and gc Modules**
+  - Required for memory monitoring and garbage collection.
+- **Environment Variables**
+  - Required for external service configuration (LLMs, AWS, Neo4j, etc.).
+- **Fargate Integration**
+  - Required for asynchronous downstream processing.
+- **Test Modules**
+  - Required for validating memory/resource management and workflow correctness.
+
+---
+
+## 5. Edge Cases
+
+- **Node Function Not Decorated**
+  - If a node function is not wrapped with `memory_monitored`, memory usage and garbage collection may not be enforced, risking memory leaks.
+  - **Requirement:** All node functions must be wrapped; direct invocation is prohibited.
+
+- **Large Nested Content**
+  - Large content may be nested within lists or dictionaries in the state.
+  - **Requirement:** Trimming logic must be recursive and handle all nested structures.
+
+- **Workflow Failure Before Status Update**
+  - If an error occurs before the status is updated, the system may not reflect the correct state.
+  - **Requirement:** Status must be updated to "FAILED" on any exception.
+
+- **Environment Variable Misconfiguration**
+  - Missing or incorrect environment variables may cause failures in external service integration.
+  - **Requirement:** The system must fail gracefully and log configuration errors.
+
+- **Memory Spikes in Downstream Tasks**
+  - Asynchronous tasks (e.g., Fargate) may encounter memory issues if state is not properly trimmed.
+  - **Requirement:** State passed to downstream tasks must be trimmed of large, unnecessary content.
+
+---
+
+**Note:** All requirements above must be preserved and validated by AI coding tools when modifying or refactoring the workflow orchestration and resource management code. Any deviation from these requirements may compromise workflow reliability, scalability, or maintainability.

@@ -1,4 +1,5 @@
 import logging
+import re
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
@@ -236,35 +237,30 @@ class ResultFusion:
             
             logger.info(f"LLM returned {len(lines)} decision lines")
             
+            decision_pattern = re.compile(r"(?i)(?:result\s*)?(\d+)\s*[:\-]?\s*(KEEP|DUPLICATE|IRRELEVANT)")
+
             for line in lines:
                 line = line.strip()
-                # Match patterns like "RESULT 1: KEEP" or "1: KEEP" or "Result 1: KEEP"
-                if not line or ":" not in line:
-                    continue
-                    
-                # Try to extract result number and decision
+                match = decision_pattern.search(line)
+                if not match:
+                    continue  # Skip unrecognised lines
+
                 try:
-                    parts = line.split(":", 1)
-                    left_part = parts[0].lower()
-                    if "result" in left_part:
-                        result_num = int(''.join(filter(str.isdigit, left_part)))
-                    else:
-                        result_num = int(''.join(filter(str.isdigit, left_part)))
-                        
-                    decision = parts[1].strip().upper()
-                    
+                    result_num = int(match.group(1))
+                    decision = match.group(2).upper()
+
                     # Convert to 0-based index
                     result_idx = result_num - 1
-                    
+
                     if 0 <= result_idx < len(basic_unique_results):
                         decisions[result_idx] = decision
                         source = basic_unique_results[result_idx].get("source", "unknown")
                         logger.info(f"Result {result_num} ({source}): {decision}")
-                        
-                        if "KEEP" in decision:
+
+                        if decision == "KEEP":
                             keep_indices.append(result_idx)
                 except Exception as e:
-                    logger.error(f"Error parsing decision line '{line}': {e}")
+                    logger.error(f"Error processing parsed decision for line '{line}': {e}")
                     continue
             
             # If we have keeps, return only those results

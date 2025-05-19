@@ -1,0 +1,382 @@
+---
+description: "Enables serverless deployment, CLI-based testing, and infrastructure validation for the chatbot system."
+globs: 
+alwaysApply: false
+---
+
+# Chatbot Deployment and Testing Utilities Documentation
+
+Enables serverless deployment, CLI-based testing, and infrastructure validation for the chatbot system.
+
+## Topic Hierarchy
+
+This is a subtopic of **Intelligent Codebase Search and Q&A Chatbot**.
+
+## Product Requirements: Chatbot Deployment and Testing Utilities
+
+### 1. Main Purpose
+
+- To provide tools and interfaces for deploying chatbots to various environments and for testing their functionality, performance, and reliability before and after deployment.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Automated Deployment**
+  - One-click or scripted deployment to supported environments (e.g., staging, production, cloud platforms).
+  - Rollback capabilities for failed deployments.
+
+- **Testing Suite**
+  - Support for unit, integration, and end-to-end testing of chatbot flows.
+  - Simulated user conversations for scenario-based testing.
+  - Regression testing to ensure new changes do not break existing functionality.
+
+- **Monitoring and Logging**
+  - Real-time monitoring of deployment status and test results.
+  - Detailed logs for debugging failed deployments or tests.
+
+- **Environment Management**
+  - Configuration management for different deployment environments.
+  - Secure handling of environment-specific variables and secrets.
+
+- **Reporting**
+  - Generation of test coverage and deployment reports.
+  - Exportable logs and results for audit and compliance.
+
+---
+
+### 3. Critical Business Rules
+
+- Only authorized users can initiate deployments or access test results.
+- All deployments must pass mandatory test suites before proceeding to production.
+- Rollbacks must restore the previous stable version without data loss.
+- All environment variables and secrets must be encrypted in transit and at rest.
+- Deployment and test logs must be retained for a minimum of 90 days for audit purposes.
+
+---
+
+### 4. User Requirements and Constraints
+
+- Users must authenticate via SSO or other secure methods.
+- The utilities should support both CLI and web-based interfaces.
+- Must integrate with existing CI/CD pipelines and version control systems.
+- Should support concurrent deployments and tests without resource conflicts.
+- Must provide clear error messages and guidance for failed operations.
+- Should be accessible to users with varying technical expertise.
+
+---
+
+### 5. Important Edge Cases
+
+- Handling partial deployment failures (e.g., network interruptions, resource exhaustion).
+- Testing and deployment in environments with limited or no internet connectivity.
+- Simultaneous deployments to multiple environments.
+- Rollback when the previous version is incompatible with current data/schema.
+- Managing test data isolation to prevent cross-contamination between test runs.
+- Handling corrupted or missing configuration files during deployment or testing.
+
+---## Usage Rules and Guidelines
+
+This section outlines the recommended practices and requirements for using the **Chatbot Deployment and Testing Utilities** within the codebase. Adhering to these guidelines will help ensure consistency, maintainability, and reliability when deploying and testing chatbot components.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Import the Utilities Properly:**  
+  Always import the deployment and testing utilities from the designated module or package. For example:
+  ```python
+  from chatbot.utils import deploy_chatbot, test_chatbot
+  ```
+- **Environment Configuration:**  
+  Ensure that all required environment variables (e.g., API keys, endpoints) are set before invoking deployment or testing functions.
+- **Isolated Testing:**  
+  Use the provided testing utilities within isolated test environments to prevent interference with production data or services.
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Naming Conventions:**  
+  - Use `test_` prefix for all test functions and files.
+  - Deployment scripts should be named with the pattern `deploy_<chatbot_name>.py`.
+- **Configuration Files:**  
+  - Store configuration in YAML or JSON files under the `/config` directory.
+  - Reference configuration files using relative paths, not absolute paths.
+- **Logging:**  
+  - Use the built-in logging utilities for all deployment and testing scripts.
+  - Avoid using `print()` statements for logging purposes.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Direct Production Deployment:**  
+  - **Avoid:** Deploying directly to production without running the full test suite.
+- **Hardcoding Values:**  
+  - **Avoid:** Hardcoding API keys, endpoints, or other sensitive information in scripts.
+- **Skipping Cleanup:**  
+  - **Avoid:** Leaving test data or temporary resources after tests complete. Always use teardown or cleanup utilities.
+- **Ignoring Error Handling:**  
+  - **Avoid:** Failing to handle exceptions or errors during deployment or testing, which can lead to silent failures.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Modular Design:**  
+  - When adding new utilities, ensure they are modular and reusable.
+- **Documentation:**  
+  - Document any new functions or classes using docstrings and update the main README as needed.
+- **Unit Tests:**  
+  - Write comprehensive unit tests for any new or modified utilities.
+- **Backward Compatibility:**  
+  - Ensure changes do not break existing deployment or testing workflows.
+- **Code Reviews:**  
+  - Submit all changes via pull requests and request code reviews from at least one other team member.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Supported Environments:**  
+  - Utilities are tested and supported only on specified platforms (e.g., Linux, macOS). Windows support may be limited.
+- **Third-Party Dependencies:**  
+  - Some utilities rely on external services or libraries. Ensure all dependencies are installed and up to date.
+- **Resource Limits:**  
+  - Be aware of any API rate limits or resource quotas when running automated tests or deployments.
+- **Security:**  
+  - Do not expose sensitive information in logs or error messages.
+- **Concurrency:**  
+  - Some deployment utilities may not be thread-safe; avoid concurrent executions unless explicitly supported.
+
+---
+
+By following these rules and guidelines, developers can ensure robust, secure, and maintainable chatbot deployment and testing processes. For further questions or clarifications, refer to the project documentation or contact the maintainers.# Technical Analysis: Chatbot Deployment and Testing Utilities
+
+This section provides a comprehensive technical analysis of the **Chatbot Deployment and Testing Utilities** as implemented in the files `codegraph/chatbot/lambda_function.py` (deployment) and `codegraph/chatbot/test_chatbot.py` (testing). The documentation is optimized for AI coding agents and details architecture, implementation, integration, technical rules, and example usage.
+
+---
+
+## 1. Architecture and Design Patterns
+
+### 1.1. Serverless Chatbot Deployment (`lambda_function.py`)
+
+- **Serverless Entry Point:**  
+  The chatbot is deployed as an AWS Lambda function, with `lambda_handler(event, context)` as the entry point. This enables stateless, event-driven execution.
+- **Separation of Concerns:**  
+  Chatbot logic is abstracted behind a factory/provider (`get_bot()`), decoupling the Lambda handler from the bot implementation.
+- **Persistence Layer:**  
+  Uses AWS DynamoDB for storing job results and statuses, following a repository pattern.
+- **Command Pattern:**  
+  The handler acts as a dispatcher, processing incoming events (commands) and updating results.
+- **Robust Error Handling:**  
+  All processing is wrapped in a `try/except` block, ensuring errors are logged and job status is updated transactionally.
+- **Observability:**  
+  Uses Python’s `logging` module for traceability at each stage.
+
+### 1.2. Chatbot Testing Utility (`test_chatbot.py`)
+
+- **Interactive Manual Testing:**  
+  Implements a command-line loop for real-time, manual interaction with the chatbot.
+- **Environment Configuration:**  
+  Loads environment variables (e.g., API keys) using `dotenv`.
+- **Error Handling:**  
+  Catches and reports exceptions during bot analysis, prompting for rephrasing.
+- **Session Management:**  
+  Supports clean exit via a user command.
+
+---
+
+## 2. Technical Implementation
+
+### 2.1. Code Organization
+
+- **Deployment (`lambda_function.py`):**
+  - Imports: `json`, `logging`, `boto3`, and `get_bot` from the bot module.
+  - Global setup: Logger, DynamoDB resource, and table.
+  - Main function: `lambda_handler(event, context)`.
+
+- **Testing (`test_chatbot.py`):**
+  - Imports: `dotenv` for environment, `get_bot` for bot instantiation.
+  - Main function: `main()`, with an interactive loop.
+
+### 2.2. Key Classes and Functions
+
+#### `lambda_function.py`
+
+```python
+def lambda_handler(event, context):
+    logger.info(f"Processing event: {json.dumps(event)}")
+    job_id = event['jobId']
+    query = event['query']
+
+    try:
+        bot = get_bot()
+        logger.info(f"Executing bot.analyze for job {job_id}")
+        bot_response = bot.analyze(query)
+        logger.info(f"Bot analysis complete for {job_id}")
+
+        table.update_item(
+            Key={'jobId': job_id},
+            UpdateExpression="SET #s = :status, #r = :resp",
+            ExpressionAttributeNames={
+                '#s': 'status',
+                '#r': 'bot_response'
+            },
+            ExpressionAttributeValues={
+                ':status': 'COMPLETED',
+                ':resp': bot_response
+            }
+        )
+        logger.info(f"Updated DynamoDB for job {job_id}")
+
+        return {
+            'statusCode': 200,
+            'body': json.dumps({
+                'status': 'success',
+                'jobId': job_id
+            })
+        }
+
+    except Exception as e:
+        logger.error(f"Error processing job {job_id}: {str(e)}")
+        table.update_item(
+            Key={'jobId': job_id},
+            UpdateExpression="SET #s = :status, #e = :err",
+            ExpressionAttributeNames={
+                '#s': 'status',
+                '#e': 'error_message'
+            },
+            ExpressionAttributeValues={
+                ':status': 'FAILED',
+                ':err': str(e)
+            }
+        )
+        raise
+```
+
+#### `test_chatbot.py`
+
+```python
+def main():
+    # Initialize bot
+    bot = get_bot()
+
+    print("Codebase Analysis Chatbot")
+    print("Type 'exit' to quit")
+    print("-" * 50)
+
+    while True:
+        user_input = input("\nYou: ").strip()
+        if not user_input:
+            continue
+        if user_input.lower() == 'exit':
+            break
+        try:
+            print("\nAnalyzing...")
+            response = bot.analyze(user_input)
+            print(f"\nBot: {response}")
+        except Exception as e:
+            print(f"\nError: {str(e)}")
+            print("Please try rephrasing your question.")
+
+    print("\nThanks for using the Codebase Analysis Bot!")
+```
+
+---
+
+## 3. Integration Points
+
+- **Bot Logic:**  
+  Both deployment and testing utilities use `get_bot()` from `codegraph.chatbot.src.bot.reflection_bot`. This allows for easy swapping or extension of the bot implementation.
+- **Persistence:**  
+  The Lambda function interacts with DynamoDB for job status/result storage.
+- **Environment Configuration:**  
+  The testing utility loads environment variables via `dotenv` to configure the bot.
+- **Event Schema:**  
+  The Lambda handler expects events with `jobId` and `query` fields.
+
+---
+
+## 4. Technical Rules
+
+- **Statelessness:**  
+  Lambda handler must remain stateless; all persistent data should be stored externally (e.g., DynamoDB).
+- **Event Schema Consistency:**  
+  Events must include `jobId` and `query`. If extending, maintain backward compatibility.
+- **Error Handling:**  
+  All exceptions must be caught, logged, and reflected in DynamoDB job status.
+- **Logging:**  
+  Use the provided logger for all operational and error messages.
+- **Configuration:**  
+  Avoid hardcoding values (e.g., DynamoDB table name, region); prefer environment variables for flexibility.
+- **Bot Abstraction:**  
+  Always use `get_bot()` to obtain the bot instance; do not instantiate bot classes directly in the handler.
+- **Testing:**  
+  Use the manual testing utility to validate end-to-end bot behavior before committing changes. Supplement with automated tests as needed.
+
+---
+
+## 5. Example Usage
+
+### 5.1. Lambda Handler Invocation
+
+```python
+# Example event for Lambda handler
+event = {
+    "jobId": "abc123",
+    "query": "What is the architecture of the chatbot?"
+}
+context = {}  # AWS Lambda context object (mock or real)
+
+response = lambda_handler(event, context)
+print(response)
+# Expected output:
+# {
+#   'statusCode': 200,
+#   'body': '{"status": "success", "jobId": "abc123"}'
+# }
+```
+
+### 5.2. Extending Bot Logic
+
+```python
+# In codegraph/chatbot/src/bot/reflection_bot.py
+
+def get_bot():
+    # Swap out the bot implementation as needed
+    return MyCustomBot()
+```
+
+### 5.3. Manual Testing Utility
+
+```python
+# Run the manual test utility
+if __name__ == "__main__":
+    main()
+# Interact with the chatbot in the terminal:
+# You: Describe the deployment process.
+# Bot: [Bot's response]
+# You: exit
+# Thanks for using the Codebase Analysis Bot!
+```
+
+---
+
+## Summary Table
+
+| Aspect                | Pattern/Practice         | Notes/Extension Points                                  |
+|-----------------------|-------------------------|---------------------------------------------------------|
+| Entry Point           | Lambda Handler          | Standard AWS Lambda signature                           |
+| Bot Logic             | Factory/Provider        | Swap/extend via `get_bot()`                             |
+| Persistence           | Repository Pattern      | DynamoDB as backing store                               |
+| Error Handling        | Try/Except, Status Log  | Update status, log error, can extend for notifications  |
+| Observability         | Logging                 | Can enhance with structured logs or tracing             |
+| Configuration         | Hardcoded (improveable) | Move to env vars for flexibility                        |
+
+---
+
+## Conclusion
+
+The **Chatbot Deployment and Testing Utilities** are architected for modularity, robustness, and extensibility. AI coding agents should maintain statelessness, adhere to the event schema, use the provided abstraction layers, and validate changes using the manual testing utility. For production-grade assurance, supplement manual testing with automated unit and integration tests.

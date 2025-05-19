@@ -1,0 +1,190 @@
+---
+description: Implements a chatbot that generates reflective responses to user inputs.
+globs: codegraph/chatbot/src/bot/reflection_bot.py,codegraph/chatbot/src/bot/result_fusion.py,codegraph/codegraph/config.py,codegraph/chatbot/vector_index.py,codegraph/chatbot/src/bot/search_engines.py
+alwaysApply: false
+---
+
+# Documentation for `@reflection_bot.py`
+
+---
+
+## 1. File Purpose and Overview
+
+`@reflection_bot.py` implements the core logic for an advanced, multi-strategy codebase analysis chatbot. Its primary purpose is to orchestrate user query understanding, execute and fuse results from multiple code search engines (BM25, vector, Cypher/graph), and generate refined, context-aware answers using large language models (LLMs). This file solves the problem of providing accurate, contextually relevant, and explainable answers to complex codebase questions by combining traditional search, semantic search, and graph-based reasoning with iterative LLM-driven refinement.
+
+---
+
+## 2. Codebase Integration
+
+### ARCHITECTURAL ROLE
+
+`@reflection_bot.py` serves as the central orchestrator for the chatbot subsystem within the `codegraph` codebase. It encapsulates the main agent logic, managing the flow from user query intake through multi-modal search, result fusion, iterative reasoning, and final answer generation. It acts as the primary interface for higher-level modules and external consumers seeking intelligent, code-aware Q&A capabilities.
+
+### KEY RESPONSIBILITIES
+
+- **Stateful Orchestration:** Maintains and updates conversation and search state via the `AgentState` typed dictionary.
+- **Multi-Engine Search Coordination:** Integrates and manages three distinct search strategies:
+  - **BM25SearchEngine** for keyword-based retrieval.
+  - **CodeVectorSearchEngine** for semantic (embedding-based) search.
+  - **CypherSearchEngine** for graph-based code entity search.
+- **Result Fusion:** Leverages the `ResultFusion` module to combine, deduplicate, and summarize results from all search engines.
+- **LLM-Driven Reasoning:** Uses LLMs (via LangChain and LangGraph) for query analysis, relevance filtering, and iterative answer refinement.
+- **Error Handling and Iteration:** Tracks errors and iteration counts, providing fallback strategies and robust error management.
+- **Singleton Access:** Exposes a `get_bot()` function to ensure a single, shared instance of the bot is used throughout the codebase.
+
+### UPSTREAM DEPENDENCIES
+
+`@reflection_bot.py` depends on the following internal and external modules:
+
+- **Internal Modules:**
+  - `result_fusion.py`: For fusing and summarizing multi-engine search results.
+  - `search_engines.py`: Provides implementations for BM25, vector, and Cypher search engines.
+  - `vector_index.py`: Supplies embedding generation for semantic search.
+  - `config.py`: Supplies schema information, LLM provider functions, and database credentials.
+  - `text_to_cypher.py`: Converts natural language queries to Cypher for graph search.
+- **External Libraries:**
+  - **LangChain/LangGraph:** For LLM integration and workflow management.
+  - **Pinecone:** For vector search infrastructure.
+  - **Neo4j:** For graph database access.
+  - **dotenv:** For environment variable management.
+  - **Standard Python libraries:** For logging, concurrency, typing, and utilities.
+
+These dependencies are used to initialize search engines, manage configuration, generate embeddings, convert queries, and interact with LLMs.
+
+### DOWNSTREAM DEPENDENTS
+
+The following modules and files depend on `@reflection_bot.py`:
+
+- **CLI and Testing:**
+  - `test_chatbot.py`: Uses `get_bot()` for interactive and automated testing.
+  - `lambda_function.py`: Integrates the bot for serverless or API-based deployments.
+- **Higher-Level Workflows:**
+  - `storm_workflow.py`: Leverages the bot for advanced code analysis workflows.
+  - `clustering_nodes.py` and `topicwise_documentation_workflow.py`: Use the bot for summarizing and analyzing code clusters and topics.
+
+These consumers interact with the bot primarily through the singleton interface (`get_bot()`), ensuring consistent state and resource management.
+
+### INTERFACES & INTERACTIONS
+
+- **Primary API:** The `ReflectionBot` class exposes methods for analyzing queries, which are accessed via the singleton `get_bot()` function.
+- **State Passing:** All major methods accept and return an `AgentState` object, ensuring consistent stateful processing across the workflow.
+- **Search Engine Abstraction:** The bot delegates search tasks to engine classes, which are initialized and managed internally.
+- **LLM Integration:** LLM calls are abstracted via LangChain/LangGraph, with provider selection and configuration handled through `config.py`.
+- **Result Fusion:** The bot calls into `ResultFusion` to combine and summarize search results before passing them to the LLM for further refinement.
+
+### INITIALIZATION & LIFECYCLE
+
+- **Initialization:** On first call to `get_bot()`, a singleton instance of `ReflectionBot` is created, initializing all search engines, LLM clients, and configuration.
+- **Usage Flow:**
+  1. User or upstream module submits a query to the bot.
+  2. The bot updates its `AgentState` and orchestrates multi-engine search.
+  3. Results are fused, filtered, and ranked for relevance.
+  4. The bot iteratively refines the response using LLMs, updating state as needed.
+  5. Final answer is returned to the caller.
+- **Lifecycle:** The singleton instance persists for the application’s lifetime, ensuring shared resources (e.g., search engine connections, LLM clients) are reused and state is maintained across interactions.
+
+---
+
+## 3. Dependency Information
+
+- **Classes:**
+  - `AgentState`: TypedDict for managing the bot’s internal state.
+  - `ReflectionBot`: Main orchestrator class for the chatbot logic.
+- **Functions:**
+  - `keep_first_nonempty_str`: Utility to select the first non-empty string from a list.
+  - `add_with_limit`: Utility to add items to a list with a maximum size.
+  - `trim_state`: Utility to trim the state dictionary for size or relevance.
+  - `get_bot`: Singleton accessor for the `ReflectionBot` instance.
+- **Depends on:**
+  - `result_fusion.py`: Result fusion and summarization.
+  - `search_engines.py`: BM25, vector, and Cypher search engine implementations.
+  - `vector_index.py`: Embedding generation.
+  - `config.py`: Schema, LLM, and database configuration.
+  - `text_to_cypher.py`: Natural language to Cypher query conversion.
+- **Depended on by:**
+  - `lambda_function.py`, `test_chatbot.py`, `storm_workflow.py`, `clustering_nodes.py`, `topicwise_documentation_workflow.py`.
+- **Exports (from dependencies):**
+  - Search engine classes, result fusion, embedding and LLM utilities, and Cypher conversion.
+
+---
+
+## 4. File Structure
+
+- **Classes:**
+  - `AgentState`: TypedDict defining the structure for conversation and search state.
+    - Holds query, search results, error/iteration counts, and metadata.
+  - `ReflectionBot`: Main class orchestrating search, fusion, LLM reasoning, and response refinement.
+    - Methods for each search strategy (`_bm25_search`, `_cypher_search`, `_vector_search_and_enrich`).
+    - Methods for result processing, filtering, scoring, and iterative refinement.
+    - Error handling and fallback logic.
+- **Functions:**
+  - `keep_first_nonempty_str`: Returns the first non-empty string from a list.
+  - `add_with_limit`: Adds an item to a list, enforcing a maximum length.
+  - `trim_state`: Trims the state dictionary for size or relevance.
+  - `get_bot`: Returns the singleton instance of `ReflectionBot`.
+- **Relationships:**
+  - Utility functions support state management and result handling.
+  - `ReflectionBot` uses search engine classes and result fusion internally.
+  - `get_bot` provides the main entry point for external consumers.
+
+---
+
+## 5. Coding Rules and Guidelines
+
+1. **Singleton Pattern Enforcement:**  
+   Always access the bot via `get_bot()`; do not instantiate `ReflectionBot` directly to avoid resource duplication and inconsistent state.
+2. **State Passing Convention:**  
+   All major methods must accept and return an `AgentState` object, ensuring consistent stateful processing.
+3. **Import Conventions:**  
+   - Use absolute imports for cross-package dependencies (e.g., `codegraph.codegraph.config`).
+   - Use relative imports for sibling modules within the `bot` package (e.g., `.result_fusion`).
+4. **Search Engine Abstraction:**  
+   Integrate new search strategies by extending the search engine abstraction and updating the orchestrator logic accordingly.
+5. **Environment Configuration:**  
+   Required environment variables (e.g., Neo4j, Pinecone credentials) must be loaded via `.env` and validated at startup.
+
+---
+
+## 6. Anti-Patterns to Avoid
+
+1. **Direct Instantiation of `ReflectionBot`:**  
+   Do not create new instances directly; always use `get_bot()` to maintain singleton behavior.
+2. **Bypassing State Management:**  
+   Avoid manipulating internal state outside of the `AgentState` structure or bypassing stateful method signatures.
+3. **Tight Coupling to Specific Search Engines:**  
+   Do not hardcode logic for a single search engine; always use the abstraction layer to facilitate future extensibility.
+4. **Implicit Environment Assumptions:**  
+   Do not assume environment variables are always present; ensure explicit validation and error handling.
+
+---
+
+## 7. Testing Requirements
+
+- Use the singleton `get_bot()` in all tests to ensure consistent state and resource management.
+- Mock external services (LLMs, Pinecone, Neo4j) for deterministic and isolated testing.
+- Validate state transitions and result fusion logic for multi-engine search scenarios.
+- Test error handling and fallback mechanisms for each search and reasoning step.
+
+---
+
+**Summary:**  
+`@reflection_bot.py` is the architectural centerpiece of the chatbot subsystem, integrating multiple search modalities and LLM-driven reasoning to deliver intelligent, context-aware codebase Q&A. It is tightly integrated with both internal modules (for search, fusion, and configuration) and external libraries (for LLMs and databases), and is accessed throughout the codebase via a singleton interface. Adhering to its state management, singleton, and abstraction conventions is critical for maintainability and correct integration.
+
+## Questions for Human Clarification
+
+1. **What were the primary business or user requirements that led to the decision to combine BM25, vector, and Cypher/graph search engines, rather than relying on a single search strategy?**  
+   (Understanding the rationale behind multi-engine fusion and the specific needs it addresses would clarify the intent behind this architectural choice.)
+
+2. **Are there specific types of user queries or codebase structures that motivated the inclusion of graph-based (Cypher) search, and how do you determine when its results should be prioritized or weighted differently in the fusion process?**  
+   (This would help clarify domain-specific scenarios or edge cases that influenced the integration and weighting of graph search results.)
+
+3. **What historical challenges or limitations with previous chatbot or code search implementations influenced the error handling and fallback strategies present in this file?**  
+   (Insight into past pain points or failures would help explain the robustness and iteration logic.)
+
+4. **Are there any domain-specific constraints (e.g., codebase size, language diversity, security/privacy requirements) that influenced the design of the state management or the choice of LLM providers?**  
+   (This would provide context on why certain architectural or integration decisions were made.)
+
+5. **How is the balance between answer explainability and accuracy managed, especially when fusing results from different search engines and LLM reasoning steps?**  
+   (Understanding the intended trade-offs or business priorities here would clarify the goals of the answer generation process.)
+
+> Note: These questions are designed to capture contextual information that AI coding tools cannot infer from the code alone. Human developers should provide answers to improve the documentation and help AI coding tools better understand this file's implementation details, design decisions, and business context.

@@ -15,6 +15,7 @@ from codegraph.codegraph.config import get_openai_llm, get_language_type, get_ll
 from neo4j import GraphDatabase
 import re
 import math
+from codegraph.kg_gen_workflow.neo4j_utils import get_neo4j_driver
 
 # Set up logger
 logger = logging.getLogger(__name__)
@@ -634,11 +635,11 @@ Format your response as a Markdown section titled "## Questions for Human Clarif
         
         # Format globs pattern - always include the primary file
         if related_files:
-            # If we have related files, include them in a comma-separated list
-            globs_pattern = f"{filename}, {', '.join(related_files)}"
+            # If we have related files, include them in a comma-separated list without spaces
+            globs_pattern = f"{self.file_path},{','.join(related_files)}"
         else:
-            # Otherwise just use the primary file
-            globs_pattern = filename
+            # Otherwise just use the primary file path
+            globs_pattern = self.file_path
         
         # Create the MDC header
         mdc_header = f"""---
@@ -707,13 +708,13 @@ alwaysApply: false
                         return []
                     
                     # Bidirectional dependencies are most important (highest priority)
-                    bidirectional_deps = [os.path.basename(path) for path in record["bidirectional_deps"] if path]
+                    bidirectional_deps = [path for path in record["bidirectional_deps"] if path]
                     
                     # Direct imports are next in priority
-                    imports = [os.path.basename(path) for path in record["imports"] if path]
+                    imports = [path for path in record["imports"] if path]
                     
                     # Direct dependents are last priority
-                    dependents = [os.path.basename(path) for path in record["dependents"] if path]
+                    dependents = [path for path in record["dependents"] if path]
                     
                     # Limit the number of related files (max 3-5)
                     # Prioritize bidirectional dependencies, then imports, then dependents
@@ -1028,11 +1029,13 @@ class FileComplexityCalculator:
     def __init__(self):
         """Initialize the complexity calculator with Neo4j connection"""
         try:
-            self.driver = GraphDatabase.driver(
-                os.environ['NEO4J_URI'],
-                auth=(os.environ['NEO4J_USER'], os.environ['NEO4J_PASSWORD']),
-                max_connection_lifetime=200
+            self.driver = get_neo4j_driver(
+                os.environ.get('NEO4J_URI'),
+                os.environ.get('NEO4J_USER'),
+                os.environ.get('NEO4J_PASSWORD'),
             )
+            if self.driver is None:
+                raise RuntimeError("Unable to establish Neo4j connection for FileComplexityCalculator")
             self._verify_connection()
         except Exception as e:
             print(f"Failed to initialize Neo4j connection for complexity analysis: {e}")

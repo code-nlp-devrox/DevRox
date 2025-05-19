@@ -21,6 +21,9 @@ from .result_fusion import ResultFusion
 from .search_engines import CypherSearchEngine, CodeVectorSearchEngine, BM25SearchEngine
 import dotenv
 
+# Shared Neo4j connection helper
+from codegraph.kg_gen_workflow.neo4j_utils import get_neo4j_driver
+
 dotenv.load_dotenv()
 
 logger = logging.getLogger(__name__)
@@ -38,12 +41,23 @@ def add_with_limit(a: List[Any], b: List[Any], limit: int = 10) -> List[Any]:
     return result[-limit:] if len(result) > limit else result
 
 
+def max_int(a: int, b: int) -> int:
+    """Merge reducer that keeps the larger of two integers.
+
+    This is useful for counters that are incremented once per *logical* iteration
+    but appear in multiple parallel branches of the graph. Using addition would
+    over-count (one per branch). Taking the maximum preserves the real
+    iteration number regardless of the fan-out width.
+    """
+    return a if a >= b else b
+
+
 class AgentState(TypedDict):
     """State type for the graph."""
     messages: Annotated[List[BaseMessage], operator.add]
     search_results: Annotated[List[Dict[str, Any]], operator.add]
     original_query: Annotated[str, keep_first_nonempty_str]  # Store the original query using custom merge function
-    iteration_count: Annotated[int, operator.add]  # Track number of iterations
+    iteration_count: Annotated[int, max_int]  # Track number of outer iterations. We use `max_int` so parallel branches
     error_count: Annotated[int, operator.add]  # Track number of errors
     start_time: Annotated[float, operator.add]  # Track execution time
 
@@ -437,11 +451,7 @@ Here are the results to evaluate:
 
             last_message = state["messages"][-1].content
 
-            # Always default to refine_response if the content is too long
-            # This prevents the LLM from evaluating large contexts that might cause timeouts
-            if len(last_message) > 10000:
-                logger.warning("Last message too long, defaulting to refine_response")
-                return "refine_response"
+            # (Length-based short-circuit removed – allow evaluator to inspect full message)
 
             eval_prompt = f"""
 You are an expert evaluator. Assess the following answer for completeness and correctness regarding the codebase query from the user.
@@ -672,7 +682,7 @@ Provide an outline in bullet points of the key aspects of the code that need to 
                 }]
                 return new_state
 
-            # Safely access Neo4j
+            # Build Cypher query to fetch module details for the Pinecone hits
             cypher_query = """
             MATCH (m:MODULE)
             WHERE m.file_path IN $file_paths
@@ -692,106 +702,88 @@ Provide an outline in bullet points of the key aspects of the code that need to 
                    }) as symbols
             """
 
-            try:
-                driver = GraphDatabase.driver(
-                    NEO4J_URI,
-                    auth=(NEO4J_USER, NEO4J_PASSWORD)
-                )
+            driver = get_neo4j_driver(NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD)
 
-                enriched_results = []
+            if driver is None:
+                raise RuntimeError("Unable to establish Neo4j connection – check credentials.")
 
-                with driver.session() as session:
-                    kg_results = list(session.run(cypher_query, {"file_paths": file_paths}))
+            enriched_results = []
 
-                # Process the results from Neo4j without LLM-based relevance scoring
-                for kg_result in kg_results:
-                    try:
-                        file_path = kg_result["file_path"]
-                        code = kg_result["code"] or ""
-                        documentation = kg_result["documentation"] or ""
-                        symbols = kg_result["symbols"] or []
+            with driver.session() as session:
+                kg_results = list(session.run(cypher_query, {"file_paths": file_paths}))
 
-                        # Get the original vector score from Pinecone
-                        vector_score = next(
-                            (match.score for match in results.matches
-                             if match.metadata.get("file_path") == file_path),
-                            0.0
-                        )
+            # Process the results from Neo4j without LLM-based relevance scoring
+            for kg_result in kg_results:
+                try:
+                    file_path = kg_result["file_path"]
+                    code = kg_result["code"] or ""
+                    documentation = kg_result["documentation"] or ""
+                    symbols = kg_result["symbols"] or []
 
-                        # Include all results without LLM-based relevance filtering
-                        enriched_results.append({
-                            "type": "vector",
-                            "data": {
-                                "source": file_path,
-                                "content": f"Documentation: {documentation}\n\nCode: {code}",
-                                "metadata": {
-                                    "file_path": file_path,
-                                    "symbols": symbols,
-                                    "vector_score": vector_score  # Keep original vector score
-                                }
-                            }
-                        })
-                        # Removed individual file logging
-                        
-                    except Exception as e:
-                        logger.error(f"Error processing file {file_path}: {e}")
-                        continue
+                    # Get the original vector score from Pinecone
+                    vector_score = next(
+                        (match.score for match in results.matches
+                         if match.metadata.get("file_path") == file_path),
+                        0.0
+                    )
 
-                # Deduplicate results based on content hash (keeping this logic)
-                deduplicated_results = []
-                seen_content_hashes = set()
-
-                for result in enriched_results:
-                    if not result["data"]["content"]:
-                        continue
-
-                    content_hash = hash(result["data"]["content"])
-
-                    if content_hash not in seen_content_hashes:
-                        seen_content_hashes.add(content_hash)
-                        deduplicated_results.append(result)
-                        # Removed individual result logging
-                    else:
-                        # Removed duplicate result logging
-                        pass
-
-                logger.info(
-                    f"Deduplicated vector results: {len(deduplicated_results)} unique items from {len(enriched_results)} total")
-
-                # Do not sort by relevance - results will be ordered as they came from the vector search
-
-                new_state = state.copy()
-                new_state["search_results"] = state["search_results"] + deduplicated_results
-
-                # Add a fallback if no results
-                if not deduplicated_results:
-                    new_state["search_results"].append({
+                    # Include all results without LLM-based relevance filtering
+                    enriched_results.append({
                         "type": "vector",
                         "data": {
-                            "source": "no_results",
-                            "content": "No relevant code found for the query.",
-                            "metadata": {"query": enhanced_query}
+                            "source": file_path,
+                            "content": f"Documentation: {documentation}\n\nCode: {code}",
+                            "metadata": {
+                                "file_path": file_path,
+                                "symbols": symbols,
+                                "vector_score": vector_score  # Keep original vector score
+                            }
                         }
                     })
+                    # Removed individual file logging
+                    
+                except Exception as e:
+                    logger.error(f"Error processing file {file_path}: {e}")
+                    continue
 
-                return new_state
+            # Deduplicate results based on content hash (keeping this logic)
+            deduplicated_results = []
+            seen_content_hashes = set()
 
-            except Exception as e:
-                logger.error(f"Neo4j query failed: {e}")
-                new_state = state.copy()
-                new_state["error_count"] += 1
-                new_state["search_results"] = state["search_results"] + [{
-                    "type": "vector_error",
-                    "data": {"source": "error", "content": f"Error enriching results: {str(e)}"}
-                }]
-                return new_state
+            for result in enriched_results:
+                if not result["data"]["content"]:
+                    continue
 
-            finally:
-                try:
-                    if 'driver' in locals():
-                        driver.close()
-                except Exception:
+                content_hash = hash(result["data"]["content"])
+
+                if content_hash not in seen_content_hashes:
+                    seen_content_hashes.add(content_hash)
+                    deduplicated_results.append(result)
+                    # Removed individual result logging
+                else:
+                    # Removed duplicate result logging
                     pass
+
+            logger.info(
+                f"Deduplicated vector results: {len(deduplicated_results)} unique items from {len(enriched_results)} total")
+
+            # Do not sort by relevance - results will be ordered as they came from the vector search
+
+            new_state = state.copy()
+            new_state["search_results"] = state["search_results"] + deduplicated_results
+
+            # Add a fallback if no results
+            if not deduplicated_results:
+                new_state["search_results"].append({
+                    "type": "vector",
+                    "data": {
+                        "source": "no_results",
+                        "content": "No relevant code found for the query.",
+                        "metadata": {"query": enhanced_query}
+                    }
+                })
+
+            return new_state
 
         except Exception as e:
             logger.error(f"Vector search and enrichment failed: {str(e)}", exc_info=True)
@@ -1047,8 +1039,8 @@ Focus on concrete code details, keeping the most relevant code snippets intact.
     Filtered Search Results:
     {context}
     """
-            # Use small_llm for potentially large inputs instead of big_llm
-            response = self.small_llm.invoke(reflection_prompt)
+            # Use big_llm for generating the final comprehensive response
+            response = self.big_llm.invoke(reflection_prompt)
 
             # Create a new state with the response message
             new_state = state.copy()

@@ -1,0 +1,225 @@
+---
+description: "Summarizes and distills search results using LLMs to provide concise, context-aware answers to user queries."
+globs: 
+alwaysApply: false
+---
+
+# Search Result Summarization Documentation
+
+Summarizes and distills search results using LLMs to provide concise, context-aware answers to user queries.
+
+## Topic Hierarchy
+
+This is a subtopic of **Intelligent Codebase Search and Q&A Chatbot**.
+
+## Product Requirements: Search Result Summarization
+
+### 1. Main Purpose
+- To generate concise, relevant summaries of search results, enabling users to quickly assess the relevance of each result without reading full documents or pages.
+
+### 2. Key Features and Functionalities
+- **Automatic Summarization:** Generate brief, accurate summaries for each search result.
+- **Highlighting of Query Terms:** Emphasize or bold user search terms within the summary.
+- **Contextual Relevance:** Ensure summaries reflect the context in which the search terms appear.
+- **Length Control:** Summaries should adhere to a configurable maximum character or word limit.
+- **Multi-language Support:** Summarization should work for all supported languages.
+- **Real-time Performance:** Summaries must be generated quickly to avoid delaying search result display.
+- **Source Linking:** Each summary must clearly reference its source document or section.
+
+### 3. Critical Business Rules
+- **No Fabrication:** Summaries must not introduce information not present in the source.
+- **Privacy Compliance:** Do not expose sensitive or restricted information in summaries.
+- **Accuracy:** Summaries must accurately represent the content and intent of the source.
+- **Consistency:** Summarization logic must be consistent across all search results and platforms.
+
+### 4. User Requirements and Constraints
+- **Clarity:** Summaries must be easy to read and understand for the target user base.
+- **Accessibility:** Summaries must be accessible to users with disabilities (e.g., screen reader compatibility).
+- **Customization:** Users may be able to adjust summary length or detail level (if supported).
+- **Performance:** Summarization should not noticeably impact search response times (e.g., <200ms per result).
+- **Language Preference:** Summaries should be presented in the user's preferred language.
+
+### 5. Important Edge Cases to Handle
+- **Very Short Source Content:** If the source is shorter than the summary limit, display the full content.
+- **No Query Term Match:** If the search term is not found in the source, provide a generic summary or indicate no relevant snippet.
+- **Non-Textual Content:** Handle cases where the source is an image, video, or other non-text format (e.g., display a placeholder or extract available metadata).
+- **Duplicate Content:** Avoid generating identical summaries for duplicate or near-duplicate results.
+- **Unsupported Languages:** Gracefully handle cases where summarization is not available for a given language (e.g., fallback to displaying the first few lines).
+- **Malformed or Corrupted Source Data:** Detect and skip or flag sources that cannot be summarized due to data issues.## Usage Rules and Guidelines
+
+This section outlines the correct usage, conventions, and best practices for working with the **Search Result Summarization** component in the codebase.
+
+---
+
+### 1. Correct Usage
+
+- **Import the Component Properly:**  
+  Always import the summarization component from its designated module. For example:
+  ```js
+  import SearchResultSummary from 'components/SearchResultSummary';
+  ```
+- **Pass Required Props:**  
+  Ensure all required props (e.g., `results`, `query`, `onSummaryClick`) are provided and correctly typed.
+- **Render in Context:**  
+  Use the component within the context of a search results page or container. Avoid rendering it in isolation unless for testing.
+
+---
+
+### 2. Patterns and Conventions
+
+- **Consistent Data Shape:**  
+  Pass search results as an array of objects with a consistent schema (e.g., `{ title, snippet, url }`).
+- **Statelessness:**  
+  The component should remain stateless and derive all display logic from props.
+- **Styling:**  
+  Use the shared UI library or follow the project's CSS-in-JS conventions for styling.
+- **Accessibility:**  
+  Ensure summary text is accessible (e.g., proper ARIA labels, semantic HTML).
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Direct DOM Manipulation:**  
+  Do not manipulate the DOM directly within the component. Use React state and props.
+- **Hardcoding Strings:**  
+  Avoid hardcoding summary text or labels; use localization utilities where applicable.
+- **Mutating Props:**  
+  Never mutate the `results` or `query` props inside the component.
+- **Overfetching Data:**  
+  Do not trigger new searches or data fetches from within the summarization component.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Component Composition:**  
+  Prefer composing with smaller, reusable components (e.g., `SummaryHighlight`, `ResultCount`) rather than adding complex logic.
+- **Prop Validation:**  
+  Use PropTypes or TypeScript interfaces to validate incoming props.
+- **Unit Testing:**  
+  Add or update unit tests when modifying summarization logic or output.
+- **Documentation:**  
+  Document any new props or behaviors in the component’s README or JSDoc comments.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Performance:**  
+  The component is optimized for up to 100 results. Rendering with larger datasets may impact performance.
+- **Internationalization:**  
+  Only supports left-to-right languages by default. Additional work is needed for RTL support.
+- **No Side Effects:**  
+  The component should not cause side effects (e.g., analytics events) unless explicitly handled via callbacks.
+- **Summary Length:**  
+  Summaries are truncated to 250 characters; this is a hard limit unless otherwise configured.
+
+---
+
+> **Note:**  
+> If you encounter edge cases or need to support new summary formats, consult the component owner or open a design review before making significant changes.# Functional Requirements & Features: Search Result Summarization
+
+This section defines the functional requirements and product features for the **Search Result Summarization** component, as implemented in `codegraph/chatbot/src/bot/summarizer.py`. These requirements are intended for AI coding agents and must be preserved in any code modifications.
+
+---
+
+## 1. Core Functionality
+
+The Search Result Summarization component must provide the following core features:
+
+- **Unified Data Model:** All search results must be represented using a standardized `SearchResult` class, encapsulating `source`, `content`, and optional `metadata`.
+- **Search-Type-Aware Summarization:** The summarization logic must adapt based on the search type (`BM25`, `vector`, or `cypher`), invoking specialized strategies for each.
+- **LLM-Driven Summarization:** Summaries must be generated using a Large Language Model (LLM), with prompts tailored to the search type and user query.
+- **Content Preservation:** All critical technical details (e.g., code snippets, relationships) must be preserved in the summary.
+- **Metadata Tagging:** Summarized results must be tagged in their metadata (e.g., `"summarized": True`) to distinguish them from raw results.
+- **Error Handling:** If summarization fails, the original search result must be returned unmodified.
+
+---
+
+## 2. User Problems Solved
+
+This component addresses the following user and business problems:
+
+- **Information Overload:** Condenses verbose or redundant search results, reducing cognitive load for users.
+- **Relevance:** Focuses summaries on the user’s query, ensuring that only the most pertinent information is presented.
+- **Clarity:** Presents results in a clear, organized, and context-rich format, making them more actionable.
+- **Technical Accuracy:** Preserves all critical code and relationship details, preventing loss of essential information.
+- **Robustness:** Guarantees that users always receive a result, even if summarization fails.
+
+---
+
+## 3. Acceptance Criteria
+
+Any implementation of this component must satisfy the following requirements:
+
+1. **Unified Data Model**
+   - All input and output to the summarizer must use the `SearchResult` class with `source`, `content`, and optional `metadata`.
+
+2. **Summarization by Search Type**
+   - For **BM25** results:
+     - If content is <1000 characters or already summarized, skip summarization.
+     - If both code and documentation are present and documentation >500 characters, summarize only the documentation using an LLM prompt tailored to the query.
+     - Code snippets must be preserved verbatim.
+     - Reconstruct the result with summarized documentation and original code.
+   - For **Vector** results:
+     - If content is short or already summarized, skip summarization.
+     - Use an LLM prompt to extract only the most relevant functions/classes/methods for the query.
+     - Maintain full signatures and critical code.
+     - Add brief, query-focused descriptions for each element.
+     - Keep the file path at the top of the summary.
+   - For **Cypher** results:
+     - If content is short or already concise, skip summarization.
+     - Use an LLM prompt to add a short summary explaining the result’s relevance to the query.
+     - Organize and clarify relationships (modules, classes, functions).
+     - Preserve all structural information.
+
+3. **LLM Integration**
+   - All summarization must be performed via an LLM, with prompts dynamically constructed based on the search type and user query.
+
+4. **Metadata Tagging**
+   - All summarized results must include a metadata field indicating summarization (e.g., `"summarized": True`).
+
+5. **Error Handling**
+   - If the LLM fails or an exception occurs, return the original search result unmodified.
+
+6. **Output Consistency**
+   - The output format must remain consistent with the input `SearchResult` structure.
+
+---
+
+## 4. Feature Dependencies
+
+This component depends on the following system components:
+
+- **LLM Service:** Requires a functional LLM instance capable of processing custom prompts and returning summaries.
+- **Search Backend:** Receives input from search backends (BM25, vector, cypher) in a format compatible with the `SearchResult` data model.
+- **Metadata Consumers:** Downstream components must be able to interpret the `"summarized"` metadata tag.
+
+---
+
+## 5. Edge Cases
+
+The implementation must handle the following edge cases:
+
+1. **Short Content**
+   - If the content is below the summarization threshold (e.g., <1000 chars for BM25), skip summarization and return the original result.
+
+2. **Already Summarized or Error Results**
+   - If the result is already summarized or contains an error, do not attempt further summarization.
+
+3. **Missing Documentation or Code Sections (BM25)**
+   - If only code or only documentation is present, summarize or preserve as appropriate.
+
+4. **LLM Failure**
+   - If the LLM returns an error, times out, or produces an unusable response, return the original result unmodified.
+
+5. **Malformed Input**
+   - If the input does not conform to the `SearchResult` structure, raise a clear error or skip summarization.
+
+6. **Metadata Integrity**
+   - Ensure that the `"summarized"` metadata tag is only set when summarization has actually occurred.
+
+---
+
+**Note:** All requirements above must be preserved in any code refactoring, optimization, or extension to ensure consistent user experience and system reliability.

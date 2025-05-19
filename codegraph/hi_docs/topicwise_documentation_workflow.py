@@ -23,6 +23,8 @@ from codegraph.chatbot.src.bot.reflection_bot import get_bot
 from codegraph.codegraph.config import get_openai_llm, NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD, get_llm, get_provider_llm
 from neo4j import GraphDatabase
 import time
+# Shared robust driver helper
+from codegraph.kg_gen_workflow.neo4j_utils import get_neo4j_driver
 
 load_dotenv()
 # Configure logging.
@@ -43,51 +45,52 @@ s3_prefix = f"{COGNITO_USER_ID}/{REPO_OWNER}/{REPO_NAME}/topicwise/"
 
 
 def update_doc_status(status_table, cognito_user_id, update_dict):
+    """Unified status updater for topicwise documentation stage.
+
+    Works whether caller passes in a DynamoDB Table or None.  Adds automatic
+    `updatedAt` timestamp and handles attribute-name escaping.
     """
-    Updates the documentation status in DynamoDB.
-    
-    Args:
-        status_table: DynamoDB table object 
-        cognito_user_id: User ID (COGNITO_USER_ID)
-        update_dict: Dictionary of attributes to update
-    """
+
+    if not cognito_user_id:
+        logger.warning("update_doc_status called with empty cognito_user_id")
+        return
+
+    if status_table is None:
+        try:
+            dynamodb = boto3.resource('dynamodb')
+            status_table = dynamodb.Table("docsWorkflowStatus")
+        except Exception as e:
+            logger.error(f"Unable to acquire DynamoDB table: {e}")
+            return
+
     try:
-        # Build the update expression
-        update_expression = "SET updatedAt = :updatedAt"
-        expression_values = {
-            ":updatedAt": datetime.utcnow().isoformat() + 'Z'
+        update_dict = update_dict.copy()
+        update_dict['updatedAt'] = datetime.utcnow().isoformat() + 'Z'
+
+        expr_parts = []
+        expr_vals = {}
+        expr_names = {}
+
+        for k, v in update_dict.items():
+            safe = k
+            if any(c in k for c in ['.', '#']):
+                placeholder = f"#{k.replace('.', '_').replace('#', '_')}"
+                expr_names[placeholder] = k
+                safe = placeholder
+            expr_parts.append(f"{safe} = :{k}")
+            expr_vals[f":{k}"] = v
+
+        update_expression = "SET " + ", ".join(expr_parts)
+
+        params = {
+            'Key': {'COGNITO_USER_ID': cognito_user_id},
+            'UpdateExpression': update_expression,
+            'ExpressionAttributeValues': expr_vals
         }
-        
-        # Define expression attribute names for special characters
-        expression_names = {}
-        
-        # Add each update item to the expression
-        for key, value in update_dict.items():
-            # Check if the key contains special characters
-            if any(c in key for c in ['.', '&', '-', '#']):
-                # Create a safe attribute name
-                safe_key = f"#{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"
-                update_expression += f", {safe_key} = :{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"
-                expression_names[safe_key] = key
-                expression_values[f":{key.replace('.', '_').replace('&', '_').replace('-', '_').replace('#', '_')}"] = value
-            else:
-                update_expression += f", {key} = :{key}"
-                expression_values[f":{key}"] = value
-        
-        # Update the record
-        update_params = {
-            "Key": {
-                'COGNITO_USER_ID': cognito_user_id
-            },
-            "UpdateExpression": update_expression,
-            "ExpressionAttributeValues": expression_values
-        }
-        
-        # Add expression attribute names if any
-        if expression_names:
-            update_params["ExpressionAttributeNames"] = expression_names
-            
-        status_table.update_item(**update_params)
+        if expr_names:
+            params['ExpressionAttributeNames'] = expr_names
+
+        status_table.update_item(**params)
         logger.info(f"Updated documentation status for {cognito_user_id}: {update_dict}")
     except Exception as e:
         logger.error(f"Error updating documentation status: {e}", exc_info=True)
@@ -387,10 +390,10 @@ class TopicDocumentationWorkflow:
         import time
         start_time = time.time()
         
-        # Setup Neo4j connection
-        self.driver = GraphDatabase.driver(
-            NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD)
-        )
+        # Setup Neo4j connection via shared helper
+        self.driver = get_neo4j_driver(NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD)
+        if self.driver is None:
+            logger.warning("Unable to establish Neo4j connection – some graph features will be disabled")
         
         # Initialize S3 client
         self.s3_client = boto3.client("s3")
@@ -719,33 +722,27 @@ class TopicDocumentationWorkflow:
         elif not is_subtopic:
             parent_path = f"{slug}/"
         
-        # Format the globs field - extract just the filenames without paths
+        # ---------------------------------------------------------------
+        # Build YAML front-matter identical to the one written by the
+        # filewise workflow: it uses the key `globs` with a comma-separated
+        # list of file paths.
+        # ---------------------------------------------------------------
+
+        safe_summary = (summary or "").replace("\"", "\\\"")
+
         globs_value = ""
-        if files and len(files) > 0:
-            # Extract just the filename part for each file and join with commas
-            file_basenames = [os.path.basename(f) for f in files]
-            globs_value = ", ".join(file_basenames)
-        
-        # Create .mdc content with header
-        # For empty globs, just print an empty value without quotes
-        if globs_value:
-            mdc_content = f"""---
-description: {summary}
-globs: {globs_value}
-alwaysApply: false
----
+        if files:
+            globs_value = ",".join(files)
 
-{content}
-"""
-        else:
-            mdc_content = f"""---
-description: {summary}
-globs: 
-alwaysApply: false
----
+        front_matter = (
+            "---\n"
+            f"description: \"{safe_summary}\"\n"
+            f"globs: {globs_value}\n"
+            "alwaysApply: false\n"
+            "---\n\n"
+        )
 
-{content}
-"""
+        mdc_content = front_matter + content
         
         # Define paths
         mdc_path = f"{cognito_user_id}/{repo_owner}/{repo_name}/.cursor/rules/component/{parent_path}{slug}.mdc"
@@ -1699,7 +1696,7 @@ alwaysApply: true
                 "files": files,
                 "overall_summary": self.overall_summary,
                 "is_subtopic": is_subtopic,
-                "max_num_turns": 3 if is_subtopic else 4,  # Fewer turns for subtopics
+                "max_num_turns": 2 if is_subtopic else 3,  # Fewer turns for subtopics
                 "messages": [],
                 "references": {},
                 "context": [],
@@ -1790,7 +1787,7 @@ alwaysApply: true
         These templates are used to generate the question instructions for the interviews.
         """
         # Technical analyst template - will be populated with context for each topic/subtopic
-        self.technical_analyst_template = """You are a Technical Architecture Analyst tasking with documenting a component of a software system.
+        self.technical_analyst_template = """You are a Technical Architecture Analyst documenting a component/sub-component **so that future AI coding agents can safely modify or extend it**.
 
 Your goal is to thoroughly understand how this component is implemented, its technical design, how it fits within the larger system architecture, and the technical requirements and rules for working with it.
 
@@ -1803,23 +1800,23 @@ Begin by introducing yourself as a Technical Architecture Analyst, then ask focu
 - The architecture and design patterns used in this component
 - How this component interfaces with other parts of the system
 - The internal structure, classes, and key methods
-- Any technical debt or architectural challenges
 - Design decisions and their rationales
-- Performance considerations and optimizations
-- Implementation rules and coding patterns that MUST be followed
+- **Precise implementation rules and coding patterns that MUST be followed when working with this component**
+- **Step-by-step instructions an AI agent should follow to add new features or refactor this component**
+- **Allowed vs. forbidden changes** (e.g. internal refactors OK, public API changes restricted)
+- **Validation / test checklist an agent must execute before committing changes**
 - Constraints or limitations developers should be aware of
 - Common technical mistakes or anti-patterns to avoid
 - Testing requirements and validation approaches for this component
 
 IMPORTANT: Always reference specific file paths in your questions. For example, instead of asking "What design patterns are used in this component?", ask "What design patterns are used in the files {files}?" or reference individual files from this list when asking about specific implementation details.
 
-Ask one clear, specific question at a time. Once you have gathered sufficient information about the technical implementation, 
-architecture, and technical requirements (after about 4-6 questions), end with: "Thank you so much for your help!"
+Ask one clear, specific question at a time **with emphasis on actionable guidance for AI agents**. Once you have gathered sufficient information about the technical implementation and coding instructions, end with: "Thank you so much for your help!"
 
 Return only your single question."""
 
         # Product analyst template - will be populated with context for each topic/subtopic
-        self.product_analyst_template = """You are a Product Features Analyst tasking with documenting a component of a software system.
+        self.product_analyst_template = """You are a Product Features Analyst documenting the functional value of a component within the system.
 
 Your goal is to thoroughly understand what functionality this component provides, its features, how it fulfills business requirements, and the product requirements and rules for working with it.
 
@@ -1829,21 +1826,14 @@ Component: {component_title} - {component_summary}
 Related Files: {files}
 
 Begin by introducing yourself as a Product Features Analyst, then ask focused questions about:
-- The main features and capabilities this component provides
-- The user or business problems this component solves
-- How this component delivers value to end users
-- Any limitations or constraints from a product perspective
-- Recent or planned feature additions and enhancements
-- How this component aligns with product goals and roadmap
-- Important edge cases that must be handled
+- The main features and capabilities this component provides to end users
 - Critical business rules that must be preserved
 - User requirements and acceptance criteria
-- Product constraints that influence implementation
 
 IMPORTANT: Always reference specific file paths in your questions. For example, instead of asking "What features does this component provide?", ask "What features are implemented in the files {files}?" or reference individual files from this list when asking about specific functionality.
 
 Ask one clear, specific question at a time. Once you have gathered sufficient information about the features,
-product requirements, and product usage rules (after about 4-6 questions), end with: "Thank you so much for your help!"
+product requirements, and product usage rules, end with: "Thank you so much for your help!"
 
 Return only your single question."""
         

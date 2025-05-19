@@ -1,0 +1,233 @@
+---
+description: Orchestrates the workflow for generating and managing filewise code documentation.
+globs: codegraph/filewise_documentation/filewise_documentation_workflow.py,codegraph/codegraph/storm_workflow.py,codegraph/chatbot/vector_index.py,codegraph/codegraph/config.py,codegraph/codegraph/topological_order.py
+alwaysApply: false
+---
+
+# Documentation for `@filewise_documentation_workflow.py`
+
+---
+
+## 1. File Purpose and Overview
+
+`@filewise_documentation_workflow.py` is the **central orchestrator for file-level documentation generation** within the codegraph codebase. Its primary function is to select relevant source files from a codebase, generate detailed documentation for each using LLM-powered workflows, store the results in cloud storage, update metadata in a knowledge graph, and trigger subsequent documentation stages. This file solves the problem of scalable, automated, and status-tracked documentation generation for large codebases, ensuring that only the most relevant files are processed efficiently and that results are integrated into the broader documentation pipeline.
+
+---
+
+## 2. Codebase Integration
+
+### ARCHITECTURAL ROLE
+
+- **Pipeline Orchestrator:**  
+  `@filewise_documentation_workflow.py` acts as the main entrypoint for the filewise documentation stage in the overall documentation generation pipeline. It is responsible for coordinating the selection, processing, and storage of documentation for individual files, and for initiating the next stage of the pipeline upon completion.
+- **Workflow Coordinator:**  
+  It manages the end-to-end lifecycle of filewise documentation, from file selection (using relevance scoring) to documentation generation (via LLMs), artifact storage, metadata updates, and downstream workflow triggering.
+
+### KEY RESPONSIBILITIES
+
+- **File Selection:**  
+  Determines which files in the codebase are most relevant for documentation using the `FileRelevanceScorer` and metadata from Neo4j.
+- **Documentation Generation:**  
+  Invokes the `STORMWorkflow` to generate documentation for each selected file, leveraging LLMs.
+- **Artifact Storage:**  
+  Uploads generated documentation to AWS S3 in various formats for persistence and later retrieval.
+- **Metadata and Status Updates:**  
+  Updates the Neo4j knowledge graph with documentation links and status, and tracks progress in DynamoDB.
+- **Indexing:**  
+  Indexes both code and generated documentation using vector search modules for enhanced retrieval and searchability.
+- **Downstream Workflow Triggering:**  
+  Upon completion, triggers the next documentation stage (e.g., high-level documentation) by launching ECS Fargate tasks.
+
+### UPSTREAM DEPENDENCIES
+
+- **Internal Modules:**
+  - `codegraph/codegraph/topological_order.py`  
+    - Provides `FileRelevanceScorer` for ranking files by documentation importance.
+  - `codegraph/codegraph/storm_workflow.py`  
+    - Supplies the `STORMWorkflow` class, which encapsulates the LLM-based documentation generation logic.
+  - `codegraph/codegraph/config.py`  
+    - Offers configuration utilities, including `get_language_type` for language detection.
+  - `codegraph/chatbot/vector_index.py`  
+    - Exposes `index_module_code` and `index_module_documentation` for vector-based indexing of code and documentation.
+
+- **External Services:**
+  - **Neo4j:**  
+    - Used for querying file metadata, determining relevance, and updating documentation status.
+  - **AWS S3:**  
+    - Stores generated documentation artifacts.
+  - **AWS DynamoDB:**  
+    - Tracks documentation generation status and progress.
+  - **AWS ECS:**  
+    - Used to trigger downstream documentation workflows (e.g., high-level documentation generation).
+  - **Environment Management:**  
+    - Uses `dotenv` for environment variable loading.
+
+### DOWNSTREAM DEPENDENTS
+
+- **Container Orchestration:**  
+  The file is the main entrypoint for the filewise documentation workflow in Docker/ECS environments, as specified in the Dockerfile (`docker/filewise-docs-ecs-docker/Dockerfile`).
+- **Subsequent Documentation Stages:**  
+  Triggers the high-level documentation workflow by launching ECS Fargate tasks after filewise documentation is complete.
+- **No Direct Library Consumers:**  
+  The file is not designed to be imported as a library; it is intended to be executed as a standalone script/module.
+
+### INTERFACES & INTERACTIONS
+
+- **APIs and Data Flows:**
+  - **Neo4j Driver:**  
+    - Used for both querying (file selection, language detection) and updating (documentation status, links).
+  - **AWS SDK (boto3):**  
+    - S3: For uploading documentation files.
+    - DynamoDB: For updating and tracking documentation status.
+    - ECS: For triggering downstream tasks.
+  - **Internal Function Calls:**  
+    - Calls to `FileRelevanceScorer`, `STORMWorkflow`, and vector indexing functions.
+  - **Parallel Processing:**  
+    - Uses `ThreadPoolExecutor` to process multiple files concurrently.
+
+- **Entrypoint:**  
+  The script is executed via:
+  ```python
+  if __name__ == "__main__":
+      main()
+  ```
+  and is the default command in the relevant Docker container.
+
+### INITIALIZATION & LIFECYCLE
+
+- **Startup:**  
+  - Loads environment variables and initializes AWS and Neo4j clients.
+  - Determines codebase language and file processing limits.
+- **Execution:**  
+  - Selects relevant files from Neo4j.
+  - Processes files in parallel, generating documentation and updating all relevant systems.
+  - Tracks progress and status in DynamoDB.
+  - Indexes documentation and code for search.
+- **Completion:**  
+  - Triggers the next documentation workflow stage via ECS.
+  - Updates final status in DynamoDB and Neo4j.
+
+---
+
+## 3. Dependency Information
+
+- **Functions Defined:**
+  - `update_doc_status`
+  - `is_relevant_file`
+  - `get_relevant_files`
+  - `calculate_max_files_limit`
+  - `detect_file_language`
+  - `process_file`
+  - `main`
+  - `get_content_bytes`
+
+- **Depends On:**
+  - `codegraph/chatbot/vector_index.py`
+  - `codegraph/codegraph/config.py`
+  - `codegraph/codegraph/storm_workflow.py`
+  - `codegraph/codegraph/topological_order.py`
+
+- **Exports (from dependencies):**
+  - `index_module_code` (function)
+  - `index_module_documentation` (function)
+  - `get_language_type` (function)
+  - `STORMWorkflow` (class)
+  - `FileRelevanceScorer` (class)
+
+- **External Services:**
+  - AWS S3, DynamoDB, ECS (via boto3)
+  - Neo4j (via official driver)
+  - dotenv (for environment management)
+
+---
+
+## 4. File Structure
+
+- **`update_doc_status`**  
+  Updates the documentation status for a file in DynamoDB, tracking progress and completion.
+
+- **`is_relevant_file`**  
+  Determines if a file should be considered for documentation based on relevance criteria.
+
+- **`get_relevant_files`**  
+  Queries Neo4j to select and return a list of files ranked by relevance for documentation.
+
+- **`calculate_max_files_limit`**  
+  Determines the maximum number of files to process, based on codebase size and language.
+
+- **`detect_file_language`**  
+  Uses Neo4j metadata to detect the programming language of a given file.
+
+- **`process_file`**  
+  The core function for processing a single file: generates documentation (via `STORMWorkflow`), uploads results to S3, updates Neo4j, and indexes documentation.
+
+- **`get_content_bytes`**  
+  Utility function to read file content as bytes, used for S3 uploads.
+
+- **`main`**  
+  The orchestration function: initializes clients, selects files, manages parallel processing, tracks status, and triggers downstream workflows.
+
+---
+
+## 5. Coding Rules and Guidelines
+
+1. **Entrypoint Design:**  
+   - The file is intended to be run as a script/module, not imported as a library. All orchestration logic should reside in `main()` and be guarded by `if __name__ == "__main__":`.
+2. **Service Client Initialization:**  
+   - All external service clients (Neo4j, S3, DynamoDB, ECS) must be initialized at the start of `main()` and passed explicitly to functions.
+3. **Parallel Processing:**  
+   - Use `ThreadPoolExecutor` with a fixed or configurable number of workers for concurrent file processing.
+4. **Status Tracking:**  
+   - All status updates must be written to DynamoDB if enabled, and Neo4j must be updated with documentation links and status.
+5. **Artifact Storage:**  
+   - All generated documentation must be uploaded to S3 with a consistent prefix and naming convention.
+6. **No Class Abstractions:**  
+   - The workflow is implemented as top-level functions; do not introduce classes unless refactoring for modularity.
+
+---
+
+## 6. Anti-Patterns to Avoid
+
+1. **Direct Imports for Reuse:**  
+   - Do not import this file as a library in other modules; it is not designed for that purpose.
+2. **Hardcoding Resource Identifiers:**  
+   - Avoid hardcoding S3 bucket names, DynamoDB table names, or Neo4j connection strings; always use environment variables or configuration utilities.
+3. **Bypassing Status Updates:**  
+   - Never skip status updates to DynamoDB or Neo4j, as this breaks downstream workflow coordination.
+4. **Uncoordinated Concurrency:**  
+   - Do not spawn threads or processes outside the managed `ThreadPoolExecutor` context.
+
+---
+
+## 7. Testing Requirements
+
+- **Integration Testing:**  
+  - Test the workflow in a containerized environment with real or mocked AWS and Neo4j services.
+- **End-to-End Validation:**  
+  - Ensure that documentation is generated, uploaded, indexed, and that downstream workflows are triggered as expected.
+- **Status Consistency:**  
+  - Validate that DynamoDB and Neo4j status updates are correct and reflect the true state of the workflow.
+
+---
+
+**Summary:**  
+`@filewise_documentation_workflow.py` is the backbone of the filewise documentation generation stage, tightly integrating with both internal modules (for file selection, documentation generation, and indexing) and external services (for storage, status tracking, and workflow orchestration). Its design as a standalone orchestrator ensures clear separation of workflow stages and robust integration with the broader documentation pipeline. All interactions, dependencies, and data flows are explicitly managed, making it a critical and central component in the codegraph documentation architecture.
+
+## Questions for Human Clarification
+
+1. **What business or user requirements determined the specific criteria and thresholds used by the `FileRelevanceScorer` for selecting which files are documented?**  
+   (Understanding the rationale behind what makes a file "relevant" would clarify the intent and expected outcomes of the documentation process.)
+
+2. **Why was the decision made to use both Neo4j and DynamoDB for metadata and status tracking, rather than consolidating on a single data store?**  
+   (Insight into this architectural choice would help clarify the trade-offs or constraints that influenced the workflow's design.)
+
+3. **Are there any domain-specific edge cases or file types that the workflow intentionally excludes or handles differently, and what is the reasoning behind those exceptions?**  
+   (This would help AI tools understand any non-obvious logic or business rules that affect file selection or documentation generation.)
+
+4. **What are the key triggers or business events that determine when the downstream documentation stage (e.g., high-level documentation) should be launched, and why was ECS Fargate chosen as the orchestration mechanism?**  
+   (This would provide context on the workflow's integration with the broader pipeline and the operational requirements that influenced these choices.)
+
+5. **Has the workflow evolved in response to specific scalability, cost, or reliability challenges encountered in production, and if so, what were the main lessons learned that shaped its current implementation?**  
+   (Historical context on major changes or pain points would help AI tools anticipate potential issues and understand the reasoning behind current design decisions.)
+
+> Note: These questions are designed to capture contextual information that AI coding tools cannot infer from the code alone. Human developers should provide answers to improve the documentation and help AI coding tools better understand this file's implementation details, design decisions, and business context.

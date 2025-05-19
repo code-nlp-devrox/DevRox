@@ -1,0 +1,260 @@
+---
+description: "Centralizes configuration, environment management, logging, and deployment infrastructure to ensure secure, consistent, and scalable operation across all product features."
+globs: 
+alwaysApply: false
+---
+
+# Configuration, Environment, and Infrastructure Management Documentation
+
+Centralizes configuration, environment management, logging, and deployment infrastructure to ensure secure, consistent, and scalable operation across all product features.
+
+## Subtopics
+
+- Centralized Configuration and LLM Management
+- Neo4j Data Retrieval Utilities
+- Logging and Observability
+- Environment Variable Management
+- Containerization and Serverless Infrastructure
+
+## Product Requirements: Configuration, Environment, and Infrastructure Management
+
+### 1. Main Purpose
+
+- To provide centralized, consistent, and secure management of application configurations, environment variables, and infrastructure resources across all deployment environments (development, staging, production).
+- To enable rapid, reliable, and repeatable provisioning and modification of infrastructure and environment settings.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Centralized Configuration Management**
+  - Store and manage application settings and secrets securely.
+  - Support for environment-specific overrides (e.g., dev, test, prod).
+- **Infrastructure as Code (IaC)**
+  - Define and provision infrastructure resources (servers, databases, networks) using code (e.g., Terraform, CloudFormation).
+  - Version control for infrastructure definitions.
+- **Environment Provisioning**
+  - Automated setup and teardown of environments.
+  - Support for blue/green and canary deployments.
+- **Audit and Change Tracking**
+  - Log all configuration and infrastructure changes with user attribution.
+  - Rollback capabilities for both configuration and infrastructure.
+- **Access Control**
+  - Role-based access to configuration and infrastructure management features.
+- **Integration**
+  - APIs and CLI tools for integration with CI/CD pipelines and external systems.
+
+---
+
+### 3. Critical Business Rules
+
+- All configuration changes must be logged and auditable.
+- Sensitive data (e.g., secrets, API keys) must be encrypted at rest and in transit.
+- Only authorized users can modify production environment settings or infrastructure.
+- Configuration changes to production must require multi-factor authentication and/or approval workflows.
+- Infrastructure provisioning must follow company-approved templates and standards.
+
+---
+
+### 4. User Requirements and Constraints
+
+- Users must be able to view and edit configurations for environments they have access to.
+- Users should be able to trigger environment provisioning and decommissioning with minimal manual steps.
+- The system must support integration with existing identity providers (e.g., SSO, LDAP).
+- The interface (UI/CLI/API) must provide clear feedback on the status of configuration and infrastructure changes.
+- The solution must be cloud-agnostic or support multiple cloud providers if required by the business.
+
+---
+
+### 5. Important Edge Cases to Handle
+
+- **Partial Failures:** If a configuration or infrastructure update fails partway, the system must roll back to the previous stable state and notify users.
+- **Concurrent Edits:** Prevent or resolve conflicts when multiple users attempt to modify the same configuration or infrastructure resource simultaneously.
+- **Secret Rotation:** Ensure seamless secret rotation without downtime or service disruption.
+- **Environment Drift:** Detect and alert when actual infrastructure diverges from the defined state (drift detection).
+- **Resource Limits:** Handle cases where resource quotas or limits are reached during provisioning.
+- **Rollback Failures:** Provide clear recovery steps if a rollback operation fails.
+
+---## Usage Rules and Guidelines
+
+This section outlines the correct usage, conventions, and best practices for working with the **Configuration, Environment, and Infrastructure Management** component in the codebase. Adhering to these guidelines ensures consistency, maintainability, and reliability across environments.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Centralize Configuration:**  
+  Always load configuration values from the designated configuration files or environment variable management modules. Avoid hardcoding values directly in the code.
+- **Environment Awareness:**  
+  Use environment-specific configuration files (e.g., `config.development.json`, `config.production.json`) and ensure the application loads the correct file based on the current environment.
+- **Immutable Configuration:**  
+  Treat configuration objects as immutable after initialization to prevent accidental runtime changes.
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Naming Conventions:**  
+  - Use uppercase with underscores for environment variables (e.g., `DATABASE_URL`).
+  - Use camelCase or snake_case for configuration keys, depending on the language's conventions.
+- **File Structure:**  
+  - Store all configuration files in a dedicated `/config` or `/env` directory at the project root.
+  - Separate secrets (API keys, passwords) from general configuration; use a `.env` file or a secrets manager.
+- **Access Patterns:**  
+  - Access configuration through a single, centralized module or service.
+  - Avoid accessing `process.env` or similar global objects directly throughout the codebase.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Hardcoding Values:**  
+  Never hardcode environment-specific values or secrets in the source code.
+- **Duplicated Configuration:**  
+  Avoid duplicating configuration keys or values across multiple files or modules.
+- **Direct Mutation:**  
+  Do not mutate configuration objects after initialization.
+- **Ignoring Environment Differences:**  
+  Failing to account for differences between development, staging, and production environments can lead to unexpected behavior.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Additive Changes:**  
+  When adding new configuration options, ensure they are optional by default and provide sensible fallbacks.
+- **Documentation:**  
+  Document all configuration options and their expected values in a `README` or dedicated configuration documentation.
+- **Validation:**  
+  Implement schema validation (e.g., using `Joi`, `pydantic`, or similar) to catch misconfigurations early.
+- **Version Control:**  
+  Do not commit sensitive configuration files (like `.env`) to version control. Use `.gitignore` to exclude them.
+- **Testing:**  
+  Test configuration changes in a staging environment before deploying to production.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Sensitive Data Handling:**  
+  All secrets must be managed securely (e.g., environment variables, secret managers) and never exposed in logs or error messages.
+- **Environment Variable Limits:**  
+  Be aware of platform-specific limits on environment variable size and count.
+- **Reloading Configuration:**  
+  Most configuration is loaded at startup; dynamic reloading at runtime is not supported unless explicitly implemented.
+- **Cross-Environment Consistency:**  
+  Ensure that all required configuration keys are present in every environment to prevent runtime errors.
+
+---
+
+By following these rules and guidelines, developers can ensure robust, secure, and maintainable configuration, environment, and infrastructure management throughout the codebase.# Functional Requirements & Features: Configuration, Environment, and Infrastructure Management
+
+This section defines the functional requirements and product features for the Configuration, Environment, and Infrastructure Management component, as implemented in `codegraph/codegraph/config.py` and related modules. These requirements are optimized for AI coding agents and must be preserved in any code modifications.
+
+---
+
+## 1. Core Functionality
+
+### 1.1 Centralized Configuration Management
+- Load all environment variables and credentials (API keys, URIs, etc.) at import time using `python-dotenv` and `os.getenv`.
+- Expose configuration values as module-level constants for downstream use.
+- Forbid direct access to `os.environ` outside this module.
+
+### 1.2 Secure Credential Handling
+- All sensitive credentials (e.g., database passwords, API keys) must be loaded from environment variables.
+- No secrets or credentials may be hardcoded in the codebase.
+
+### 1.3 LLM Provider Abstraction and Instantiation
+- Provide unified, provider-agnostic factory functions for instantiating LLM clients (Anthropic, OpenAI, Google Gemini).
+- Support provider-specific configuration (model selection, temperature, max tokens, API keys).
+- Expose both generic (`get_llm`, `get_provider_llm`) and provider-specific (`get_claude_llm`, `get_openai_llm`, `get_gemini_llm`) factory functions.
+- Support small/large model selection for cost/performance optimization.
+
+### 1.4 Schema and Language Detection
+- Detect codebase language and schema by querying the Neo4j knowledge graph.
+- Use fallback logic based on relationship types if language property is unavailable.
+- Cache schema detection results to avoid repeated expensive queries.
+- Expose canonical schema definitions for Python and JS/TS.
+
+### 1.5 Utility Functions
+- Provide safe attribute access for LLM objects (`get_llm_attribute`).
+- Provide model name retrieval that abstracts over provider-specific differences (`get_model_name`).
+
+### 1.6 Logging and Observability
+- Provide a standardized logger instance (`logger`) for the platform.
+- Configure log level via the `LOG_LEVEL` environment variable, defaulting to `INFO`.
+- Ensure consistent log formatting and single logger instance across all modules.
+
+---
+
+## 2. User Problems Solved
+
+- **Security:** Prevents accidental exposure or misuse of secrets by centralizing credential access.
+- **Consistency:** Ensures all components use the same configuration and logging standards.
+- **Maintainability:** Decouples downstream code from provider-specific and environment-specific details.
+- **Operational Flexibility:** Supports secret rotation, multi-environment deployment, and dynamic log level adjustment.
+- **Performance:** Reduces redundant queries and computations via result caching.
+- **Auditability:** Centralizes configuration and credential access for easier auditing and compliance.
+
+---
+
+## 3. Acceptance Criteria
+
+1. **Environment Variable Loading**
+   - All configuration values and credentials must be loaded from environment variables at import time.
+   - No direct `os.environ` access is permitted outside `config.py`.
+
+2. **Credential Exposure**
+   - All credentials must be exposed as module-level constants only after being loaded and validated.
+   - No secrets may be hardcoded.
+
+3. **LLM Instantiation**
+   - All LLM instantiation must occur via factory functions in `config.py`.
+   - Factory functions must support provider selection, model selection (small/large), and parameter overrides (temperature, max tokens).
+   - Downstream code must not instantiate LLMs directly.
+
+4. **Schema and Language Detection**
+   - Schema detection must query Neo4j for the repository language or use relationship-based fallback logic.
+   - Results must be cached to avoid repeated queries.
+   - Canonical schema strings must be exposed for both Python and JS/TS.
+
+5. **Utility Functions**
+   - Attribute access and model name retrieval must work for all supported LLM providers.
+
+6. **Logging**
+   - The logger must be named `"codegraph"` and configured via the `LOG_LEVEL` environment variable.
+   - Log messages must include timestamp, log level, logger name, and message.
+   - Only a single logger instance and handler may be used to avoid duplicate logs.
+
+7. **Security**
+   - No secrets or credentials may be present in code or logs.
+   - All sensitive data must be externalized and loaded securely.
+
+8. **Downstream Usage**
+   - Downstream modules must import only the required functions/constants from `config.py` and `logger.py`.
+   - No direct instantiation or configuration outside these modules is permitted.
+
+---
+
+## 4. Feature Dependencies
+
+- **Neo4j Database:** Required for schema and language detection.
+- **Environment Variables:** All configuration and credentials depend on correct environment variable setup.
+- **python-dotenv:** Used for loading `.env` files at import time.
+- **LLM Provider SDKs:** Anthropic, OpenAI, and Google Gemini SDKs must be available for LLM instantiation.
+- **Logging Library:** Python’s built-in `logging` module is required for standardized logging.
+
+---
+
+## 5. Edge Cases
+
+- **Missing Environment Variables:** If a required environment variable is missing, the system must raise a clear, actionable error.
+- **Invalid Provider Name:** If an unsupported LLM provider is specified, the factory function must raise a `ValueError`.
+- **Schema Detection Fallback:** If both language property and relationship-based detection fail, a default schema or a clear error must be provided.
+- **Credential Rotation:** The system must support reloading credentials without requiring code changes or redeployment.
+- **Multiple Imports:** Importing the logger or configuration in multiple modules must not result in duplicate log entries or re-initialization.
+- **Unsupported LLM Attributes:** Utility functions must handle missing or provider-specific attributes gracefully, returning defaults or raising informative errors.
+
+---
+
+**Note:** All requirements above are mandatory for any implementation or modification of the configuration, environment, and infrastructure management components. Any changes must preserve these functional guarantees to ensure platform security, consistency, and maintainability.

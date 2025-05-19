@@ -1,0 +1,204 @@
+---
+description: Manages the workflow logic for processing and handling documentation tasks in the codegraph project.
+globs: codegraph/hi_docs/hi_docs_workflow.py,codegraph/hi_docs/workflow_nodes.py,codegraph/hi_docs/types.py,codegraph/codegraph/config.py,codegraph/hi_docs/clustering_nodes.py
+alwaysApply: false
+---
+
+# Documentation for `@hi_docs_workflow.py`
+
+---
+
+## 1. File Purpose and Overview
+
+`@hi_docs_workflow.py` serves as the central orchestrator for the high-level, automated documentation generation workflow in the codebase. Its primary function is to coordinate a sequence of modular processing steps—such as code loading, clustering, summarization, and storage—by modeling them as a directed workflow graph. This file solves the problem of managing complex, multi-stage documentation generation, integrating external services (LLMs, AWS, Neo4j) and ensuring resource monitoring, status tracking, and extensibility for downstream documentation tasks.
+
+---
+
+## 2. Codebase Integration
+
+### ARCHITECTURAL ROLE
+
+`@hi_docs_workflow.py` is the **core workflow engine** for the documentation generation subsystem. It encapsulates the end-to-end process of transforming raw code repositories into structured, multi-level documentation artifacts. Architecturally, it acts as the glue between code analysis, summarization, storage, and asynchronous topic-wise documentation generation, ensuring that each stage is executed in the correct order and with appropriate resource management.
+
+### KEY RESPONSIBILITIES
+
+- **Workflow Orchestration:** Constructs and executes a directed graph of processing nodes, each representing a discrete documentation generation step.
+- **Resource Management:** Monitors memory usage at each workflow node, invoking garbage collection as needed.
+- **Status Tracking:** Updates documentation generation status in AWS DynamoDB for user/repository tracking.
+- **External Service Integration:** Manages connections to LLM providers, Neo4j (for code graph data), AWS S3 (for storage), and AWS Fargate (for asynchronous tasks).
+- **Extensibility:** Triggers additional topic-wise documentation workflows after the main process completes.
+
+### UPSTREAM DEPENDENCIES
+
+`@hi_docs_workflow.py` depends on several internal and external modules:
+
+- **Internal Modules:**
+  - `codegraph/codegraph/config.py`: Provides configuration utilities and environment variable access.
+  - `codegraph/hi_docs/clustering_nodes.py`: Supplies clustering and summarization node functions.
+  - `codegraph/hi_docs/types.py`: Defines the `DocumentationState` class and related types for workflow state management.
+  - `codegraph/hi_docs/workflow_nodes.py`: Contains node functions for repository loading, module extraction, relationship generation, markdown enhancement, and storage.
+
+- **External Services:**
+  - **LLM Providers:** Accessed via `get_provider_llm` for both small and large language model tasks.
+  - **Neo4j:** Used for code graph analysis and relationship extraction.
+  - **AWS DynamoDB:** For status updates keyed by user/repository.
+  - **AWS S3:** For storing generated documentation artifacts.
+  - **AWS Fargate:** For launching asynchronous topic-wise documentation tasks.
+  - **Environment Variables:** Used extensively for configuration (e.g., LLM provider, AWS credentials, Neo4j connection, language info).
+
+### DOWNSTREAM DEPENDENTS
+
+The following modules and files depend on `@hi_docs_workflow.py`:
+
+- **Integration and Testing:**
+  - `codegraph/hi_docs/test_integration.py`
+  - `codegraph/hi_docs/test_memory_usage.py`
+  - `codegraph/hi_docs/test_workflow.py`
+
+These files use the `DocumentationWorkflow` class and exported functions to test the workflow’s correctness, resource usage, and integration with external services.
+
+### INTERFACES & INTERACTIONS
+
+- **Workflow Graph API:** The main interface is the `DocumentationWorkflow` class, which exposes methods for initialization (`__init__`), execution (`run`), and cleanup (`close`).
+- **Node Functions:** Each workflow step is a node function (e.g., `load_repository_info`, `generate_topological_clusters`) imported from other modules and wrapped with the `memory_monitored` decorator.
+- **State Passing:** The workflow passes a mutable `DocumentationState` object through each node, accumulating results and context.
+- **Status Updates:** The `update_doc_status` function is called to update DynamoDB with the current workflow status.
+- **Asynchronous Task Triggering:** After the main workflow, `_trigger_topicwise_documentation` launches a Fargate task for further documentation generation.
+- **Resource Monitoring:** The `memory_monitored` decorator and `log_memory_usage` function are used to track and log memory usage at each node.
+
+### INITIALIZATION & LIFECYCLE
+
+- **Initialization:** When a documentation generation request is received, an instance of `DocumentationWorkflow` is created. This sets up LLMs, loads configuration, and builds the workflow graph.
+- **Execution:** The `run` method is called, which executes the workflow graph from start to finish, updating status and handling errors.
+- **Post-Processing:** Upon successful completion, the workflow triggers a Fargate task for topic-wise documentation.
+- **Cleanup:** The `close` method is called to perform garbage collection and resource cleanup.
+
+---
+
+## 3. Dependency Information
+
+**Classes:**
+- `DocumentationWorkflow`: Main orchestrator class for the documentation workflow.
+
+**Functions:**
+- `log_memory_usage`: Logs current process memory usage.
+- `memory_monitored`: Decorator for memory monitoring around node functions.
+- `update_doc_status`: Updates documentation status in DynamoDB.
+- `load_language_info`: Loads language configuration from environment variables.
+- `wrapper`: Internal function used by the decorator.
+
+**Depends on:**
+- `codegraph/codegraph/config.py`
+- `codegraph/hi_docs/clustering_nodes.py`
+- `codegraph/hi_docs/types.py`
+- `codegraph/hi_docs/workflow_nodes.py`
+
+**Depended on by:**
+- `codegraph/hi_docs/test_integration.py`
+- `codegraph/hi_docs/test_memory_usage.py`
+- `codegraph/hi_docs/test_workflow.py`
+
+**Exports:**
+- `get_provider_llm`
+- `generate_topological_clusters`
+- `summarize_code_clusters`
+- `DocumentationState`
+- `load_repository_info`
+- `load_modules`
+- `generate_final_summary`
+- `generate_component_relationships`
+- `enhance_markdown_with_relationships`
+- `store_summary`
+- `upload_summary_to_s3`
+
+---
+
+## 4. File Structure
+
+- **Class:**
+  - `DocumentationWorkflow`
+    - Orchestrates the entire documentation workflow, manages LLMs, builds and executes the workflow graph, handles status updates, and triggers downstream tasks.
+
+- **Functions:**
+  - `log_memory_usage(label="Current")`
+    - Logs the current memory usage of the process, used for resource monitoring.
+  - `memory_monitored(func)`
+    - Decorator that wraps node functions to log memory usage before and after execution and trigger garbage collection.
+  - `update_doc_status(cognito_user_id, status)`
+    - Updates the documentation generation status in DynamoDB for a given user.
+  - `load_language_info()`
+    - Loads programming language metadata from environment variables.
+  - `wrapper`
+    - Internal function used by the `memory_monitored` decorator.
+
+- **Workflow Node Functions (imported and wrapped):**
+  - `load_repository_info`
+  - `load_modules`
+  - `generate_topological_clusters`
+  - `summarize_code_clusters`
+  - `generate_final_summary`
+  - `generate_component_relationships`
+  - `enhance_markdown_with_relationships`
+  - `store_summary`
+  - `upload_summary_to_s3`
+
+---
+
+## 5. Coding Rules and Guidelines
+
+1. **Workflow Node Wrapping:**  
+   All workflow node functions must be wrapped with the `memory_monitored` decorator to ensure consistent resource monitoring and garbage collection.
+
+2. **State Passing:**  
+   The workflow state must be passed as a mutable object (`DocumentationState`) through all nodes to accumulate results and context.
+
+3. **Environment-Driven Configuration:**  
+   All configuration (LLM provider, AWS credentials, Neo4j connection, language info) must be sourced from environment variables for consistency and deployment flexibility.
+
+4. **Explicit Graph Construction:**  
+   The workflow graph must be constructed explicitly by adding nodes and edges in the `_build_graph` method, ensuring clear execution order and dependencies.
+
+---
+
+## 6. Anti-Patterns to Avoid
+
+1. **Direct Node Invocation:**  
+   Do not call workflow node functions directly outside the graph execution context; always use the workflow graph to ensure resource monitoring and state consistency.
+
+2. **Hardcoding Configuration:**  
+   Avoid hardcoding any configuration values (e.g., LLM provider names, AWS resource IDs); always use environment variables.
+
+3. **Bypassing Status Updates:**  
+   Do not update documentation status outside the provided `update_doc_status` function to ensure all status changes are tracked in DynamoDB.
+
+---
+
+## 7. Testing Requirements
+
+- Integration tests must use the `DocumentationWorkflow` class to simulate end-to-end runs, including status updates and resource monitoring.
+- Tests should mock external services (AWS, Neo4j, LLMs) to ensure deterministic and isolated test runs.
+- Memory usage and resource cleanup should be verified in test cases using the `test_memory_usage.py` module.
+
+---
+
+**Summary:**  
+`@hi_docs_workflow.py` is the architectural backbone of the documentation generation system, integrating code analysis, summarization, and storage through a modular, resource-monitored workflow graph. It is tightly coupled with both internal processing nodes and external services, providing a robust, extensible, and observable foundation for automated documentation generation. All interactions, configuration, and resource management are centralized in this file, making it a critical integration point for the codebase.
+
+## Questions for Human Clarification
+
+1. **What business or user requirements determined the specific sequence and granularity of workflow nodes in the documentation generation process?**  
+   (For example, why are certain steps—like clustering or relationship extraction—modeled as discrete nodes, and are there domain-specific reasons for their ordering or separation?)
+
+2. **What are the key failure scenarios or edge cases that this workflow is designed to handle, especially regarding integration with external services (LLMs, Neo4j, AWS)?**  
+   (Are there historical incidents or business constraints that shaped how error handling, retries, or fallbacks are implemented in this file?)
+
+3. **Why was AWS Fargate chosen for launching asynchronous topic-wise documentation tasks, as opposed to other AWS services or orchestration methods?**  
+   (Is this decision based on scalability, cost, prior experience, or specific technical requirements unique to your documentation workflow?)
+
+4. **What are the primary business or user-facing goals that drove the decision to track documentation generation status in DynamoDB, and how is this information consumed downstream?**  
+   (Is this status information used for user notifications, analytics, compliance, or other operational needs?)
+
+5. **Are there any domain-specific constraints or historical reasons for the way resource management (e.g., memory monitoring and garbage collection) is implemented at each workflow node?**  
+   (For instance, were there past issues with resource exhaustion, or is this driven by the scale/complexity of typical repositories processed?)
+
+> Note: These questions are designed to capture contextual information that AI coding tools cannot infer from the code alone. Human developers should provide answers to improve the documentation and help AI coding tools better understand this file's implementation details, design decisions, and business context.

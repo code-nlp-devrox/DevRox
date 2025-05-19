@@ -1,0 +1,280 @@
+---
+description: "Translates user queries into Cypher, executes them against the knowledge graph, and formats results for downstream consumption."
+globs: 
+alwaysApply: false
+---
+
+# Natural Language to Cypher Query Translation Documentation
+
+Translates user queries into Cypher, executes them against the knowledge graph, and formats results for downstream consumption.
+
+## Topic Hierarchy
+
+This is a subtopic of **Intelligent Codebase Search and Q&A Chatbot**.
+
+## Product Requirements: Natural Language to Cypher Query Translation
+
+### 1. Main Purpose
+
+- Enable users to input queries in natural language and receive accurate, executable Cypher queries for querying graph databases (e.g., Neo4j).
+- Lower the technical barrier for non-technical users to interact with graph data.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Natural Language Parsing:**  
+  Accurately interpret user intent from plain English (or supported languages).
+- **Cypher Query Generation:**  
+  Translate parsed intent into syntactically correct and optimized Cypher queries.
+- **Schema Awareness:**  
+  Leverage the underlying graph schema (nodes, relationships, properties) to generate valid queries.
+- **Ambiguity Resolution:**  
+  Prompt users for clarification when queries are ambiguous or incomplete.
+- **Error Handling:**  
+  Detect and report invalid or unsupported queries gracefully.
+- **Query Preview:**  
+  Display the generated Cypher query for user review and confirmation before execution.
+- **Support for Query Types:**  
+  Handle a range of query types, including read (MATCH), write (CREATE, MERGE), update (SET), and delete operations.
+
+---
+
+### 3. Critical Business Rules
+
+- **Data Security:**  
+  Prevent generation of queries that could expose sensitive data or perform unauthorized modifications.
+- **Schema Compliance:**  
+  Only generate queries that conform to the current database schema and access permissions.
+- **Performance Constraints:**  
+  Avoid generating queries that could cause excessive load or long-running operations.
+- **Auditability:**  
+  Log all generated queries and user inputs for compliance and troubleshooting.
+
+---
+
+### 4. User Requirements and Constraints
+
+- **User Roles:**  
+  Respect user permissions; restrict query generation based on user roles (e.g., read-only users cannot generate write queries).
+- **Input Language:**  
+  Support for English (with potential for future multilingual support).
+- **Interface:**  
+  Provide a simple, intuitive interface for entering natural language queries and viewing results.
+- **Feedback Loop:**  
+  Allow users to provide feedback on translation accuracy and suggest corrections.
+- **Response Time:**  
+  Generate and display Cypher queries within 2 seconds for typical queries.
+
+---
+
+### 5. Important Edge Cases
+
+- **Ambiguous Queries:**  
+  E.g., "Show me connections"—clarify what type of connections or between which entities.
+- **Unsupported Operations:**  
+  E.g., requests for graph algorithms or features not supported by Cypher.
+- **Complex Nested Queries:**  
+  E.g., multi-hop relationships or subqueries; ensure correct translation or prompt for simplification.
+- **Schema Changes:**  
+  Handle cases where the schema has changed since the last translation (e.g., new node types).
+- **Incomplete Information:**  
+  E.g., missing entity names or properties; prompt user for additional details.
+- **Reserved Words and Special Characters:**  
+  Properly escape or handle Cypher reserved words and unusual characters in user input.
+
+---## Usage Rules and Guidelines
+
+This section outlines the correct usage, conventions, and best practices for working with the **Natural Language to Cypher Query Translation** component. Follow these guidelines to ensure reliability, maintainability, and security when integrating or extending this functionality.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Initialization:**  
+  Always instantiate the translation component using the provided factory or constructor methods. Avoid direct instantiation if a singleton or dependency injection pattern is used.
+- **Input Handling:**  
+  Pass user input as plain text strings. Sanitize and validate input to prevent injection attacks.
+- **Output Consumption:**  
+  Use the returned Cypher query only with trusted Neo4j database connections. Log queries for debugging, but avoid logging sensitive user data.
+
+**Example:**
+```python
+translator = NL2CypherTranslator()
+cypher_query = translator.translate("Find all users who joined in 2023")
+results = neo4j_session.run(cypher_query)
+```
+
+---
+
+### 2. Patterns and Conventions
+
+- **Naming:**  
+  Use clear, descriptive variable and function names (e.g., `translate_nl_to_cypher`).
+- **Error Handling:**  
+  Always handle exceptions raised during translation (e.g., `TranslationError`).
+- **Separation of Concerns:**  
+  Keep translation logic separate from database execution logic.
+- **Testing:**  
+  Write unit tests for both typical and edge-case natural language inputs.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Direct Query Execution:**  
+  **Do not** execute generated Cypher queries without validation, especially if user input is involved.
+- **Overly Broad Input:**  
+  Avoid passing ambiguous or unsupported natural language queries; the component may generate incorrect or unsafe Cypher.
+- **Ignoring Errors:**  
+  Failing to handle translation errors can lead to application crashes or silent failures.
+- **Hardcoding Patterns:**  
+  Avoid hardcoding translation rules outside the component; always use the provided extension mechanisms.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Modular Extensions:**  
+  Add new translation patterns or rules via the designated extension points (e.g., plugin interfaces or configuration files).
+- **Comprehensive Testing:**  
+  Add tests for new language patterns and ensure backward compatibility.
+- **Documentation:**  
+  Document any new translation rules or supported query types.
+- **Code Review:**  
+  Submit changes for peer review, focusing on security and correctness.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Supported Language Scope:**  
+  The component may only support a subset of English and specific query types (e.g., simple SELECTs, basic WHERE clauses).
+- **Ambiguity Handling:**  
+  Ambiguous or complex natural language may not translate correctly; manual review may be required.
+- **Security:**  
+  Generated Cypher queries should be reviewed for potential injection vulnerabilities.
+- **Performance:**  
+  Large or complex inputs may impact translation speed; consider input length limits.
+- **Dependency Management:**  
+  Ensure all required NLP and Neo4j libraries are installed and compatible with the component.
+
+---
+
+**Note:**  
+For further details or to request support for additional query types, refer to the component’s main documentation or contact the maintainers.# Functional Requirements & Features: Natural Language to Cypher Query Translation
+
+This section defines the functional requirements and product features for the "Natural Language to Cypher Query Translation" component, as implemented in `codegraph/codegraph/text_to_cypher.py`. These requirements are intended for AI coding agents and tools to ensure preservation of core functionality during code modification.
+
+---
+
+## 1. Core Functionality
+
+### 1.1. Input Handling and Validation
+- Accepts user input as a natural language string query.
+- Validates input using a strict schema (Pydantic model: `TextToCypherInput`), ensuring the presence and type correctness of the query field.
+
+### 1.2. LLM-Driven Query Translation
+- Translates validated natural language queries into Cypher queries using a language model (LLM).
+- Utilizes prompt engineering with explicit schema context and instructions to guide the LLM.
+- Ensures generated Cypher queries:
+  - Target relevant code snippets and files.
+  - Include relationships such as `CONTAINS`, `DEPENDS_ON`, and `REEXPORTS`.
+  - Always return code content and file paths.
+  - Contain a `LIMIT` clause (default: `LIMIT 15` if not present).
+
+### 1.3. Query Execution and Result Formatting
+- Executes the generated Cypher query against a Neo4j code knowledge graph.
+- Formats results to include:
+  - The Cypher query used.
+  - Relevant file paths.
+  - Extracted code snippets.
+- Applies output size limits (token/character-based) to ensure concise responses.
+- Handles and truncates error messages for user-friendly output.
+
+### 1.4. Caching and Efficiency
+- Implements LRU caching for repeated natural language queries to avoid redundant LLM invocations.
+
+### 1.5. Tool and API Integration
+- Exposes the translation and execution pipeline as a tool (`@tool` decorator) for integration with agent frameworks or APIs.
+- Returns results as an `AIMessage` object for downstream consumption.
+
+### 1.6. Resource Management
+- Provides a method to cleanly close the Neo4j database connection.
+
+---
+
+## 2. User Problems Solved
+
+- **Bridging the Language Gap:** Enables users to query a code knowledge graph using natural language, removing the need to learn Cypher.
+- **Schema Awareness:** Ensures queries are contextually relevant to the underlying codebase structure.
+- **Efficient Exploration:** Returns concise, relevant code snippets and file paths, facilitating rapid codebase understanding.
+- **Error Transparency:** Provides clear, actionable error messages and handles large outputs gracefully.
+- **Performance:** Reduces latency for repeated queries via caching.
+
+---
+
+## 3. Acceptance Criteria
+
+1. **Input Validation**
+   - Rejects or returns an error for any input not conforming to the `TextToCypherInput` schema.
+   - Only processes queries of type `str`.
+
+2. **Cypher Query Generation**
+   - Generated Cypher queries must:
+     - Reference code snippets and file paths.
+     - Include at least one of the relationships: `CONTAINS`, `DEPENDS_ON`, `REEXPORTS`.
+     - Contain a `LIMIT` clause (default to `LIMIT 15` if missing).
+     - Return only the Cypher query string (no explanations or extraneous text).
+
+3. **Query Execution**
+   - Executes the Cypher query against the Neo4j database.
+   - Returns results containing:
+     - The Cypher query.
+     - A list of relevant file paths.
+     - Associated code snippets.
+   - Applies a maximum output size (e.g., 10,000 tokens or equivalent character count).
+   - Truncates and annotates results if output exceeds the limit.
+
+4. **Error Handling**
+   - Returns user-friendly error messages for:
+     - Invalid input.
+     - Query generation failures.
+     - Query execution errors (with truncation if necessary).
+
+5. **Caching**
+   - Repeated identical natural language queries must return cached Cypher queries (up to cache size limit).
+
+6. **Tool Interface**
+   - The main entry point (`text_to_cypher`) must be decorated as a tool and accept/return the correct data types.
+
+7. **Resource Management**
+   - The Neo4j connection must be closed cleanly when requested.
+
+---
+
+## 4. Feature Dependencies
+
+- **LLM Provider:** Requires access to both "small" and "large" LLMs for translation tasks.
+- **Neo4j Database:** Requires a live connection to a Neo4j instance with the code knowledge graph schema.
+- **Environment Variables:** Database credentials and configuration are loaded from environment variables.
+- **Pydantic & Dataclasses:** For input validation and result encapsulation.
+- **Caching Layer:** LRU cache for query translation.
+- **Tooling Framework:** Integration with agent or API frameworks via the `@tool` decorator.
+
+---
+
+## 5. Edge Cases
+
+- **Missing or Malformed Input:** Input that is not a string or missing the `query` field must be rejected with a clear error.
+- **LLM Output Without LIMIT Clause:** If the LLM-generated Cypher query omits a `LIMIT`, the system must append `LIMIT 15`.
+- **Excessively Large Results:** If the query result exceeds the maximum allowed output size, the response must be truncated and clearly annotated.
+- **Database Connection Failure:** If the Neo4j connection cannot be established or is lost, return a clear error message.
+- **LLM Failure or Timeout:** If the LLM fails to generate a query or times out, return a user-friendly error.
+- **Repeated Queries:** Identical queries within the cache window must return the cached Cypher query, not trigger a new LLM call.
+- **Schema Changes:** If the underlying code graph schema changes, ensure prompt engineering and translation logic remain accurate (may require schema refresh).
+- **Non-ASCII or Special Characters:** Input queries or code snippets containing special characters must be handled gracefully.
+
+---
+
+**Note:** All requirements above must be preserved and validated by AI coding tools when modifying or refactoring the `text_to_cypher.py` component.

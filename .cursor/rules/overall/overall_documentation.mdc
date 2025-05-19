@@ -1,0 +1,479 @@
+---
+description: High-level documentation for the codebase
+globs: 
+alwaysApply: true
+---
+
+## Documentation Resources Guide
+
+This codebase has documentation at multiple levels. You should proactively use this documentation whenever working with code in this repository:
+
+### File-Level Documentation
+Whenever working with or explaining specific files, ALWAYS check the file documentation at:
+`.cursor/rules/module/{file_path}.mdc`
+
+Use this documentation for:
+- Understanding any file you're modifying or explaining
+- Implementing changes to existing files
+- Creating new files that interact with existing ones
+- Answering questions about implementation details
+- Checking code patterns and conventions
+
+### Component-Level Documentation
+Whenever working with features or functional areas, ALWAYS check the component documentation at:
+`.cursor/rules/component/{topic_name}/{subtopic_name}.mdc`
+
+Use this documentation for:
+- Understanding how components work together
+- Implementing features that span multiple files
+- Ensuring architectural consistency
+- Preserving existing patterns and requirements
+- Answering questions about functionality or features
+
+Do not wait for users to specifically ask about documentation. Proactively use these resources for ANY task involving code in this repository to ensure accurate and consistent responses.
+
+### Component Relationships
+Refer to the Component Relationships section in this documentation to understand how different parts of the codebase interact with each other. This textual representation shows dependencies, data flow, and functional relationships between components.
+
+### Documentation Maintenance
+When you make significant changes to code, you MUST suggest updating the corresponding documentation:
+
+1. If you modify a file's purpose, structure, or API, suggest updates to its file-level documentation
+2. If you change component behavior, architecture, or interactions, suggest updates to component-level documentation
+3. When suggesting documentation updates, identify:
+   - Which documentation file needs updating
+   - What specific sections need to be changed
+   - What information should be added or modified
+
+Keeping documentation synchronized with code is critical for maintaining long-term code quality and developer understanding.
+
+---
+
+
+# DevRox – High-Level Overview
+
+DevRox is an automated, multi-stage documentation and codebase analysis platform designed to generate, organize, and serve high-quality documentation for large, complex codebases. By leveraging advanced code analysis, semantic clustering, and LLM-powered summarization, DevRox delivers file-level, topic-level, and high-level documentation, all tightly integrated with a knowledge graph and intelligent search/chatbot capabilities. Its modular, cloud-native architecture ensures scalability, maintainability, and seamless onboarding for both developers and end-users.
+
+---
+
+## System Architecture
+
+DevRox is architected as a layered, service-oriented system, with clear separation between presentation, orchestration, analysis, and data layers. The platform is composed of several major components, each responsible for a distinct aspect of the documentation and code understanding workflow. These components interact via well-defined APIs, shared state objects, and cloud-based storage/services.
+
+**Layered Overview:**
+- **Presentation Layer:** Chatbot UI, CLI tools, and documentation browsers.
+- **Service/Orchestration Layer:** Workflow orchestrators for documentation generation, topic clustering, and search.
+- **Analysis/Processing Layer:** LLM-powered summarization, code analysis, semantic indexing, and clustering.
+- **Data Layer:** Neo4j knowledge graph, AWS S3 for documentation artifacts, Pinecone for vector embeddings, DynamoDB for status tracking, and environment/configuration management.
+
+**Component Mapping:**
+1. **Automated Documentation Generation** – `codegraph/filewise_documentation/`, `codegraph/hi_docs/`
+2. **Knowledge Graph Generation** – `codegraph/kg_gen_workflow/github_kg/`
+3. **Intelligent Codebase Search & Chatbot** – `codegraph/chatbot/`
+4. **Semantic Indexing & Clustering** – `codegraph/codegraph/topological_order.py`, `codegraph/chatbot/vector_index.py`
+5. **Configuration & Environment Management** – `codegraph/codegraph/config.py`, `.env`
+6. **Workflow Reliability & Resource Management** – `codegraph/hi_docs/hi_docs_workflow.py`, `codegraph/hi_docs/test_memory_usage.py`
+7. **Containerization & Serverless Infrastructure** – `docker/`, `lambda-layer-project/`
+8. **Logging & Observability** – `codegraph/codegraph/utils/logger.py`
+
+### High-Level Architecture Diagram
+
+```mermaid
+graph TD
+  UI[User Interface / Chatbot / CLI]
+  Chatbot[Chatbot & Search Orchestration]
+  DocGen[Documentation Generation Workflows]
+  KG[Knowledge Graph Generation]
+  Clustering[Semantic Indexing & Clustering]
+  Config[Configuration & Env Management]
+  Data[Data Layer: Neo4j, S3, Pinecone, DynamoDB]
+  Infra[Containerization & Serverless Infra]
+  Logging[Logging & Observability]
+
+  UI --> Chatbot
+  UI --> DocGen
+  Chatbot --> Clustering
+  Chatbot --> KG
+  Chatbot --> Data
+  DocGen --> Clustering
+  DocGen --> KG
+  DocGen --> Data
+  KG --> Data
+  Clustering --> Data
+  Config --> DocGen
+  Config --> Chatbot
+  Config --> KG
+  Config --> Clustering
+  Infra --> DocGen
+  Infra --> Chatbot
+  Logging --> DocGen
+  Logging --> Chatbot
+  Logging --> KG
+  Logging --> Clustering
+```
+
+---
+
+## Codebase Navigation Guide
+
+**Repository Layout:**
+- `codegraph/` – Main application code (analysis, documentation, workflows, chatbot, config)
+  - `filewise_documentation/` – File-level documentation orchestrators
+  - `hi_docs/` – High-level and topic-wise documentation workflows, helpers, and tests
+  - `kg_gen_workflow/github_kg/` – Knowledge graph generation for Python and JS/TS
+  - `chatbot/` – Chatbot logic, search engines, vector indexing, and Lambda integration
+  - `codegraph/` (subfolder) – Core analysis, config, and utility modules
+- `docker/` – Dockerfiles for containerized workflows
+- `lambda-layer-project/` – Dockerfile and requirements for AWS Lambda Layers
+- `.human/` – Human-readable documentation artifacts (see below)
+- `.cursor/` – AI/IDE-oriented documentation artifacts (see below)
+
+**Documentation Artifacts:**
+- **File-level docs:**  
+  - `.human/rules/module/<file>.md` – Human-optimized Markdown docs per file
+  - `.cursor/rules/module/<file>.mdc` – AI/IDE-optimized docs per file
+- **Topic-level docs:**  
+  - `.human/rules/topic/<topic>.md` – Human-optimized docs per topic
+  - `.cursor/rules/topic/<topic>.mdc` – AI/IDE-optimized docs per topic
+- **High-level docs:**  
+  - `.human/rules/summary.md` – High-level, codebase-wide summary
+  - `.cursor/rules/summary.mdc` – AI/IDE-optimized summary
+
+**Navigation Tips:**
+- **To trace a feature:** Start at the relevant workflow in `filewise_documentation/` or `hi_docs/`, then follow imports to helpers, config, and data access layers.
+- **To find documentation for a file/module:**  
+  - Search `.human/rules/module/` or `.cursor/rules/module/` for the filename.
+- **To follow dependencies:**  
+  - Use the knowledge graph (Neo4j) or search for dependency edges in `kg_gen_workflow/github_kg/`.
+- **To understand a workflow:**  
+  - Read the orchestrator (e.g., `hi_docs_workflow.py`), then drill into workflow nodes and helpers.
+
+**Common Tasks Table:**
+
+| Task                                    | Where to Start / Key Files                                      |
+|------------------------------------------|-----------------------------------------------------------------|
+| Generate file-level documentation        | [filewise_documentation_workflow.py](./codegraph/filewise_documentation/filewise_documentation_workflow.py) |
+| Generate high-level/topicwise docs       | [hi_docs_workflow.py](./codegraph/hi_docs/hi_docs_workflow.py), [topicwise_documentation_workflow.py](./codegraph/hi_docs/topicwise_documentation_workflow.py) |
+| Add new LLM provider                     | [config.py](./codegraph/codegraph/config.py)                    |
+| Debug chatbot/search                     | [reflection_bot.py](./codegraph/chatbot/src/bot/reflection_bot.py), [test_chatbot.py](./codegraph/chatbot/test_chatbot.py) |
+| Update codebase knowledge graph          | [github_py_graph.py](./codegraph/kg_gen_workflow/github_kg/github_py_graph.py), [github_js_kg.py](./codegraph/kg_gen_workflow/github_kg/github_js_kg.py) |
+| Tune file relevance/clustering           | [topological_order.py](./codegraph/codegraph/topological_order.py) |
+| Manage environment/config                | [.env](./codegraph/codegraph/.env), [config.py](./codegraph/codegraph/config.py) |
+| Add/modify logging                       | [logger.py](./codegraph/codegraph/utils/logger.py)              |
+| Build/test Docker/Lambda infra           | [Dockerfile](./docker/highlevel-docs-ecs-docker/Dockerfile), [Dockerfile.python](./lambda-layer-project/Dockerfile.python) |
+
+---
+
+## Components & Sub-Components (Topics)
+
+### 1. Automated Codebase Documentation Generation
+
+**Purpose:**  
+Automates the end-to-end process of generating, organizing, and storing documentation at multiple abstraction levels (file, topic, high-level) for large codebases.
+
+**Key APIs:**  
+- Orchestrator classes/functions for each documentation stage
+- LLM-powered summarization and multi-analyst interviews
+- Integration with S3, Neo4j, and DynamoDB
+
+**Associated Files:**
+- [filewise_documentation_workflow.py](./codegraph/filewise_documentation/filewise_documentation_workflow.py)
+- [hi_docs_workflow.py](./codegraph/hi_docs/hi_docs_workflow.py)
+- [topicwise_documentation_workflow.py](./codegraph/hi_docs/topicwise_documentation_workflow.py)
+- [storm_workflow.py](./codegraph/codegraph/storm_workflow.py)
+- [test_storm.py](./codegraph/codegraph/test_storm.py)
+
+#### Sub-Components
+
+**a. Filewise Documentation Generation**
+- Generates detailed docs for each file using LLMs and multi-analyst interviews.
+- [filewise_documentation_workflow.py](./codegraph/filewise_documentation/filewise_documentation_workflow.py)
+- [storm_workflow.py](./codegraph/codegraph/storm_workflow.py)
+- [test_storm.py](./codegraph/codegraph/test_storm.py)
+
+**b. High-Level Documentation Workflow**
+- Orchestrates codebase-wide summarization, clustering, and artifact storage.
+- [hi_docs_workflow.py](./codegraph/hi_docs/hi_docs_workflow.py)
+- [clustering_nodes.py](./codegraph/hi_docs/clustering_nodes.py)
+- [workflow_nodes.py](./codegraph/hi_docs/workflow_nodes.py)
+- [types.py](./codegraph/hi_docs/types.py)
+- [helpers.py](./codegraph/hi_docs/helpers.py)
+
+**c. Topicwise Documentation Generation**
+- Produces focused docs for each major topic/subtopic, updating S3 and Neo4j.
+- [topicwise_documentation_workflow.py](./codegraph/hi_docs/topicwise_documentation_workflow.py)
+
+**d. Documentation Pipeline Orchestration & Initialization**
+- Handles environment setup, authentication, and workflow triggering.
+- [lambda_function.py](./codegraph/kg_gen_workflow/github_kg/lambda_function.py)
+
+**e. Manual and CLI Testing Utilities**
+- CLI tools for manual workflow execution and validation.
+- [test_storm.py](./codegraph/codegraph/test_storm.py)
+
+---
+
+### 2. Knowledge Graph Generation and Codebase Analysis
+
+**Purpose:**  
+Extracts and models code structure and dependencies from GitHub repositories into a unified, language-agnostic knowledge graph (Neo4j), supporting advanced analysis and documentation.
+
+**Associated Files:**
+- [github_py_graph.py](./codegraph/kg_gen_workflow/github_kg/github_py_graph.py)
+- [github_js_kg.py](./codegraph/kg_gen_workflow/github_kg/github_js_kg.py)
+- [lambda_function.py](./codegraph/kg_gen_workflow/github_kg/lambda_function.py)
+
+#### Sub-Components
+
+**a. Python Knowledge Graph Generation**
+- Parses Python code and Jupyter notebooks, populates Neo4j.
+- [github_py_graph.py](./codegraph/kg_gen_workflow/github_kg/github_py_graph.py)
+
+**b. JavaScript/TypeScript Knowledge Graph Generation**
+- Parses JS/TS codebases, builds graph schema.
+- [github_js_kg.py](./codegraph/kg_gen_workflow/github_kg/github_js_kg.py)
+
+---
+
+### 3. Intelligent Codebase Search and Q&A Chatbot
+
+**Purpose:**  
+Provides a chatbot interface for querying and exploring codebases using natural language, powered by multi-modal search, result fusion, and LLM-driven summarization.
+
+**Associated Files:**
+- [reflection_bot.py](./codegraph/chatbot/src/bot/reflection_bot.py)
+- [search_engines.py](./codegraph/chatbot/src/bot/search_engines.py)
+- [summarizer.py](./codegraph/chatbot/src/bot/summarizer.py)
+- [text_to_cypher.py](./codegraph/codegraph/text_to_cypher.py)
+- [lambda_function.py](./codegraph/chatbot/lambda_function.py)
+- [test_chatbot.py](./codegraph/chatbot/test_chatbot.py)
+
+#### Sub-Components
+
+**a. Chatbot Core Logic and Orchestration**
+- Orchestrates multi-engine search, result fusion, and answer generation.
+- [reflection_bot.py](./codegraph/chatbot/src/bot/reflection_bot.py)
+
+**b. Search Engine Orchestration**
+- Coordinates BM25, vector, and Cypher/graph-based search.
+- [search_engines.py](./codegraph/chatbot/src/bot/search_engines.py)
+
+**c. Natural Language to Cypher Query Translation**
+- Translates user queries to Cypher, executes against Neo4j.
+- [text_to_cypher.py](./codegraph/codegraph/text_to_cypher.py)
+
+**d. Search Result Summarization**
+- Summarizes and distills search results using LLMs.
+- [summarizer.py](./codegraph/chatbot/src/bot/summarizer.py)
+
+**e. Chatbot Deployment and Testing Utilities**
+- Serverless deployment, CLI-based testing, and validation.
+- [lambda_function.py](./codegraph/chatbot/lambda_function.py)
+- [test_chatbot.py](./codegraph/chatbot/test_chatbot.py)
+
+---
+
+### 4. Semantic Indexing and Codebase Clustering
+
+**Purpose:**  
+Enables semantic understanding and organization of codebases through vector embeddings, relevance scoring, and clustering, supporting advanced documentation and search workflows.
+
+**Associated Files:**
+- [vector_index.py](./codegraph/chatbot/vector_index.py)
+- [topological_order.py](./codegraph/codegraph/topological_order.py)
+
+#### Sub-Components
+
+**a. Vector Indexing and Embedding Infrastructure**
+- Generates and manages vector embeddings for code/docs.
+- [vector_index.py](./codegraph/chatbot/vector_index.py)
+
+**b. File Relevance Scoring and Clustering**
+- Scores and clusters files for prioritization and organization.
+- [topological_order.py](./codegraph/codegraph/topological_order.py)
+
+---
+
+### 5. Configuration, Environment, and Infrastructure Management
+
+**Purpose:**  
+Centralizes configuration, environment management, logging, and deployment infrastructure for secure, consistent, and scalable operation.
+
+**Associated Files:**
+- [config.py](./codegraph/codegraph/config.py)
+- [.env](./codegraph/codegraph/.env)
+- [logger.py](./codegraph/codegraph/utils/logger.py)
+- [retrieval_helpers.py](./codegraph/hi_docs/retrieval_helpers.py)
+
+#### Sub-Components
+
+**a. Centralized Configuration and LLM Management**
+- Manages environment variables, credentials, and LLM instantiation.
+- [config.py](./codegraph/codegraph/config.py)
+
+**b. Neo4j Data Retrieval Utilities**
+- Standardized access to codebase metadata and docs in Neo4j.
+- [retrieval_helpers.py](./codegraph/hi_docs/retrieval_helpers.py)
+
+**c. Logging and Observability**
+- Standardized logging across the application.
+- [logger.py](./codegraph/codegraph/utils/logger.py)
+
+**d. Environment Variable Management**
+- Secure, environment-specific configuration.
+- [.env](./codegraph/codegraph/.env)
+
+**e. Containerization and Serverless Infrastructure**
+- Docker and Lambda Layer build artifacts for deployment.
+- [Dockerfile](./docker/highlevel-docs-ecs-docker/Dockerfile)
+- [Dockerfile.python](./lambda-layer-project/Dockerfile.python)
+- [requirements.txt](./lambda-layer-project/requirements.txt)
+- [.dockerignore](./.dockerignore)
+
+---
+
+### 6. Workflow Reliability and Resource Management
+
+**Purpose:**  
+Ensures stability, scalability, and correctness of documentation workflows through robust memory management and safe resource handling.
+
+**Associated Files:**
+- [hi_docs_workflow.py](./codegraph/hi_docs/hi_docs_workflow.py)
+- [test_memory_usage.py](./codegraph/hi_docs/test_memory_usage.py)
+- [test_driver_serialization.py](./codegraph/hi_docs/test_driver_serialization.py)
+
+#### Sub-Components
+
+**a. Memory Usage Monitoring and Content Trimming**
+- Validates and enforces memory usage limits, trims oversized content.
+- [hi_docs_workflow.py](./codegraph/hi_docs/hi_docs_workflow.py)
+- [test_memory_usage.py](./codegraph/hi_docs/test_memory_usage.py)
+
+**b. Driver Serialization and Resource Safety**
+- Ensures non-serializable resources are safely managed.
+- [test_driver_serialization.py](./codegraph/hi_docs/test_driver_serialization.py)
+
+---
+
+## Feature Interactions
+
+- **Documentation Generation → Knowledge Graph:**  
+  • Filewise, topicwise, and high-level documentation workflows update the Neo4j knowledge graph with new documentation nodes and relationships.  
+  • [filewise_documentation_workflow.py](./codegraph/filewise_documentation/filewise_documentation_workflow.py), [topicwise_documentation_workflow.py](./codegraph/hi_docs/topicwise_documentation_workflow.py)
+
+- **Knowledge Graph → Search/Chatbot:**  
+  • The chatbot and search engines query the Neo4j graph for code structure, dependencies, and documentation to answer user queries.  
+  • [reflection_bot.py](./codegraph/chatbot/src/bot/reflection_bot.py), [text_to_cypher.py](./codegraph/codegraph/text_to_cypher.py)
+
+- **Semantic Indexing → Documentation & Search:**  
+  • Vector embeddings generated for code/docs are used for both clustering (to organize docs) and semantic search (to answer queries).  
+  • [vector_index.py](./codegraph/chatbot/vector_index.py), [topological_order.py](./codegraph/codegraph/topological_order.py)
+
+- **Configuration/Env Management → All Components:**  
+  • All major workflows and services load configuration and credentials from [config.py](./codegraph/codegraph/config.py) and [.env](./codegraph/codegraph/.env).
+
+- **Containerization/Serverless → Workflow Orchestration:**  
+  • Documentation and chatbot workflows are deployed as Docker containers or AWS Lambda functions, using shared Lambda Layers for dependencies.  
+  • [Dockerfile](./docker/highlevel-docs-ecs-docker/Dockerfile), [Dockerfile.python](./lambda-layer-project/Dockerfile.python)
+
+- **Logging/Observability → All Components:**  
+  • All modules use the centralized logger for consistent, environment-driven logging.  
+  • [logger.py](./codegraph/codegraph/utils/logger.py)
+
+- **Workflow Reliability → All Long-Running Workflows:**  
+  • Memory usage and resource safety are enforced in all orchestrators, especially for LLM-heavy and distributed workflows.  
+  • [hi_docs_workflow.py](./codegraph/hi_docs/hi_docs_workflow.py), [test_memory_usage.py](./codegraph/hi_docs/test_memory_usage.py)
+
+### Mermaid Flow Diagram: Documentation Pipeline
+
+```mermaid
+flowchart TD
+  Start([Start: Lambda Trigger])
+  KGGen[Knowledge Graph Generation]
+  Filewise[Filewise Documentation]
+  HighLevel[High-Level Documentation]
+  Topicwise[Topicwise Documentation]
+  S3[S3 Storage]
+  Neo4j[Neo4j Knowledge Graph]
+  Dynamo[DynamoDB Status]
+  End([Docs Available])
+
+  Start --> KGGen
+  KGGen --> Filewise
+  Filewise --> HighLevel
+  HighLevel --> Topicwise
+  Filewise --> S3
+  Filewise --> Neo4j
+  Filewise --> Dynamo
+  HighLevel --> S3
+  HighLevel --> Neo4j
+  HighLevel --> Dynamo
+  Topicwise --> S3
+  Topicwise --> Neo4j
+  Topicwise --> Dynamo
+  S3 --> End
+  Neo4j --> End
+```
+
+---
+
+## Developer Workflow & Best Practices
+
+**Running the System:**
+- **End-to-end pipeline:**  
+  1. Trigger via AWS Lambda or CLI (see [lambda_function.py](./codegraph/kg_gen_workflow/github_kg/lambda_function.py))
+  2. Filewise documentation runs first, followed by high-level and topicwise workflows.
+  3. Artifacts are stored in S3 and Neo4j; status is tracked in DynamoDB.
+
+- **Testing:**  
+  - Use [test_storm.py](./codegraph/codegraph/test_storm.py) for filewise doc workflow.
+  - Use [test_chatbot.py](./codegraph/chatbot/test_chatbot.py) for chatbot logic.
+  - Run [test_memory_usage.py](./codegraph/hi_docs/test_memory_usage.py) and [test_driver_serialization.py](./codegraph/hi_docs/test_driver_serialization.py) for resource management validation.
+
+- **Extending the System:**  
+  - Add new LLM providers in [config.py](./codegraph/codegraph/config.py).
+  - Add new documentation stages by creating new workflow modules in `filewise_documentation/` or `hi_docs/`.
+  - Update or add new code analysis logic in `kg_gen_workflow/github_kg/`.
+
+- **Coding Rules:**  
+  - See `.cursor/rules/` for AI/IDE-oriented coding standards.
+  - See `.human/rules/` for human-readable documentation and best practices.
+
+- **CI/CD & Containers:**  
+  - Build Docker images for workflows using [Dockerfile](./docker/highlevel-docs-ecs-docker/Dockerfile).
+  - Build Lambda Layers using [Dockerfile.python](./lambda-layer-project/Dockerfile.python) and [requirements.txt](./lambda-layer-project/requirements.txt).
+  - Use `.dockerignore` to optimize build context.
+
+---
+
+## Open Questions
+
+- • What are the most common pain points for new users onboarding to a large codebase using DevRox?
+- • How should documentation be tailored for different audiences (e.g., backend devs vs. product managers)?
+- • What is the preferred balance between human-written and LLM-generated documentation in production?
+- • How should sensitive or proprietary code be handled in documentation outputs?
+- • What are the most valuable search and Q&A features for developers using the chatbot?
+- • How frequently should the knowledge graph and documentation be regenerated for active repositories?
+- • What is the best way to integrate DevRox documentation into existing developer portals or IDEs?
+- • How should documentation workflows be customized for polyglot (multi-language) codebases?
+- • What are the key metrics for measuring documentation quality and coverage?
+- • How should error handling and fallback strategies be communicated to users when LLMs or cloud services fail?
+
+---
+
+## Glossary (Optional)
+
+- **LLM:** Large Language Model (e.g., OpenAI GPT, Anthropic Claude)
+- **Neo4j:** Graph database used for code structure and documentation storage
+- **S3:** Amazon Simple Storage Service, used for storing documentation artifacts
+- **DynamoDB:** AWS NoSQL database for status and metadata tracking
+- **Pinecone:** Vector database for semantic search and clustering
+- **BM25:** Traditional keyword-based search algorithm
+- **Cypher:** Query language for Neo4j graph databases
+- **ECS Fargate:** AWS service for running containers serverlessly
+- **Lambda Layer:** AWS mechanism for sharing dependencies across Lambda functions
+- **Orchestrator:** A workflow manager that sequences and coordinates processing steps
+- **Artifact:** Any generated documentation or analysis output (e.g., Markdown, YAML, JSON)
+- **Cluster/Clustering:** Grouping of code files or topics based on semantic or structural similarity
+
+---
