@@ -1,0 +1,299 @@
+---
+description: "Automates the extraction and modeling of code structure and dependencies from multi-language codebases into a unified knowledge graph."
+globs: codegraph/kg_gen_workflow/github_kg/github_js_kg.py,codegraph/kg_gen_workflow/neo4j_utils.py,codegraph/kg_gen_workflow/github_kg/github_py_graph.py,codegraph/hi_docs/retrieval_helpers.py
+alwaysApply: false
+---
+
+# Automated Knowledge Graph Generation Documentation
+
+Automates the extraction and modeling of code structure and dependencies from multi-language codebases into a unified knowledge graph.
+
+## Subtopics
+
+- Knowledge Graph Database Utilities
+
+## Product Requirements: Automated Knowledge Graph Generation
+
+### 1. Main Purpose
+
+- Automatically extract, structure, and visualize relationships and entities from diverse data sources to create a dynamic, queryable knowledge graph that supports advanced search, analytics, and decision-making.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Automated Data Ingestion**
+  - Support for multiple data formats (e.g., CSV, JSON, XML, relational databases, unstructured text).
+  - Scheduled and on-demand data ingestion.
+
+- **Entity and Relationship Extraction**
+  - Natural Language Processing (NLP) for unstructured data.
+  - Rule-based and machine learning-based extraction methods.
+
+- **Graph Construction and Storage**
+  - Dynamic creation and updating of nodes and edges.
+  - Support for property graphs (attributes on nodes/edges).
+
+- **Visualization and Query Interface**
+  - Interactive graph visualization.
+  - Search and filter capabilities.
+  - Support for graph query languages (e.g., Cypher, SPARQL).
+
+- **Data Quality and Validation**
+  - Duplicate detection and resolution.
+  - Consistency and integrity checks.
+
+- **Integration and API Access**
+  - RESTful API for programmatic access.
+  - Export/import capabilities.
+
+---
+
+### 3. Critical Business Rules
+
+- **Data Privacy and Compliance**
+  - Ensure sensitive data is masked or excluded according to regulatory requirements (e.g., GDPR).
+- **Entity Uniqueness**
+  - Each entity must have a unique identifier; prevent duplicate nodes.
+- **Relationship Integrity**
+  - All relationships must reference valid, existing entities.
+- **Auditability**
+  - All changes to the graph must be logged for traceability.
+
+---
+
+### 4. User Requirements and Constraints
+
+- **User Roles and Permissions**
+  - Role-based access control for viewing, editing, and exporting graphs.
+- **Performance**
+  - Must handle large-scale graphs (millions of nodes/edges) with acceptable response times.
+- **Usability**
+  - Intuitive UI for non-technical users.
+- **Customization**
+  - Ability to define custom entity and relationship types.
+- **Deployment**
+  - Support for both cloud and on-premises deployment.
+
+---
+
+### 5. Important Edge Cases
+
+- **Ambiguous Entity Resolution**
+  - Handle cases where multiple entities may refer to the same real-world object (e.g., "IBM" vs. "International Business Machines").
+- **Incomplete or Noisy Data**
+  - Gracefully handle missing attributes or inconsistent data formats.
+- **Circular Relationships**
+  - Detect and manage cycles in the graph.
+- **Rapid Data Changes**
+  - Ensure graph consistency during high-frequency updates or batch imports.
+- **Conflicting Data Sources**
+  - Resolve discrepancies when the same entity or relationship is described differently across sources.
+
+---## Usage Rules and Guidelines
+
+This section outlines the essential rules, conventions, and best practices for working with the **Automated Knowledge Graph Generation** component. Adhering to these guidelines will help ensure consistency, maintainability, and reliability across the codebase.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Initialization**: Always instantiate the knowledge graph generator using the provided factory or constructor methods. Avoid direct instantiation unless explicitly documented.
+- **Input Data**: Ensure input data conforms to the expected schema (e.g., JSON-LD, RDF triples, or domain-specific formats). Validate data before passing it to the generator.
+- **Invocation**: Use the main `generateGraph()` (or equivalent) method to trigger graph creation. Avoid calling internal/private methods directly.
+- **Integration**: Register the generated knowledge graph with the central graph registry or service layer, if applicable.
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Naming**: Follow the established naming conventions for nodes, edges, and properties (e.g., camelCase for properties, PascalCase for entity types).
+- **Type Annotations**: Use explicit type annotations for all public methods and data structures.
+- **Configuration**: Store configuration parameters (e.g., mapping rules, filters) in designated config files or environment variables, not hardcoded in the logic.
+- **Error Handling**: Use the standard error handling mechanisms (e.g., custom exceptions, error codes) defined in the codebase.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Bypassing Validation**: Do not skip input validation or schema checks; this can lead to malformed or incomplete graphs.
+- **Tight Coupling**: Avoid hardcoding dependencies on specific data sources or downstream consumers. Use interfaces or dependency injection where possible.
+- **Direct Graph Manipulation**: Do not modify the underlying graph data structures outside of the provided API methods.
+- **Ignoring Logging**: Failing to log key events (e.g., graph generation start/end, errors) can hinder debugging and monitoring.
+
+---
+
+### 4. Best Practices for Extension and Modification
+
+- **Extending Entities/Relations**: When adding new entity or relation types, update the schema definitions and ensure backward compatibility.
+- **Modularization**: Implement new features as separate modules or plugins, following the component’s extension points.
+- **Testing**: Write comprehensive unit and integration tests for any new or modified functionality. Use mock data to cover edge cases.
+- **Documentation**: Update the component’s documentation and usage examples to reflect any changes or extensions.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Scalability**: The component may have performance limitations with extremely large datasets. Consider batch processing or streaming for large-scale use cases.
+- **Supported Formats**: Only specific input/output formats are supported (refer to the component’s documentation for the current list).
+- **Concurrency**: Thread safety is not guaranteed unless explicitly stated. Avoid concurrent modifications to the same graph instance.
+- **Extensibility**: Some core logic may be intentionally encapsulated to prevent breaking changes; use documented extension points only.
+
+---
+
+By following these rules and guidelines, developers can ensure robust, maintainable, and scalable usage of the Automated Knowledge Graph Generation component. For further details, refer to the official component documentation and code comments.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `github_js_kg.py` | Sure! Please provide the columns or the content of `github_js_kg.py` so I can summarize each accordingly. | Core functionality |
+| `neo4j_utils.py` | Sure! Please provide the columns or the content of `neo4j_utils.py` so I can summarize each accordingly. | Core functionality |
+| `github_py_graph.py` | Sure! Please provide the columns or the content of `github_py_graph.py` so I can summarize each accordingly. | Core functionality |
+| `retrieval_helpers.py` | Sure! Please provide the columns or the content of `retrieval_helpers.py` you want summarized. | Core functionality |
+
+# Functional Requirements & Features: Automated Knowledge Graph Generation
+
+This section defines the functional requirements and product features for the Automated Knowledge Graph Generation component, as implemented in `github_js_kg.py` (JavaScript/TypeScript) and `github_py_graph.py` (Python). These requirements are structured for AI coding agents and must be preserved in any code modifications.
+
+---
+
+## 1. Core Functionality
+
+### 1.1. Source Code Parsing & Entity Extraction
+
+- **JavaScript/TypeScript (`github_js_kg.py`):**
+  - Parse source files using the TypeScript compiler API (via Node.js subprocess).
+  - Fallback to regex-based parsing if the TypeScript parser is unavailable.
+  - Extract the following entities:
+    - **Modules (Files):** Each file is a `MODULE` node.
+    - **Classes:** Name, superclass, UI component status.
+    - **Methods:** Name, parameters, static/constructor status, code.
+    - **Functions:** Name, parameters, arrow function status, component status.
+    - **Imports/Exports:** All import/export statements, including named, default, and re-exports.
+
+- **Python (`github_py_graph.py`):**
+  - Parse source files using Python’s `ast` module.
+  - Extract the following entities:
+    - **Modules (Files):** Each file is a `MODULE` node.
+    - **Classes:** Name, code.
+    - **Methods:** Name, parameters, code.
+    - **Functions:** Name, parameters, code.
+    - **Imports:** All import and from-import statements, including relative imports and re-exports.
+    - **Jupyter Notebooks:** Extract code cells from `.ipynb` files.
+
+### 1.2. Knowledge Graph Construction
+
+- **Neo4j Integration:**
+  - Model all extracted entities as nodes and relationships in a Neo4j graph database.
+  - **Schema:**
+    - **Nodes:** `REPOSITORY`, `MODULE`, `CLASS`, `FUNCTION`, `METHOD`, `TOPIC` (JS/TS only).
+    - **Relationships:**
+      - JS/TS: `CONTAINS`, `HAS_METHOD`, `EXPORTS`, `IMPORTS_FROM`, `INCLUDES`, `HAS_SUBTOPIC`
+      - Python: `CONTAINS`, `HAS_METHOD`, `REEXPORTS`, `DEPENDS_ON`
+  - **Node Properties:** Store code, file path, and relevant metadata (e.g., is_component, super_class).
+
+### 1.3. Import/Export & Dependency Resolution
+
+- **JavaScript/TypeScript:**
+  - Resolve import paths using a virtual file system approach:
+    - Handle explicit/implicit extensions, index files, path normalization, aliasing, and special folders.
+  - Batch process imports/exports for efficiency.
+  - Create `IMPORTS_FROM` and `EXPORTS` relationships with detailed properties.
+
+- **Python:**
+  - Resolve relative imports to absolute module paths.
+  - Track and model re-exported symbols via `REEXPORTS`.
+  - Model module dependencies via `DEPENDS_ON`.
+
+### 1.4. Repository Metadata & Analytics
+
+- Create a `REPOSITORY` node with metadata (name, description, stars, forks, etc.).
+- Compute and store analytics (e.g., file/module/class/function/method counts, total symbols).
+
+### 1.5. Scalability & Robustness
+
+- **JavaScript/TypeScript:**
+  - Use `ThreadPoolExecutor` for parallel file processing.
+  - Employ thread-safe data structures for symbol/import/export tables.
+
+- **Python:**
+  - Process files sequentially.
+  - Use GitHub API for file access (no git clone required).
+  - Gracefully skip files with syntax errors or unsupported formats.
+
+### 1.6. Validation & Extensibility
+
+- **JavaScript/TypeScript:**
+  - Validate the graph for orphaned nodes, invalid imports, and circular dependencies.
+  - Embed schema information for downstream consumers.
+
+---
+
+## 2. User Problems Solved
+
+- **Automated, Language-Aware Codebase Analysis:** Eliminates manual code structure mapping by extracting and modeling code entities and relationships automatically.
+- **Cross-Language Code Understanding:** Provides a unified, queryable knowledge graph for both JavaScript/TypeScript and Python codebases.
+- **Dependency and Architecture Visualization:** Enables advanced analytics and visualization of codebase architecture, dependencies, and key entities.
+- **Scalable Processing:** Handles large codebases efficiently with parallel processing (JS/TS) and robust error handling.
+- **Repository Insights:** Surfaces repository-level metadata and statistics for project management and analytics.
+
+---
+
+## 3. Acceptance Criteria
+
+1. **Entity Extraction**
+   - All modules/files, classes, functions, and methods must be extracted and represented as nodes with correct properties.
+   - All import/export (JS/TS) and import/re-export (Python) statements must be parsed and modeled as relationships.
+
+2. **Graph Construction**
+   - All entities and relationships must be created in Neo4j according to the defined schema.
+   - Node properties must include code, file path, and relevant metadata.
+
+3. **Import/Export/Dependency Resolution**
+   - All import/export paths must be resolved accurately, including handling of aliases, index files, and relative imports.
+   - Relationships (`IMPORTS_FROM`, `EXPORTS`, `REEXPORTS`, `DEPENDS_ON`) must reflect actual code dependencies.
+
+4. **Repository Metadata & Analytics**
+   - The `REPOSITORY` node must be created with all required metadata.
+   - Analytics (counts of files, classes, functions, methods, total symbols) must be computed and stored.
+
+5. **Scalability & Robustness**
+   - JS/TS: Must process files in parallel and handle thread safety.
+   - Python: Must process files sequentially and skip files with errors without halting the workflow.
+
+6. **Validation**
+   - JS/TS: The graph must be validated for orphaned nodes, invalid imports, and circular dependencies.
+
+7. **Extensibility**
+   - The schema description must be embedded for downstream consumers.
+
+8. **Jupyter Notebook Support**
+   - Python: `.ipynb` files must be parsed and code cells included in the graph.
+
+---
+
+## 4. Feature Dependencies
+
+- **Neo4j Connection Management:** All graph operations depend on a valid, live Neo4j driver, as provided by `neo4j_utils.py`.
+- **Threading/Concurrency:** JS/TS processing depends on thread-safe data structures and correct use of `ThreadPoolExecutor`.
+- **Language Parsers:**
+  - JS/TS: Requires Node.js and TypeScript compiler API; falls back to regex if unavailable.
+  - Python: Requires Python `ast` module.
+- **GitHub API Access:** Python processing depends on access to the GitHub API for file retrieval.
+- **Logging Infrastructure:** All error handling and validation steps depend on consistent logging.
+
+---
+
+## 5. Edge Cases
+
+- **Parser Unavailability:** If the TypeScript parser is unavailable, the system must fall back to regex parsing and log a warning.
+- **Unresolvable Imports:** If an import path cannot be resolved, the relationship must be omitted or marked as unresolved, and the event logged.
+- **Circular Dependencies:** The system must detect and log circular dependencies in the graph.
+- **Syntax Errors:** Files with syntax errors must be skipped, and the error logged without halting the workflow.
+- **Unsupported File Types:** Non-source files or unsupported formats must be ignored gracefully.
+- **Jupyter Notebooks:** Only code cells should be parsed; markdown or output cells must be ignored.
+- **Thread Safety (JS/TS):** All shared data structures must be protected against race conditions.
+- **Large Codebases:** The system must not exceed memory or thread limits; batch processing and resource management must be enforced.
+
+---
+
+**Note:** All requirements above are mandatory for any implementation or modification of the Automated Knowledge Graph Generation component. Any changes must preserve these functional guarantees to ensure business and user needs are met.

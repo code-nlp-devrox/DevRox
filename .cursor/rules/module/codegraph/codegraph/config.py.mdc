@@ -1,16 +1,16 @@
 ---
 description: Defines configuration settings and parameters for the CodeGraph application.
-globs: codegraph/codegraph/config.py,codegraph/codegraph/storm_workflow.py,codegraph/codegraph/text_to_cypher.py,codegraph/chatbot/src/bot/search_engines.py,codegraph/chatbot/src/bot/reflection_bot.py
+globs: codegraph/codegraph/config.py,codegraph/codegraph/text_to_cypher.py,codegraph/hi_docs/clustering_nodes.py,codegraph/kg_gen_workflow/neo4j_utils.py
 alwaysApply: false
 ---
 
-# Documentation for @config.py
+# Documentation for `@config.py` (`codegraph/codegraph/config.py`)
 
 ---
 
 ## 1. File Purpose and Overview
 
-The `@config.py` file serves as the central configuration and utility hub for the CodeGraph codebase. Its primary purpose is to manage environment variables, detect codebase schema and language, and provide unified factory functions for instantiating Large Language Model (LLM) clients from multiple providers (Anthropic, OpenAI, Google). By consolidating these responsibilities, `@config.py` ensures consistent configuration, reduces duplication, and streamlines access to critical resources across the codebase.
+`@config.py` serves as the **central configuration and utility module** for the CodeGraph codebase. Its core purpose is to provide a unified interface for environment variable management, codebase schema detection, and instantiation of Large Language Model (LLM) clients across multiple providers (Anthropic, OpenAI, Google). By consolidating these responsibilities, it ensures consistency, maintainability, and provider-agnostic access to critical resources throughout the system.
 
 ---
 
@@ -18,198 +18,190 @@ The `@config.py` file serves as the central configuration and utility hub for th
 
 ### ARCHITECTURAL ROLE
 
-`@config.py` is a foundational infrastructure module that acts as the single source of truth for configuration, schema detection, and LLM instantiation. It abstracts away provider-specific details and environment management, enabling higher-level modules to interact with LLMs and the knowledge graph in a provider-agnostic and consistent manner. This file is loaded early in the application lifecycle and is imported by nearly all major subsystems, making it a critical dependency for both runtime operation and development workflows.
+`@config.py` acts as the **single source of truth** for all configuration, schema, and LLM instantiation logic in the CodeGraph architecture. It abstracts away provider-specific details and environment variable access, enforcing a consistent and centralized approach to configuration and resource management. This design pattern prevents configuration drift, reduces duplication, and simplifies downstream code by exposing a stable, well-documented API for all configuration and LLM-related operations.
 
 ### KEY RESPONSIBILITIES
 
-- **Environment Management:** Loads and exposes environment variables (e.g., API keys, Neo4j credentials, default LLM provider) using `os` and `python-dotenv`.
-- **Schema Detection:** Detects the codebase language (Python or JS/TS) and retrieves the appropriate knowledge graph schema, using Neo4j queries and caching results for efficiency.
-- **LLM Factory Functions:** Provides unified and provider-specific factory functions to instantiate LLM clients, abstracting away differences between Anthropic, OpenAI, and Google APIs.
-- **Utility Functions:** Supplies helper functions for safe attribute access and model name retrieval across different LLM client implementations.
-- **Schema Exposure:** Defines and exposes canonical schema strings for Python and JS/TS codebases, used for validation and query generation.
+- **Environment Variable Management:**  
+  Loads and exposes all required environment variables (e.g., Neo4j credentials, API keys, default LLM provider) using `python-dotenv` and the standard library.
+- **Schema and Language Detection:**  
+  Connects to the Neo4j knowledge graph to determine the codebase's primary language (Python or JS/TS) and exposes canonical schema strings for downstream use.
+- **LLM Client Instantiation:**  
+  Provides factory functions to instantiate LLM clients for Anthropic, OpenAI, and Google, abstracting away provider-specific initialization and configuration.
+- **Utility Functions:**  
+  Supplies helper functions for safe attribute access and model name retrieval from LLM clients.
+- **Caching:**  
+  Uses `functools.lru_cache` to optimize expensive operations such as schema detection.
 
 ### UPSTREAM DEPENDENCIES
 
 - **Standard Library:**  
   - `os` (environment variable access)
   - `logging` (logging schema detection and errors)
-  - `functools.lru_cache` (caching schema detection results)
+  - `functools.lru_cache` (caching)
 - **Third-Party Libraries:**  
   - `python-dotenv` (`dotenv.load_dotenv`) for loading `.env` files
-  - `langchain` LLM clients:
+  - LLM SDKs:  
     - `langchain_anthropic.ChatAnthropic`
     - `langchain_openai.ChatOpenAI`
     - `langchain_google_genai.ChatGoogleGenerativeAI`
-  - `neo4j.GraphDatabase` for querying the knowledge graph
-- **Environment Variables:**  
-  - `NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD`
-  - `LANGCHAIN_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`
-  - `DEFAULT_LLM_PROVIDER`
-
-These dependencies are essential for connecting to external services, managing credentials, and instantiating LLMs.
+  - `neo4j.GraphDatabase` for database connections
+- **Internal Modules:**  
+  - `codegraph.kg_gen_workflow.neo4j_utils.get_neo4j_driver` for Neo4j driver management
 
 ### DOWNSTREAM DEPENDENTS
 
-`@config.py` is imported by a wide range of modules that require access to LLMs, schema information, or Neo4j credentials. Key dependents include:
+A wide range of modules depend on `@config.py` for configuration, schema, and LLM access, including:
 
-- **Chatbot Components:**
-  - `chatbot/src/bot/reflection_bot.py`
-  - `chatbot/src/bot/search_engines.py`
-- **Code Analysis and Documentation:**
+- **Chatbot Subsystem:**  
+  - `codegraph/chatbot/src/bot/reflection_bot.py`
+  - `codegraph/chatbot/src/bot/search_engines.py`
+- **Code Analysis & Documentation:**  
+  - `codegraph/codegraph/storm_workflow.py`
   - `codegraph/codegraph/text_to_cypher.py`
   - `codegraph/codegraph/topological_order.py`
-  - `filewise_documentation/filewise_documentation_workflow.py`
-  - `hi_docs/clustering_nodes.py`
-  - `hi_docs/hi_docs_workflow.py`
-  - `hi_docs/topicwise_documentation_workflow.py`
-- **Workflow and Example Scripts:**
-  - `codegraph/codegraph/storm_workflow.py`
+  - `codegraph/filewise_documentation/filewise_documentation_workflow.py`
+  - `codegraph/hi_docs/clustering_nodes.py`
+  - `codegraph/hi_docs/hi_docs_workflow.py`
+  - `codegraph/hi_docs/topicwise_documentation_workflow.py`
+- **Examples & Tests:**  
   - `llm_example.py`
   - `test_llm.py`
 
-These modules rely on `@config.py` for:
-- Instantiating LLMs with the correct provider and configuration.
-- Accessing Neo4j connection parameters.
-- Retrieving schema information for query generation and validation.
-- Detecting the codebase language for conditional logic.
+These modules import and use `@config.py` to:
+
+- Instantiate LLM clients via factory functions (`get_provider_llm`, `get_openai_llm`, `get_claude_llm`, etc.)
+- Detect codebase schema and language (`get_schema_info`, `get_language_type`)
+- Access environment variables and canonical schema strings (`NEO4J_URI`, `SCHEMA_INFO`, etc.)
 
 ### INTERFACES & INTERACTIONS
 
-- **Function Imports:**  
-  Most modules import specific functions or constants, such as `get_provider_llm`, `get_schema_info`, `NEO4J_URI`, etc.
-- **LLM Instantiation:**  
-  Modules call `get_provider_llm()` or provider-specific factories to obtain LLM clients, passing configuration parameters as needed.
-- **Schema and Language Detection:**  
-  Functions like `get_schema_info()` and `get_language_type()` are called to determine the codebase schema and language, often at module initialization.
-- **Utility Access:**  
-  Helper functions like `get_llm_attribute()` and `get_model_name()` are used to abstract away provider-specific attribute differences.
-
-**Example Usage:**
-```python
-from codegraph.codegraph.config import get_provider_llm, get_schema_info, NEO4J_URI
-
-llm = get_provider_llm(use_large_model=True)
-schema = get_schema_info()
-```
+- **Factory Functions:**  
+  Downstream code calls factory functions (e.g., `get_provider_llm(use_large_model=True)`) to obtain pre-configured LLM clients, ensuring all provider-specific logic is encapsulated.
+- **Schema Access:**  
+  Functions like `get_schema_info()` and constants like `SCHEMA_INFO` provide a canonical, codebase-wide schema definition for query generation and validation.
+- **Environment Variables:**  
+  All access to sensitive or environment-specific configuration (e.g., database URIs, API keys) is routed through this module, never accessed directly elsewhere.
+- **Utility Functions:**  
+  Functions such as `get_llm_attribute()` and `get_model_name()` provide safe, uniform access to LLM client properties.
 
 ### INITIALIZATION & LIFECYCLE
 
-- **Import-Time Initialization:**  
-  Environment variables are loaded and constants are set at import time, ensuring that configuration is available as soon as the module is imported.
-- **On-Demand Schema Detection:**  
-  Schema and language detection functions are called as needed, with results cached for performance.
-- **LLM Client Creation:**  
-  LLM factory functions are called on demand, returning configured client instances for immediate use.
-- **Stateless Utility:**  
-  The file does not maintain persistent state beyond cached function results, making it safe for repeated imports and use across the codebase.
+- **Startup:**  
+  On import, `@config.py` loads environment variables (via `dotenv`) and initializes constants.
+- **On-Demand Operations:**  
+  - Schema detection and LLM instantiation are performed on-demand via cached functions, ensuring efficiency and up-to-date information.
+  - LLM clients are instantiated only when requested by downstream modules, using the current configuration and provider selection.
+- **Caching:**  
+  Expensive operations (e.g., schema detection via Neo4j) are cached to avoid redundant computation and database load.
 
 ---
 
 ## 3. Dependency Information
 
-**Direct Dependencies:**
-- Standard library: `os`, `logging`, `functools.lru_cache`
-- Third-party: `python-dotenv`, `langchain` LLM clients, `neo4j`
-- Environment variables: LLM API keys, Neo4j credentials, default provider
-
-**Functions Provided:**
-- `get_schema_info`
-- `get_language_type`
-- `get_llm_attribute`
-- `get_model_name`
-- `get_llm`
-- `get_claude_llm`
-- `get_openai_llm`
-- `get_gemini_llm`
-- `get_provider_llm`
-
-**Depended on by:**
-- `chatbot/src/bot/reflection_bot.py`
-- `chatbot/src/bot/search_engines.py`
-- `codegraph/codegraph/storm_workflow.py`
-- `codegraph/codegraph/text_to_cypher.py`
-- `codegraph/codegraph/topological_order.py`
-- `filewise_documentation/filewise_documentation_workflow.py`
-- `hi_docs/clustering_nodes.py`
-- `hi_docs/hi_docs_workflow.py`
-- `hi_docs/topicwise_documentation_workflow.py`
-- `llm_example.py`
-- `test_llm.py`
+- **Functions Provided:**  
+  - `get_schema_info`
+  - `get_language_type`
+  - `get_llm_attribute`
+  - `get_model_name`
+  - `get_llm`
+  - `get_claude_llm`
+  - `get_openai_llm`
+  - `get_gemini_llm`
+  - `get_provider_llm`
+- **Depends On:**  
+  - `codegraph/hi_docs/clustering_nodes.py`
+  - `codegraph/kg_gen_workflow/neo4j_utils.py`
+- **Depended On By:**  
+  - `codegraph/codegraph/text_to_cypher.py`
+  - `codegraph/codegraph/topological_order.py`
+  - `codegraph/filewise_documentation/filewise_documentation_workflow.py`
+  - `codegraph/hi_docs/clustering_nodes.py`
+  - `codegraph/hi_docs/hi_docs_workflow.py`
+  - `codegraph/hi_docs/topicwise_documentation_workflow.py`
+  - `codegraph/chatbot/src/bot/reflection_bot.py`
+  - `codegraph/chatbot/src/bot/search_engines.py`
+  - `codegraph/codegraph/storm_workflow.py`
+  - `llm_example.py`
+  - `test_llm.py`
+- **Exports:**  
+  - `get_neo4j_driver` (function, re-exported from `neo4j_utils`)
 
 ---
 
 ## 4. File Structure
 
 - **Constants:**
-  - Environment variable names and default values (e.g., `DEFAULT_LLM_PROVIDER`, `DEFAULT_CLAUDE_MODEL`)
-  - Schema strings: `SCHEMA_INFO` (Python), `JS_TS_SCHEMA_INFO` (JS/TS)
-- **Functions:**
-  - `get_schema_info`: Detects and returns the codebase schema (Python or JS/TS).
-  - `get_language_type`: Returns the detected codebase language.
-  - `get_llm_attribute`: Safely retrieves an attribute from an LLM client, handling provider differences.
-  - `get_model_name`: Returns the model name for a given LLM client.
-  - `get_llm`: Unified factory for LLM instantiation based on provider.
-  - `get_claude_llm`: Factory for Anthropic Claude LLMs.
-  - `get_openai_llm`: Factory for OpenAI LLMs.
-  - `get_gemini_llm`: Factory for Google Gemini LLMs.
-  - `get_provider_llm`: Returns a configured LLM client based on the default or specified provider, supporting small/large model selection.
+  - `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD`: Database credentials from environment.
+  - `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`: LLM provider API keys.
+  - `DEFAULT_LLM_PROVIDER`: Default LLM provider (from env).
+  - `SCHEMA_INFO`, `JS_TS_SCHEMA_INFO`: Canonical schema strings for Python and JS/TS codebases.
 
-**Relationships:**
-- Constants are used as defaults in factory functions.
-- Schema strings are returned by detection functions and used by downstream modules for validation and query generation.
-- Factory functions are called by downstream modules to obtain LLM clients.
+- **Functions:**
+  - `get_schema_info()`: Detects and returns the codebase schema (Python or JS/TS).
+  - `get_language_type()`: Returns the detected codebase language.
+  - `get_llm_attribute(llm, attr)`: Safely retrieves an attribute from an LLM client.
+  - `get_model_name(llm)`: Returns the model name for a given LLM client.
+  - `get_llm(...)`: Unified LLM factory function (provider-agnostic).
+  - `get_claude_llm(...)`: Instantiates an Anthropic Claude LLM client.
+  - `get_openai_llm(...)`: Instantiates an OpenAI LLM client.
+  - `get_gemini_llm(...)`: Instantiates a Google Gemini LLM client.
+  - `get_provider_llm(...)`: Returns a configured LLM client based on the default or specified provider.
+
+- **Re-exports:**
+  - `get_neo4j_driver`: For downstream modules needing direct Neo4j access.
 
 ---
 
 ## 5. Coding Rules and Guidelines
 
-1. **Centralize All Configuration:**  
-   All environment variable access, schema definitions, and LLM provider logic must be routed through `@config.py` to ensure consistency and avoid duplication.
-2. **Provider-Agnostic Interfaces:**  
-   Utility and factory functions must abstract away provider-specific details, exposing a unified interface for downstream modules.
-3. **Explicit Function Imports:**  
-   Downstream modules should import only the specific functions/constants they require, not the entire module.
-4. **Use of Caching:**  
-   Expensive or repeated operations (e.g., schema detection) must use `@lru_cache` to optimize performance.
-5. **Descriptive Naming:**  
-   All constants and functions must use clear, descriptive names reflecting their purpose and provider.
+1. **Centralization:**  
+   All environment variable access, schema detection, and LLM instantiation must be routed through `@config.py`. Downstream code should never access environment variables or instantiate LLM clients directly.
+2. **Explicit Imports:**  
+   Always import required functions or constants explicitly from `@config.py` (e.g., `from codegraph.codegraph.config import get_provider_llm`).
+3. **Provider-Agnostic Interfaces:**  
+   Use the provider-agnostic factory functions (`get_llm`, `get_provider_llm`) whenever possible to avoid hard-coding provider logic in downstream modules.
+4. **Caching:**  
+   Expensive operations (e.g., schema detection) must be cached using `lru_cache` to optimize performance and reduce load on external systems.
+5. **Canonical Schemas:**  
+   Use the canonical schema strings (`SCHEMA_INFO`, `JS_TS_SCHEMA_INFO`) from this module for all schema-related operations to ensure consistency.
 
 ---
 
 ## 6. Anti-Patterns to Avoid
 
-1. **Direct Environment Variable Access in Downstream Modules:**  
-   All access to environment variables (e.g., API keys, URIs) must go through `@config.py`—do not access `os.environ` directly elsewhere.
-2. **Hardcoding Provider Logic in Other Modules:**  
-   Do not instantiate LLM clients or handle provider-specific logic outside of `@config.py`.
-3. **Duplicating Schema Strings:**  
-   Always use the schema constants from `@config.py` rather than redefining them in other files.
-4. **Bypassing Factory Functions:**  
-   Never instantiate LLM clients directly in downstream code; always use the provided factory functions.
+1. **Direct Environment Variable Access:**  
+   Do not access `os.environ` or `.env` files directly in downstream modules; always use the constants and functions provided by `@config.py`.
+2. **Direct LLM Instantiation:**  
+   Avoid instantiating LLM clients (e.g., `ChatOpenAI`, `ChatAnthropic`) directly in downstream code; use the factory functions in this module.
+3. **Schema Duplication:**  
+   Never redefine or hard-code schema strings elsewhere; always use the canonical definitions from `@config.py`.
+4. **Bypassing Caching:**  
+   Do not reimplement schema detection or LLM configuration logic outside this module, as this can lead to inconsistencies and performance issues.
 
 ---
 
 ## 7. Testing Requirements
 
-- When testing modules that depend on `@config.py`, use environment variable mocking to simulate different providers and credentials.
-- For schema detection, provide mock Neo4j responses to test both Python and JS/TS schema paths.
-- Test LLM factory functions with all supported providers and both small/large model options to ensure correct instantiation and configuration.
+- When testing modules that depend on `@config.py`, use environment variable mocking or test `.env` files to simulate different configurations and provider selections.
+- For schema detection, provide a mock or test Neo4j instance to ensure reliable and isolated tests.
+- When testing LLM instantiation, use provider-specific test keys or mock LLM clients to avoid incurring real API costs.
 
 ---
 
 **Summary:**  
-`@config.py` is the backbone of configuration, schema management, and LLM instantiation in the CodeGraph codebase. It is tightly integrated with nearly all major subsystems, providing a unified and provider-agnostic interface for critical resources. All environment management, schema detection, and LLM client creation must be routed through this file to maintain consistency, reliability, and ease of maintenance across the project.
+`@config.py` is the backbone of configuration, schema, and LLM management in the CodeGraph codebase. It enforces a centralized, provider-agnostic, and consistent approach to resource access, and is a critical integration point for nearly all major subsystems. All configuration, schema, and LLM-related logic must flow through this module to ensure maintainability, scalability, and correctness across the project.
 
 ## Questions for Human Clarification
 
-1. **LLM Provider Selection Rationale:** What business or technical considerations led to supporting Anthropic, OpenAI, and Google as LLM providers in this file? Are there specific use cases or customer requirements that drove the inclusion of these particular providers, and is there an anticipated need to support additional providers in the future?
+1. **What business or technical considerations led to supporting multiple LLM providers (Anthropic, OpenAI, Google) within a single configuration module, and are there specific scenarios or user requirements that dictate which provider should be selected by default?**
 
-2. **Schema Detection and Caching Strategy:** Why was the decision made to cache schema detection results within this configuration file? Are there known scenarios where the schema might change at runtime, and if so, how should such changes be handled to avoid stale or inconsistent schema information?
+2. **How should the system behave if the detected codebase language or schema does not match any of the canonical options (e.g., a codebase that is not Python or JS/TS), and are there plans to support additional languages or schemas in the future?**
 
-3. **Environment Variable Management:** Are there any security, compliance, or operational constraints that influenced how environment variables (such as API keys and database credentials) are loaded and exposed in this file? For example, are there requirements around secret rotation, multi-environment deployments, or auditability that shaped the current approach?
+3. **Are there any security or compliance requirements that influenced how sensitive environment variables (such as API keys and database credentials) are loaded, cached, or exposed by this module, especially in shared or production environments?**
 
-4. **Provider-Agnostic Abstraction Goals:** What were the main challenges or goals in designing the LLM factory functions to be provider-agnostic? Are there edge cases or provider-specific behaviors that developers should be aware of when extending or modifying these abstractions?
+4. **What historical challenges or incidents (e.g., configuration drift, provider outages, schema mismatches) motivated the decision to centralize all configuration and LLM instantiation logic in this file, rather than distributing it across the codebase?**
 
-5. **Schema Canonicalization Decisions:** How were the canonical schema strings for Python and JS/TS codebases determined, and are there domain-specific reasons for their current structure? Should developers expect these schemas to evolve, and if so, what process should be followed to update them across the codebase?
+5. **Are there any non-obvious edge cases or failure modes (such as partial environment variable loading, intermittent Neo4j connectivity, or LLM provider rate limits) that this module is expected to handle gracefully, and what is the intended fallback behavior in those situations?**
 
 > Note: These questions are designed to capture contextual information that AI coding tools cannot infer from the code alone. Human developers should provide answers to improve the documentation and help AI coding tools better understand this file's implementation details, design decisions, and business context.

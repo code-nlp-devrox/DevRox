@@ -1,0 +1,185 @@
+---
+description: Provides utility functions for interacting with Neo4j databases in the knowledge graph workflow.
+globs: codegraph/kg_gen_workflow/neo4j_utils.py,codegraph/codegraph/text_to_cypher.py,codegraph/codegraph/topological_order.py,codegraph/filewise_documentation/filewise_documentation_workflow.py,codegraph/hi_docs/topicwise_documentation_workflow.py
+alwaysApply: false
+---
+
+# Documentation for `@neo4j_utils.py`
+
+---
+
+## 1. File Purpose and Overview
+
+`@neo4j_utils.py` provides centralized utility functions for establishing, validating, and managing connections to a Neo4j graph database within the codebase. Its core purpose is to abstract the complexity of Neo4j driver initialization, including robust fallback mechanisms for connection failures, authentication, and SSL issues. This ensures that all components in the codebase interact with Neo4j through a consistent, reliable interface, reducing duplication and error-prone connection logic.
+
+---
+
+## 2. Codebase Integration
+
+### ARCHITECTURAL ROLE
+
+`@neo4j_utils.py` acts as the canonical gateway for all Neo4j database connectivity in the codebase. It encapsulates the logic for creating and validating Neo4j driver instances, handling authentication, connection timeouts, and fallback strategies for various connection schemes (e.g., `neo4j`, `bolt`, `bolt+ssc`). By centralizing this logic, it enforces uniformity and reliability in how the codebase interacts with the Neo4j database, regardless of the consuming module.
+
+### KEY RESPONSIBILITIES
+
+- **Connection Management:**  
+  Handles the creation and validation of Neo4j driver instances, including lightweight connectivity checks to ensure the driver is ready for use.
+- **Fallback and Error Handling:**  
+  Implements a multi-step fallback strategy to recover from common connection issues, such as routing errors or SSL certificate problems.
+- **Configuration Abstraction:**  
+  Sources connection parameters from function arguments or environment variables, supporting flexible deployment and secure credential management.
+- **Logging:**  
+  Integrates with the codebase’s logging infrastructure to provide detailed diagnostics for connection attempts and failures.
+
+### UPSTREAM DEPENDENCIES
+
+- **Neo4j Python Driver (`neo4j`):**  
+  Directly imports and uses `GraphDatabase` and `Driver` for all database interactions.
+- **Python Standard Library:**  
+  - `os`: Reads environment variables for connection configuration.
+  - `logging`: Used for logging connection attempts, errors, and fallbacks.
+- **Neo4j Exception Classes:**  
+  Handles exceptions such as `ServiceUnavailable` to trigger fallback logic.
+
+### DOWNSTREAM DEPENDENTS
+
+A wide range of modules and workflows depend on `@neo4j_utils.py` for database connectivity, including but not limited to:
+
+- `codegraph/codegraph/text_to_cypher.py`
+- `codegraph/codegraph/topological_order.py`
+- `codegraph/filewise_documentation/filewise_documentation_workflow.py`
+- `codegraph/hi_docs/topicwise_documentation_workflow.py`
+- `codegraph/hi_docs/workflow_nodes.py`
+- `codegraph/kg_gen_workflow/github_kg/github_js_kg.py`
+- `codegraph/kg_gen_workflow/github_kg/github_py_graph.py`
+- `codegraph/chatbot/src/bot/reflection_bot.py`
+- `codegraph/chatbot/src/bot/search_engines.py`
+- `codegraph/chatbot/vector_index.py`
+- `codegraph/codegraph/config.py`
+- `codegraph/codegraph/storm_workflow.py`
+- `scripts/quick_recluster_demo.py`
+
+These modules invoke `get_neo4j_driver` to obtain a ready-to-use Neo4j driver, ensuring all database operations are routed through the standardized connection logic.
+
+### INTERFACES & INTERACTIONS
+
+- **API Surface:**  
+  Exposes two main functions:
+  - `_try`: Internal utility for attempting a single connection and validation.
+  - `get_neo4j_driver`: Public interface for obtaining a validated Neo4j driver, with built-in fallback and error handling.
+- **Data Flow:**  
+  Consuming modules call `get_neo4j_driver`, which returns a Neo4j `Driver` instance or `None` on failure. All downstream Cypher query execution and graph operations depend on this driver.
+- **Configuration Flow:**  
+  Connection parameters (URI, user, password) are sourced from function arguments or, if omitted, from environment variables (`NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD`).
+
+### INITIALIZATION & LIFECYCLE
+
+- **Initialization:**  
+  `@neo4j_utils.py` is imported and its functions are called on-demand by downstream modules whenever a Neo4j connection is required.
+- **Lifecycle:**  
+  - On first use, `get_neo4j_driver` attempts to establish a connection using the provided or environment-sourced parameters.
+  - If the initial attempt fails, it automatically retries with alternative connection schemes (e.g., switching from `neo4j` to `bolt` or `bolt+ssc`).
+  - The returned driver is then used for the duration of the consuming module’s operation.
+  - Logging is performed at each step to aid in debugging and monitoring.
+
+---
+
+## 3. Dependency Information
+
+**Functions Provided:**
+- `_try`: Attempts to create and validate a Neo4j driver connection.
+- `get_neo4j_driver`: Main entry point for obtaining a Neo4j driver with fallback logic.
+
+**Depended on by:**
+- `codegraph/codegraph/text_to_cypher.py`
+- `codegraph/codegraph/topological_order.py`
+- `codegraph/filewise_documentation/filewise_documentation_workflow.py`
+- `codegraph/hi_docs/topicwise_documentation_workflow.py`
+- `codegraph/hi_docs/workflow_nodes.py`
+- `codegraph/kg_gen_workflow/github_kg/github_js_kg.py`
+- `codegraph/kg_gen_workflow/github_kg/github_py_graph.py`
+- `codegraph/chatbot/src/bot/reflection_bot.py`
+- `codegraph/chatbot/src/bot/search_engines.py`
+- `codegraph/chatbot/vector_index.py`
+- `codegraph/codegraph/config.py`
+- `codegraph/codegraph/storm_workflow.py`
+- `scripts/quick_recluster_demo.py`
+
+**External Dependencies:**
+- `neo4j` Python driver (`GraphDatabase`, `Driver`, `ServiceUnavailable`)
+- `os` (for environment variables)
+- `logging` (for diagnostics)
+
+---
+
+## 4. File Structure
+
+- **Function: `_try(uri, user, password, timeout)`**
+  - Attempts to create a Neo4j driver and verify connectivity.
+  - Returns a valid driver instance or `None` on failure.
+  - Used internally by `get_neo4j_driver` for each connection attempt.
+
+- **Function: `get_neo4j_driver(uri=None, user=None, password=None, timeout=200)`**
+  - Main public interface for obtaining a Neo4j driver.
+  - Accepts explicit parameters or falls back to environment variables.
+  - Implements fallback logic: tries `neo4j` scheme, then `bolt`, then `bolt+ssc` if needed.
+  - Logs all connection attempts and errors.
+  - Returns a validated driver or `None` if all attempts fail.
+
+- **(Implicit) Logger**
+  - Used for logging connection attempts, errors, and fallback steps.
+  - Assumes a logger is configured elsewhere in the codebase.
+
+---
+
+## 5. Coding Rules and Guidelines
+
+1. **Centralize All Neo4j Connection Logic:**  
+   All modules must use `get_neo4j_driver` from `@neo4j_utils.py` for database connectivity; direct instantiation of Neo4j drivers elsewhere is discouraged.
+2. **Environment Variable Fallback:**  
+   If connection parameters are not provided, always fall back to `NEO4J_URI`, `NEO4J_USER`, and `NEO4J_PASSWORD` environment variables.
+3. **Consistent Logging:**  
+   All connection attempts and errors must be logged using the codebase’s logging infrastructure for traceability.
+4. **Fallback Strategy Enforcement:**  
+   The fallback sequence (`neo4j` → `bolt` → `bolt+ssc`) must be preserved to maximize connection reliability.
+
+---
+
+## 6. Anti-Patterns to Avoid
+
+1. **Bypassing `get_neo4j_driver`:**  
+   Do not create Neo4j driver instances directly in downstream modules; this breaks the standardized fallback and error handling logic.
+2. **Hardcoding Credentials:**  
+   Avoid hardcoding connection parameters in code; always use function arguments or environment variables.
+3. **Silent Failure:**  
+   Do not suppress or ignore connection errors; always ensure errors are logged for observability.
+
+---
+
+## 7. Testing Requirements
+
+- **Connection Fallback Testing:**  
+  Unit and integration tests should simulate various connection failure scenarios (e.g., routing errors, SSL issues) to verify that the fallback logic in `get_neo4j_driver` works as intended.
+- **Environment Variable Coverage:**  
+  Tests should cover both explicit parameter passing and environment variable-based configuration.
+- **Logging Verification:**  
+  Ensure that all connection attempts and errors are properly logged and can be traced in test logs.
+
+---
+
+**Summary:**  
+`@neo4j_utils.py` is a foundational utility module that standardizes and safeguards all Neo4j database connectivity across the codebase. By centralizing connection logic, implementing robust fallback strategies, and enforcing consistent configuration and logging, it enables all dependent modules to interact with the Neo4j database reliably and securely. All database access in the codebase should be routed through this module to maintain architectural integrity and operational resilience.
+
+## Questions for Human Clarification
+
+1. **What specific business or operational requirements drove the need for the multi-step fallback strategy in Neo4j connection handling (e.g., supporting multiple schemes like `neo4j`, `bolt`, `bolt+ssc`)? Are there particular deployment environments or customer use cases that necessitated this complexity?**
+
+2. **Are there any security or compliance considerations (such as handling of credentials, SSL enforcement, or audit logging) that influenced the design of the connection and authentication logic in this file? If so, what are the key requirements or constraints?**
+
+3. **Has the team encountered any historical issues or outages related to Neo4j connectivity that shaped the current error handling and validation approach? If yes, what were the lessons learned and how are they reflected in the current implementation?**
+
+4. **Are there any non-obvious edge cases or known limitations in how the utility handles Neo4j cluster configurations, load balancing, or failover scenarios that downstream consumers should be aware of?**
+
+5. **Is there a specific reason for sourcing configuration from both function arguments and environment variables, and are there recommended best practices or precedence rules for how these sources should be used in different deployment contexts?**
+
+> Note: These questions are designed to capture contextual information that AI coding tools cannot infer from the code alone. Human developers should provide answers to improve the documentation and help AI coding tools better understand this file's implementation details, design decisions, and business context.

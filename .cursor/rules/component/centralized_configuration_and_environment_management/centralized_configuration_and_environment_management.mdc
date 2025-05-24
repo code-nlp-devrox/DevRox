@@ -1,0 +1,390 @@
+---
+description: "Centralizes and secures environment variable, schema, and LLM provider management for all system components."
+globs: codegraph/codegraph/config.py,scripts/.env,.cursor/rules/component/configuration,_environment,_and_infrastructure_management/centralized_configuration_and_llm_management.mdc,.cursor/rules/module/codegraph/codegraph/config.py.mdc,README.md,.cursor/rules/component/configuration,_environment,_and_infrastructure_management/environment_variable_management.mdc
+alwaysApply: false
+---
+
+# Centralized Configuration and Environment Management Documentation
+
+Centralizes and secures environment variable, schema, and LLM provider management for all system components.
+
+## Subtopics
+
+- Environment Variable Management Standards
+
+## Product Requirements: Centralized Configuration and Environment Management
+
+### 1. Main Purpose
+
+- Provide a single, secure, and reliable source for managing application configuration and environment variables across all environments (development, staging, production, etc.).
+- Enable dynamic updates and consistent propagation of configuration changes without requiring code redeployment.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Centralized Storage:** All configuration data and environment variables are stored in a central repository.
+- **Environment Segmentation:** Support for multiple environments (e.g., dev, test, prod) with clear separation and inheritance where appropriate.
+- **Versioning:** Track and manage versions of configuration sets, with the ability to roll back to previous versions.
+- **Access Control:** Role-based access to configuration data, with audit logging of changes.
+- **Dynamic Reloading:** Applications can fetch updated configurations at runtime without restarts.
+- **Encryption:** Sensitive values (e.g., secrets, API keys) are encrypted at rest and in transit.
+- **API and UI Access:** Provide both programmatic (API) and user interface (UI) methods for managing configurations.
+- **Change Notification:** Notify relevant services or users when configuration changes occur.
+- **Validation:** Enforce schema validation and required fields for configuration entries.
+
+---
+
+### 3. Critical Business Rules
+
+1. **No Downtime:** Configuration changes must not cause application downtime or instability.
+2. **Separation of Duties:** Only authorized users can modify production configurations.
+3. **Auditability:** All changes must be logged with user, timestamp, and change details.
+4. **Consistency:** Configuration values must be consistent across all instances of an environment.
+5. **Fallback Mechanism:** If the central service is unavailable, applications must use the last known good configuration.
+
+---
+
+### 4. User Requirements and Constraints
+
+- **User Roles:** Support for multiple user roles (e.g., admin, developer, auditor) with appropriate permissions.
+- **Usability:** Intuitive UI for non-technical users to view and update configurations.
+- **Performance:** Configuration retrieval must be low-latency to avoid impacting application startup or runtime.
+- **Integration:** Must integrate with existing CI/CD pipelines and deployment tools.
+- **Compliance:** Must comply with relevant security and data protection standards (e.g., GDPR, SOC2).
+
+---
+
+### 5. Important Edge Cases
+
+- **Partial Updates:** Handle cases where only part of a configuration is updated; ensure atomicity.
+- **Network Failures:** Applications must gracefully handle temporary loss of connectivity to the configuration service.
+- **Invalid Configurations:** Prevent deployment or application of invalid or incomplete configurations.
+- **Concurrent Edits:** Resolve conflicts when multiple users attempt to edit the same configuration simultaneously.
+- **Secret Rotation:** Support seamless rotation of secrets without service interruption.
+
+---## Usage Rules and Guidelines
+
+This section outlines the correct usage, conventions, and best practices for working with the **Centralized Configuration and Environment Management** component in the codebase.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Access configuration only through the provided interface or API.**
+  - Do **not** read configuration files or environment variables directly in application code.
+- **Load configuration at application startup.**
+  - Avoid reloading or mutating configuration at runtime unless explicitly supported.
+- **Use dependency injection (if available) to provide configuration to components.**
+- **Reference environment-specific values via the centralized manager, not hardcoded values.**
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Naming Conventions:**
+  - Use `UPPER_SNAKE_CASE` for environment variable keys.
+  - Use dot notation (e.g., `database.host`) for nested configuration keys.
+- **File Structure:**
+  - Place all configuration files in the `/config` directory.
+  - Separate environment-specific files (e.g., `config.development.json`, `config.production.json`).
+- **Environment Selection:**
+  - Use a single environment variable (e.g., `NODE_ENV` or `APP_ENV`) to determine which configuration to load.
+- **Immutable Configuration:**
+  - Treat configuration objects as read-only after initialization.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Directly accessing process environment variables (`process.env`) throughout the codebase.**
+- **Hardcoding configuration values in source files.**
+- **Modifying configuration objects at runtime.**
+- **Duplicating configuration keys across multiple files or locations.**
+- **Failing to validate required configuration values at startup.**
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Add new configuration keys to the appropriate environment file and document their purpose.**
+- **Update configuration schemas or validation logic when introducing new keys.**
+- **Maintain backward compatibility when possible; provide sensible defaults for new options.**
+- **Write tests to ensure new configuration options are loaded and validated correctly.**
+- **Document any new environment variables or configuration options in the project README or configuration reference.**
+
+---
+
+### 5. Constraints and Limitations
+
+- **Configuration is loaded once at startup and is not dynamically reloaded.**
+- **Sensitive values (e.g., secrets, passwords) should be managed via secure environment variables or secret management tools, not committed to version control.**
+- **Configuration files should not contain executable code or logic.**
+- **The centralized manager may not support all file formats (e.g., only JSON and YAML are supported).**
+- **Large or deeply nested configuration structures may impact performance or maintainability.**
+
+---
+
+By following these guidelines, developers can ensure consistent, secure, and maintainable use of centralized configuration and environment management throughout the codebase.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `config.py` | Sure! Please provide the columns you want summarized, or clarify the context for each column in config.py. | Core functionality |
+| `.env` |  | Purpose                          | Key Components                          |
+|---------------------------------|---------------------------------------|
+| Store environment variables securely for app configuration. | Key-value pairs defining settings like API keys, database URLs, and ports. | |
+| `centralized_configuration_and_llm_management.mdc` | Sure! Please provide the columns you want summarized for the file **centralized_configuration_and_llm_management.mdc**. | Core functionality |
+| `config.py.mdc` | Sure! Please provide the columns or content from `config.py.mdc` you want summarized. | Core functionality |
+| `README.md` | Sure! Here’s a brief summary for the purpose and key components of a README.md file: | Purpose                          | Key Components                          |
+|---------------------------------|---------------------------------------|
+| Explain project overview and usage | Project title, description, installation, usage, license, and contribution guidelines | |
+| `environment_variable_management.mdc` | Sure! Please provide the columns you want summarized for **environment_variable_management.mdc**. | Core functionality |
+
+# Technical Analysis: Centralized Configuration and Environment Management
+
+This section provides a comprehensive technical analysis of the centralized configuration and environment management component, specifically as implemented in `codegraph/codegraph/config.py`. It is optimized for AI coding agents and tools, detailing architecture, implementation, integration, technical rules, and example usage.
+
+---
+
+## 1. Architecture and Design Patterns
+
+### Centralization and Single Source of Truth
+
+- **Centralized Module**: `config.py` is the authoritative source for all configuration, environment variable management, codebase schema detection, and LLM (Large Language Model) instantiation.
+- **Module-as-Singleton**: The module is imported once; its state (e.g., loaded environment variables, cached schema) is shared across the application.
+- **Factory Pattern**: LLM instantiation is abstracted via provider-agnostic and provider-specific factory functions.
+- **Caching**: Expensive operations (e.g., schema detection) are cached using `functools.lru_cache` and module-level variables.
+
+### Key Responsibilities
+
+- **Environment Variable Management**: Loads and exposes all required environment variables as constants.
+- **Schema and Language Detection**: Provides canonical schema strings and detection logic for Python and JS/TS codebases.
+- **LLM Client Instantiation**: Offers unified and provider-specific factory functions for Anthropic, OpenAI, and Google Gemini LLMs.
+- **Utility Functions**: Supplies helpers for safe attribute access and model name retrieval.
+
+---
+
+## 2. Technical Implementation
+
+### Code Organization
+
+- **Environment Variable Loading**: At the top of the file, using `python-dotenv` and `os.getenv`.
+- **Constants**: All configuration values (e.g., API keys, URIs, model names) are defined as module-level constants.
+- **Schema Strings**: Canonical schema definitions for Python and JS/TS are defined as constants.
+- **Factory Functions**: Unified and provider-specific LLM instantiation functions.
+- **Schema Detection**: Functions for detecting and caching the codebase schema and language.
+- **Utility Functions**: For safe LLM attribute access and model name retrieval.
+
+### Key Classes, Functions, and Constants
+
+#### Environment Variable Loading
+
+```python
+from dotenv import load_dotenv
+import os
+
+load_dotenv()  # Loads variables from .env into the environment
+
+NEO4J_URI = os.getenv("NEO4J_URI")
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+DEFAULT_LLM_PROVIDER = os.getenv("DEFAULT_LLM_PROVIDER", "anthropic").lower()
+# ... (other constants)
+```
+
+#### Schema Detection
+
+```python
+from functools import lru_cache
+
+SCHEMA_INFO = """..."""         # Canonical Python schema string
+JS_TS_SCHEMA_INFO = """..."""   # Canonical JS/TS schema string
+
+@lru_cache(maxsize=1)
+def get_schema_info() -> str:
+    """
+    Detects and returns the canonical schema string for the codebase.
+    Returns:
+        str: Canonical schema string (Python or JS/TS).
+    Side effects:
+        - Connects to Neo4j using env vars.
+        - Logs info/warnings.
+        - Caches result.
+    """
+    # ...implementation...
+
+@lru_cache(maxsize=1)
+def get_language_type() -> str:
+    """
+    Returns the detected codebase language ('python' or 'javascript').
+    Returns:
+        str: 'python' or 'javascript'
+    """
+    # ...implementation...
+```
+
+#### LLM Client Instantiation
+
+```python
+def get_llm(
+    model_name=None, temperature=None, max_tokens=None,
+    provider=None, use_large_model=False, **kwargs
+):
+    """
+    Unified factory for LLM client instantiation.
+    Args:
+        model_name (str): Optional model name.
+        temperature (float): Optional temperature.
+        max_tokens (int): Optional max tokens.
+        provider (str): 'anthropic', 'openai', or 'google'.
+        use_large_model (bool): Use large model variant.
+        **kwargs: Passed to provider-specific factory.
+    Returns:
+        LLM client instance.
+    Raises:
+        ValueError: If provider is unsupported.
+    """
+    # ...implementation...
+
+def get_claude_llm(...):  # Anthropic
+    # ...implementation...
+
+def get_openai_llm(...):  # OpenAI
+    # ...implementation...
+
+def get_gemini_llm(...):  # Google Gemini
+    # ...implementation...
+
+def get_provider_llm(use_large_model=False, temperature=0, max_tokens=8000):
+    """
+    Returns a configured LLM client for the default or specified provider.
+    """
+    # ...implementation...
+```
+
+#### Utility Functions
+
+```python
+def get_llm_attribute(llm, attr_name, default="Not available"):
+    """
+    Safely retrieves an attribute from an LLM client.
+    """
+    # ...implementation...
+
+def get_model_name(llm):
+    """
+    Returns the model name for a given LLM client.
+    """
+    # ...implementation...
+```
+
+#### Neo4j Driver Re-export
+
+```python
+from codegraph.kg_gen_workflow.neo4j_utils import get_neo4j_driver
+```
+
+---
+
+## 3. Integration Points
+
+- **Environment Variables**: Loaded from `scripts/.env` at import time; exposed as constants.
+- **Downstream Modules**: Must import all configuration, schema, and LLM logic from `config.py`. Direct access to `os.environ` or `.env` is strictly prohibited.
+- **LLM Usage**: All LLM instantiation must use the provided factory functions.
+- **Schema Usage**: All schema access must use `get_schema_info()` or the canonical schema constants.
+- **Neo4j Access**: For advanced use, the Neo4j driver is re-exported.
+
+---
+
+## 4. Technical Rules
+
+The following rules are enforced by both code and the standards in `.cursor/rules/component/configuration,_environment,_and_infrastructure_management/centralized_configuration_and_llm_management.mdc`:
+
+- **Centralized Access**: All configuration, schema, and LLM logic must go through `config.py`.
+- **No Direct Environment Access**: Never access `os.environ` or `.env` directly outside this module.
+- **No Direct LLM Instantiation**: LLM clients must only be instantiated via factory functions in `config.py`.
+- **Provider-Agnostic Factories**: Use `get_llm` or `get_provider_llm` for LLM instantiation.
+- **Canonical Schemas**: Use `SCHEMA_INFO` and `JS_TS_SCHEMA_INFO` as the single source of truth.
+- **Caching**: Use `lru_cache` for expensive operations (e.g., schema detection).
+- **Error Handling**: Raise descriptive errors for unsupported providers; log and fallback for missing/invalid configuration.
+- **Extension**: Add new configuration options, LLM providers, or schema types only by extending this module and updating documentation.
+- **Testing**: All changes must be covered by unit tests, especially for configuration loading and LLM instantiation.
+
+---
+
+## 5. Example Usage
+
+### Importing and Using Configuration
+
+```python
+from codegraph.codegraph.config import (
+    get_provider_llm,
+    get_schema_info,
+    get_language_type,
+    NEO4J_URI,
+)
+
+# Get the canonical schema for the codebase
+schema = get_schema_info()
+
+# Get the detected language type
+language = get_language_type()
+
+# Instantiate the default LLM (provider and model size controlled by env or args)
+llm = get_provider_llm(use_large_model=True)
+
+# Use the LLM
+response = llm.invoke("Explain the schema above.")
+```
+
+### Adding a New Environment Variable
+
+1. Add the variable to `.env` (e.g., `NEW_API_KEY=...`).
+2. In `config.py`:
+    ```python
+    NEW_API_KEY = os.getenv("NEW_API_KEY")
+    ```
+3. Use `NEW_API_KEY` in new or existing functions as needed.
+
+### Adding a New LLM Provider
+
+1. Implement a new provider-specific factory (e.g., `get_newprovider_llm()`).
+2. Extend `get_llm` and `get_provider_llm` to support the new provider.
+3. Update documentation and tests.
+
+---
+
+## Summary Table
+
+| Function/Constant         | Purpose                                 | Inputs                        | Returns         | Side Effects / Notes                |
+|--------------------------|-----------------------------------------|-------------------------------|-----------------|-------------------------------------|
+| `NEO4J_URI`, ...         | DB credentials from env                 | -                             | str             | Loaded at import                    |
+| `SCHEMA_INFO`, ...       | Canonical schema strings                | -                             | str             | Use as single source of truth       |
+| `get_schema_info()`      | Detects and returns codebase schema     | None                          | str             | Caches result, logs, DB access      |
+| `get_language_type()`    | Returns codebase language               | None                          | str             | Caches result                       |
+| `get_llm()`              | Unified LLM factory                     | model, temp, provider, ...    | LLM instance    | Raises ValueError for bad provider  |
+| `get_claude_llm()`       | Anthropic LLM factory                   | model, temp, ...              | ChatAnthropic   |                                     |
+| `get_openai_llm()`       | OpenAI LLM factory                      | model, temp, ...              | ChatOpenAI      |                                     |
+| `get_gemini_llm()`       | Google Gemini LLM factory               | model, temp, ...              | ChatGoogleGenAI |                                     |
+| `get_provider_llm()`     | LLM by default/specified provider       | use_large_model, ...          | LLM instance    |                                     |
+| `get_llm_attribute()`    | Safe LLM attribute access               | llm, attr, default            | any             | Handles provider differences        |
+| `get_model_name()`       | Get LLM model name                      | llm                           | str             | Handles provider differences        |
+| `get_neo4j_driver`       | Neo4j driver (re-exported)              | uri, user, password           | driver          | For advanced DB access              |
+
+---
+
+## Anti-Patterns to Avoid
+
+- **Direct environment variable access** in downstream code.
+- **Direct LLM instantiation** outside this module.
+- **Schema duplication** or hardcoding.
+- **Bypassing caching** for schema detection.
+
+---
+
+## Conclusion
+
+- `config.py` is the single, authoritative source for all configuration, schema, and LLM management in CodeGraph.
+- All extensions, refactoring, or downstream usage must go through its well-documented, provider-agnostic interfaces.
+- Adhering to these patterns ensures consistency, security, and maintainability across the system.
+
+**For further details, always consult the in-file docstrings and the `.mdc` rules documentation.**
