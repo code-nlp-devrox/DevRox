@@ -1,0 +1,268 @@
+---
+description: "Provides Docker-based containerization for reproducible, secure, and efficient deployment of documentation and analysis workflows."
+globs: docker/highlevel-docs-ecs-docker/Dockerfile,.dockerignore
+alwaysApply: false
+---
+
+# Containerization and Deployment Infrastructure Documentation
+
+Provides Docker-based containerization for reproducible, secure, and efficient deployment of documentation and analysis workflows.
+
+## Product Requirements: Containerization and Deployment Infrastructure
+
+### 1. Main Purpose
+
+- To provide a standardized, scalable, and reliable environment for packaging, deploying, and running application components using container technologies (e.g., Docker, Kubernetes).
+- To streamline the deployment process, enabling rapid, consistent releases across multiple environments (development, staging, production).
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Container Orchestration:** Support for automated deployment, scaling, and management of containerized applications (e.g., Kubernetes, Docker Swarm).
+- **Image Management:** Secure storage, versioning, and retrieval of container images (e.g., integration with private/public registries).
+- **Automated Build and Deployment Pipelines:** CI/CD integration for automated building, testing, and deployment of containers.
+- **Resource Allocation and Scaling:** Dynamic allocation of compute resources and auto-scaling based on load.
+- **Service Discovery and Networking:** Internal DNS, load balancing, and secure service-to-service communication.
+- **Monitoring and Logging:** Centralized logging, metrics collection, and health checks for containers and infrastructure.
+- **Security and Compliance:** Role-based access control (RBAC), image vulnerability scanning, and network policies.
+
+---
+
+### 3. Critical Business Rules
+
+1. **Immutability:** All deployments must use immutable container images; no changes allowed post-deployment.
+2. **Rollback Capability:** Must support automated rollback to previous stable versions in case of deployment failures.
+3. **Environment Parity:** Containers must run identically across all environments to prevent "works on my machine" issues.
+4. **Resource Isolation:** Each container must be isolated to prevent resource contention and security breaches.
+5. **Auditability:** All deployment actions must be logged and auditable for compliance purposes.
+
+---
+
+### 4. User Requirements and Constraints
+
+- **Self-Service Deployments:** Developers must be able to trigger deployments with minimal operations intervention.
+- **Minimal Downtime:** Deployments should support zero-downtime or blue/green deployment strategies.
+- **Access Control:** Only authorized users can deploy, update, or roll back containers.
+- **Platform Compatibility:** Must support both cloud and on-premises infrastructure.
+- **Resource Limits:** Enforce CPU, memory, and storage quotas per container/service.
+- **Documentation:** Clear documentation for deployment processes and troubleshooting.
+
+---
+
+### 5. Important Edge Cases
+
+- **Partial Deployment Failures:** Handle scenarios where only a subset of containers fail to deploy or start.
+- **Image Corruption or Unavailability:** Gracefully handle missing or corrupted container images in the registry.
+- **Resource Exhaustion:** Prevent system-wide outages if resource limits are exceeded by one or more containers.
+- **Network Partitioning:** Ensure service availability and data consistency during network splits or outages.
+- **Configuration Drift:** Detect and alert if running containers deviate from the declared configuration or image version.
+- **Secret Management Failures:** Securely handle cases where secrets (e.g., API keys, passwords) are missing or misconfigured.
+
+---## Usage Rules and Guidelines
+
+This section outlines the correct usage, conventions, and best practices for working with **Containerization and Deployment Infrastructure** in this codebase. Adhering to these guidelines will help ensure consistency, reliability, and maintainability across environments.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Dockerfiles**:  
+  - Place all Dockerfiles in the `/docker` directory, named as `Dockerfile.<service>`.
+  - Use multi-stage builds where possible to minimize image size.
+  - Always specify explicit base image versions (e.g., `FROM node:18.16-alpine`).
+
+- **Docker Compose**:  
+  - Define services in `docker-compose.yml` at the project root.
+  - Use environment variables for configuration; do not hardcode secrets or credentials.
+  - Mount volumes for local development only; avoid in production unless necessary.
+
+- **Kubernetes Manifests**:  
+  - Store manifests in `/k8s` directory, organized by environment (e.g., `/k8s/dev`, `/k8s/prod`).
+  - Use `ConfigMap` and `Secret` resources for configuration and sensitive data.
+
+---
+
+### 2. Patterns and Conventions
+
+- **Naming**:  
+  - Container images should be named as `<project>-<service>:<tag>`.
+  - Use lowercase and hyphens for all resource names.
+
+- **Tagging**:  
+  - Always tag images with the Git commit SHA and a semantic version (e.g., `myapp-api:1.2.3-abc1234`).
+  - Avoid using the `latest` tag in production deployments.
+
+- **Configuration**:  
+  - Use `.env` files for local development; never commit secrets to version control.
+  - Reference environment variables in Docker Compose and Kubernetes manifests using `${VAR_NAME}` syntax.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Do Not**:
+  - Build images with unnecessary dependencies or tools.
+  - Run containers as root unless absolutely required.
+  - Store persistent data inside containers; use external volumes or managed storage.
+  - Hardcode environment-specific values in Dockerfiles or manifests.
+
+- **Avoid**:
+  - Using mutable tags (e.g., `latest`) for deployments.
+  - Overly complex multi-container setups in a single Compose file.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **When Adding a New Service**:
+  1. Create a new Dockerfile in `/docker` and update `docker-compose.yml` or Kubernetes manifests.
+  2. Follow existing patterns for health checks, environment variables, and resource limits.
+  3. Document any new configuration options in the service README.
+
+- **When Modifying Existing Infrastructure**:
+  - Test changes locally with `docker-compose` before pushing.
+  - Use staging environments for integration testing.
+  - Update image tags and version numbers consistently across manifests.
+
+- **Security**:
+  - Regularly update base images to address vulnerabilities.
+  - Use non-root users in containers where possible.
+  - Scan images for vulnerabilities before deployment.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Resource Limits**:  
+  - All containers must specify CPU and memory limits in Kubernetes manifests.
+
+- **Compatibility**:  
+  - Only support Docker Engine >= 20.x and Kubernetes >= 1.22.
+
+- **Build Context**:  
+  - Keep Docker build contexts minimal; use `.dockerignore` to exclude unnecessary files.
+
+- **Secrets Management**:  
+  - Do not store secrets in code or Docker images; use environment variables or secret management tools.
+
+---
+
+**Note:**  
+For more detailed examples and templates, refer to the `/docker/README.md` and `/k8s/README.md` files in the repository. If you encounter issues or have questions, consult the DevOps team before making significant changes.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `Dockerfile` |  | Purpose                              | Key Components                          |
+|------------------------------------|---------------------------------------|
+| Automate container image creation  | FROM, RUN, COPY, CMD, ENV, EXPOSE     | |
+| `.dockerignore` |  | Purpose                                      | Key Components                          |
+|----------------------------------------------|---------------------------------------|
+| Exclude files/folders from Docker build context to reduce image size and build time. | Patterns specifying files/directories to ignore during Docker build. | |
+
+# Functional Requirements & Features: Containerization and Deployment Infrastructure
+
+This section defines the functional requirements and product features for the **Containerization and Deployment Infrastructure** as implemented in the `docker/highlevel-docs-ecs-docker/Dockerfile` and its associated `.dockerignore` file. These requirements are intended for AI coding agents to ensure the integrity, reproducibility, and security of the containerization process for the DevRox documentation workflow.
+
+---
+
+## 1. Core Functionality
+
+### 1.1. Container Image Construction
+- **Base Image Selection:**  
+  - Use `python:3.9-slim` as the base image to ensure a lightweight, secure, and efficient runtime environment.
+- **Working Directory Setup:**  
+  - Set the working directory to `/app/DevRox` within the container for all subsequent operations.
+- **Dependency Management:**  
+  - Copy `codegraph/filewise_documentation/requirements.txt` into the container.
+  - Install all Python dependencies listed in `requirements.txt` using `pip install --no-cache-dir`.
+- **Application Code Inclusion:**  
+  - Copy the entire project directory into the container to ensure all source code and resources are available.
+- **Entrypoint/Default Command:**  
+  - Set the default command to execute `python -m codegraph.hi_docs.hi_docs_workflow` upon container start.
+
+### 1.2. Build Context Optimization
+- **File Exclusion via `.dockerignore`:**
+  - Exclude unnecessary files and directories from the build context, including:
+    - Local virtual environments (`.venv/`)
+    - Git metadata (`.git/`)
+    - Python bytecode and cache files (`__pycache__/`, `*.pyc`, `*.pyo`, `*.pyd`)
+    - Environment files (`.env`, `.Python`)
+    - Test caches (`.pytest_cache/`)
+
+---
+
+## 2. User Problems Solved
+
+- **Reproducibility:**  
+  Ensures consistent environments across all deployments, eliminating "works on my machine" issues.
+- **Portability:**  
+  Enables deployment on any Docker-compatible platform, including local, cloud, and orchestration services (e.g., AWS ECS).
+- **Automation:**  
+  Automates the documentation workflow, making the container ready for CI/CD pipelines and ECS tasks.
+- **Efficiency:**  
+  Reduces image size and build times by using a slim base image and excluding unnecessary files.
+- **Security:**  
+  Prevents sensitive or irrelevant files (e.g., `.env`, `.git`) from being included in the image, reducing risk of data leakage.
+
+---
+
+## 3. Acceptance Criteria
+
+1. **Image Construction**
+   - The Dockerfile must build successfully on any standard Docker engine.
+   - The resulting image must use `python:3.9-slim` as its base.
+   - The working directory inside the container must be `/app/DevRox`.
+   - All dependencies in `requirements.txt` must be installed without cache.
+   - All project files (excluding those in `.dockerignore`) must be present in the image.
+   - The default command must execute `python -m codegraph.hi_docs.hi_docs_workflow` on container start.
+
+2. **File Exclusion**
+   - The following must not be present in the final image:
+     - `.venv/`, `.git/`, `__pycache__/`, `*.pyc`, `*.pyo`, `*.pyd`, `.Python`, `.env`, `.pytest_cache/`
+   - The Docker build context must not include any files or directories listed in `.dockerignore`.
+
+3. **Deployment Readiness**
+   - The container must start and execute the documentation workflow without manual intervention.
+   - The image must be suitable for deployment in AWS ECS and similar environments.
+
+4. **Performance**
+   - The image size must be minimized by using a slim base and excluding unnecessary files.
+   - Build times must be optimized by reducing the build context and using `--no-cache-dir` for pip installs.
+
+5. **Security**
+   - No sensitive files (e.g., `.env`, `.git`) are included in the image.
+   - Only necessary application code and dependencies are present.
+
+---
+
+## 4. Feature Dependencies
+
+- **Python Application Code:**  
+  The containerization process depends on the presence and correctness of the Python application code and its `requirements.txt`.
+- **Docker Engine:**  
+  Requires a compatible Docker engine for building and running the image.
+- **.dockerignore File:**  
+  Relies on the `.dockerignore` file to optimize the build context and enforce file exclusion.
+- **AWS ECS or Compatible Orchestration:**  
+  For deployment, integration with AWS ECS or similar container orchestration platforms is assumed.
+
+---
+
+## 5. Edge Cases
+
+- **Missing or Malformed `requirements.txt`:**  
+  The build must fail with a clear error if `requirements.txt` is missing or contains invalid entries.
+- **Absent `.dockerignore`:**  
+  If `.dockerignore` is missing, the build context may include unnecessary files, leading to larger images and potential security risks.
+- **Sensitive Files Not Excluded:**  
+  If new sensitive files are added to the project, they must be added to `.dockerignore` to prevent accidental inclusion.
+- **Entrypoint Failure:**  
+  If the specified Python module (`codegraph.hi_docs.hi_docs_workflow`) is missing or fails to execute, the container must exit with a non-zero status and log the error.
+- **Platform Compatibility:**  
+  The image must remain compatible with both local Docker environments and cloud-based orchestrators (e.g., ECS), handling differences in environment variables or file paths gracefully.
+
+---
+
+**Note:**  
+All modifications to the Dockerfile or `.dockerignore` must preserve these functional requirements to ensure reliable, secure, and efficient containerization and deployment of the DevRox documentation workflow.

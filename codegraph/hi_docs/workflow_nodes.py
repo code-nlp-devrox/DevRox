@@ -1375,24 +1375,24 @@ def categorize_summaries(state: DocumentationState) -> DocumentationState:
         
         Your reply **must** be valid JSON in this exact shape (no extra keys):
         ```json
-        {
+        {{{{
           "topics": [
-            {
+            {{{{
               "topic": "<Feature Name>",
               "summary": "<one-line blurb>",
               "files": ["path/a.py", "path/b.py"],
               "summaries": ["Summary_1", "Summary_5"],  // keep for traceability
               "sub_topics": [
-                {
+                {{{{
                   "sub_topic": "<Sub-feature Name>",
                   "summary": "<blurb>",
                   "files": ["path/c.py"],
                   "summaries": ["Summary_2"]
-                }
+                }}}}
               ]
-            }
+            }}}}
           ]
-        }
+        }}}}
         ```
         
         **MANDATORY RULES**

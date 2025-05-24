@@ -1,0 +1,270 @@
+---
+description: "Automates the creation and validation of AWS Lambda layers supporting both Python and Node.js/TypeScript environments."
+globs: lambda-layer-project/lambda_typescript_test.py,lambda-layer-project/requirements.txt,lambda-layer-project/Dockerfile
+alwaysApply: false
+---
+
+# Polyglot Lambda Layer Build and Validation Documentation
+
+Automates the creation and validation of AWS Lambda layers supporting both Python and Node.js/TypeScript environments.
+
+## Product Requirements: Polyglot Lambda Layer Build and Validation
+
+### 1. Main Purpose
+
+- To automate the building, packaging, and validation of AWS Lambda layers that support multiple programming languages (polyglot), ensuring compatibility, reliability, and ease of deployment across diverse Lambda runtimes.
+
+### 2. Key Features and Functionalities
+
+- **Multi-language Support:**  
+  Ability to build Lambda layers for at least Python, Node.js, and Java runtimes.
+- **Automated Build Pipeline:**  
+  Scripted or CI-integrated process for building and packaging layers.
+- **Dependency Management:**  
+  Handles language-specific dependencies (e.g., `requirements.txt`, `package.json`, `pom.xml`).
+- **Validation Suite:**  
+  Automated tests to verify layer integrity and compatibility with target runtimes.
+- **Versioning:**  
+  Supports semantic versioning and changelog generation for each layer build.
+- **Artifact Storage:**  
+  Uploads built layers to a centralized artifact repository (e.g., S3).
+- **Logging and Reporting:**  
+  Provides detailed logs and build/validation reports.
+
+### 3. Critical Business Rules
+
+1. **Language Isolation:**  
+   Each language’s dependencies and files must be isolated to prevent cross-language conflicts.
+2. **Backward Compatibility:**  
+   New layer versions must not break existing Lambda functions unless explicitly intended.
+3. **Security Compliance:**  
+   All dependencies must be scanned for vulnerabilities before packaging.
+4. **Reproducibility:**  
+   Builds must be deterministic and reproducible given the same inputs.
+5. **Approval Workflow:**  
+   Layers must pass all validation checks before being published or promoted to production.
+
+### 4. User Requirements and Constraints
+
+- **Configurability:**  
+  Users must be able to specify target languages, dependency files, and runtime versions.
+- **Documentation:**  
+  Clear usage instructions and examples must be provided.
+- **Resource Limits:**  
+  Built layers must not exceed AWS Lambda layer size limits (currently 250 MB unzipped).
+- **Access Control:**  
+  Only authorized users can trigger builds or publish layers.
+- **Integration:**  
+  Should integrate with existing CI/CD pipelines and artifact repositories.
+
+### 5. Important Edge Cases
+
+- **Conflicting Dependencies:**  
+  Handle cases where different languages require conflicting versions of the same native library.
+- **Partial Build Failures:**  
+  If one language build fails, others should still proceed and report their status.
+- **Unsupported Runtimes:**  
+  Gracefully handle requests for unsupported or deprecated Lambda runtimes.
+- **Large Dependency Trees:**  
+  Warn or fail gracefully if dependencies cause the layer to exceed size limits.
+- **Validation Failures:**  
+  Prevent publishing of layers that fail validation, and provide actionable error messages.
+
+---
+
+This section provides a comprehensive overview of the requirements for developing a robust Polyglot Lambda Layer Build and Validation component. Developers should refer to these requirements to ensure all critical aspects are addressed during implementation.## Usage Rules and Guidelines
+
+This section outlines the correct usage, conventions, and best practices for working with the **Polyglot Lambda Layer Build and Validation** component. Adhering to these guidelines will help ensure consistency, maintainability, and reliability across the codebase.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Import and Reference:**  
+  Always import the Polyglot Lambda Layer Build and Validation module using the designated entry point (e.g., `from polyglot_lambda_layer import build_and_validate`).
+- **Configuration:**  
+  Provide all required configuration parameters (such as runtime, dependencies, and validation rules) explicitly when invoking the build or validation process.
+- **Integration:**  
+  Integrate the component into your CI/CD pipeline to automate layer building and validation before deployment.
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Directory Structure:**  
+  - Place all Lambda layer source files under a clearly named directory (e.g., `/lambda_layers/<layer_name>/`).
+  - Use a consistent naming convention for layer directories and files (e.g., `python/`, `nodejs/`, `requirements.txt`, `package.json`).
+- **Manifest Files:**  
+  - Always include a manifest file (e.g., `layer-config.yaml`) describing the layer’s metadata and dependencies.
+- **Validation Scripts:**  
+  - Store custom validation scripts in a `validation/` subdirectory within the layer directory.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Mixing Runtimes:**  
+  Avoid combining code for multiple runtimes (e.g., Python and Node.js) in the same layer unless explicitly supported.
+- **Hardcoding Paths:**  
+  Do not hardcode file paths; use environment variables or configuration files to manage paths.
+- **Skipping Validation:**  
+  Never bypass the validation step, even for minor changes. This can lead to runtime errors in production.
+- **Ignoring Dependency Management:**  
+  Failing to lock dependencies (e.g., using `requirements.txt` without a `requirements.lock`) can cause inconsistent builds.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Modular Extensions:**  
+  Add new runtime support or validation logic as separate modules to keep the codebase modular and maintainable.
+- **Comprehensive Testing:**  
+  Write unit and integration tests for any new build or validation logic.
+- **Documentation:**  
+  Update the layer’s manifest and documentation whenever you make changes or add features.
+- **Backward Compatibility:**  
+  Ensure that changes do not break existing layers or workflows unless a major version bump is warranted.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Supported Runtimes:**  
+  Only the runtimes listed in the official documentation are supported. Attempting to use unsupported runtimes may result in build failures.
+- **Layer Size Limits:**  
+  Be aware of AWS Lambda layer size limits (currently 50 MB zipped, 250 MB unzipped).
+- **Dependency Conflicts:**  
+  Conflicting dependencies between layers and Lambda functions are not automatically resolved.
+- **Platform Compatibility:**  
+  Build and validation processes may require specific OS environments (e.g., Linux for native dependencies).
+
+---
+
+By following these rules and guidelines, developers can ensure robust, maintainable, and scalable use of the Polyglot Lambda Layer Build and Validation component. For further details, refer to the official documentation or reach out to the maintainers.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `lambda_typescript_test.py` | Sure! Please provide the columns or the content of `lambda_typescript_test.py` so I can summarize accordingly. | Core functionality |
+| `requirements.txt` |  | Purpose                                   | Key Components                          |
+|-------------------------------------------|---------------------------------------|
+| Lists Python project dependencies for easy installation and environment setup. | Package names and optional version specifiers (e.g., `package==1.2.3`). | |
+| `Dockerfile` |  | Purpose                              | Key Components                          |
+|------------------------------------|---------------------------------------|
+| Automate container image creation  | Instructions like FROM, RUN, COPY, CMD| |
+
+# Functional Requirements & Features: Polyglot Lambda Layer Build and Validation
+
+This section defines the functional requirements and product features for the Polyglot Lambda Layer Build and Validation component, as implemented in `lambda-layer-project/lambda_typescript_test.py` and supported by the build process in `lambda-layer-project/Dockerfile`. These requirements are intended for AI coding agents and tools to ensure correct, robust, and maintainable implementation.
+
+---
+
+## 1. Core Functionality
+
+### 1.1. Environment Validation
+- **TypeScript Installation Check:**  
+  - Must verify the existence of the TypeScript module at `/opt/node_modules/typescript`.
+- **Node.js Binary Check:**  
+  - Must verify the existence of the Node.js binary at `/opt/bin/node`.
+
+### 1.2. Environment Inspection and Logging
+- **List Installed Binaries:**  
+  - If `/opt/bin` exists, must list all files in this directory and log them for diagnostic purposes.
+- **List TypeScript Files:**  
+  - If TypeScript is present, must list up to the first 10 files in the TypeScript module directory for inspection and logging.
+
+### 1.3. Dynamic TypeScript Functionality Test
+- **Test Script Generation:**  
+  - Must dynamically generate a Node.js script (`/tmp/test_typescript.js`) that:
+    - Requires the TypeScript module from the Lambda layer.
+    - Logs the TypeScript version.
+    - Uses TypeScript’s API to create a source file.
+    - Logs success or failure and exits with the appropriate code.
+
+### 1.4. Automated Execution and Result Capture
+- **Script Execution:**  
+  - Must execute the generated test script using the Node.js binary from the Lambda layer.
+  - Must capture the return code, standard output, and standard error from the execution.
+  - Must determine success based on the script’s exit code.
+
+### 1.5. Comprehensive Result Reporting
+- **Structured JSON Response:**  
+  - Must return a JSON response containing:
+    - Success status.
+    - Existence of TypeScript and Node.js.
+    - Details about binaries and TypeScript files.
+    - Execution result of the test script (output, errors).
+  - Must set HTTP status code to 200 (success) or 500 (failure).
+
+---
+
+## 2. User Problems Solved
+
+- **Polyglot Dependency Validation:**  
+  Ensures that Lambda layers built for both Python and Node.js/TypeScript environments are correctly configured and functional.
+- **Automated Diagnostics:**  
+  Provides automated, programmatic validation and diagnostics for Lambda layer contents, reducing manual verification and deployment errors.
+- **Cross-Language Support:**  
+  Enables Python Lambda functions to validate and leverage Node.js/TypeScript tools, supporting polyglot development and deployment.
+- **Debugging Aid:**  
+  Offers detailed inspection and logging of layer contents, aiding in troubleshooting and debugging deployment issues.
+
+---
+
+## 3. Acceptance Criteria
+
+1. **TypeScript and Node.js Presence:**
+   - The function must return `typescript_exists: true` and `node_exists: true` if both are present in the expected locations.
+2. **Directory Listing:**
+   - The response must include a list of files in `/opt/bin` (if present) and up to 10 files from `/opt/node_modules/typescript` (if present).
+3. **Test Script Execution:**
+   - The generated Node.js script must:
+     - Log the TypeScript version.
+     - Successfully use the TypeScript API to create a source file.
+     - Exit with code 0 on success, 1 on failure.
+   - The Lambda function must capture and return the script’s output and exit code.
+4. **Result Structure:**
+   - The JSON response must include:
+     - `success` (boolean)
+     - `typescript_exists` (boolean)
+     - `node_exists` (boolean)
+     - `details` (object with `bin_files` and `typescript_files`)
+     - `execution_result` (object with `returncode`, `stdout`, `stderr`)
+   - The HTTP status code must be 200 if `success` is true, otherwise 500.
+5. **Error Handling:**
+   - If any required component is missing or the test script fails, the function must return `success: false` and an appropriate error message in the response.
+
+---
+
+## 4. Feature Dependencies
+
+- **Lambda Layer Build Process:**
+  - Relies on the Dockerfile to correctly install and package:
+    - Python dependencies in `python/lib/python3.12/site-packages/`
+    - Node.js binaries (`node`, `npm`, `npx`) in `bin/`
+    - TypeScript compiler in `/opt/node_modules/typescript`
+- **AWS Lambda Runtime:**
+  - Assumes the Lambda function is executed in an environment where the layer is mounted at `/opt/`.
+- **File System Access:**
+  - Requires read access to `/opt/bin`, `/opt/node_modules/typescript`, and write access to `/tmp/` for script generation.
+
+---
+
+## 5. Edge Cases
+
+- **Missing Layer Components:**
+  - If `/opt/node_modules/typescript` or `/opt/bin/node` is missing, the function must report `success: false` and indicate which component is missing.
+- **Empty or Inaccessible Directories:**
+  - If `/opt/bin` or `/opt/node_modules/typescript` exists but is empty or unreadable, the function must handle gracefully and log the condition.
+- **Script Execution Failure:**
+  - If the Node.js script fails to execute (e.g., due to permission issues, missing dependencies, or runtime errors), the function must capture the error, set `success: false`, and include error details in the response.
+- **Large Directory Contents:**
+  - If the TypeScript module directory contains more than 10 files, only the first 10 must be listed in the response to avoid excessive payload size.
+- **/tmp Directory Unwritable:**
+  - If the Lambda function cannot write to `/tmp/`, it must fail gracefully and report the error in the response.
+- **Non-Standard Layer Structure:**
+  - If the layer is structured differently than expected, the function must detect and report the discrepancy.
+
+---
+
+**Note:**  
+All requirements must be preserved and validated in any code modifications to ensure continued support for polyglot Lambda layer validation and diagnostics.

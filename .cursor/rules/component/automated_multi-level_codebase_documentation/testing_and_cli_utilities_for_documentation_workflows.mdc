@@ -1,0 +1,284 @@
+---
+description: "Ensures reliability, correctness, and usability of documentation workflows through integration tests and CLI entry points."
+globs: codegraph/hi_docs/test_integration.py,scripts/run_hi_docs_summary.py,codegraph/hi_docs/test_memory_usage.py,codegraph/hi_docs/test_workflow.py
+alwaysApply: false
+---
+
+# Testing and CLI Utilities for Documentation Workflows Documentation
+
+Ensures reliability, correctness, and usability of documentation workflows through integration tests and CLI entry points.
+
+## Topic Hierarchy
+
+This is a subtopic of **Automated Multi-Level Codebase Documentation**.
+
+## Product Requirements: Testing and CLI Utilities for Documentation Workflows
+
+### 1. Main Purpose
+
+- Provide robust command-line tools and testing utilities to automate, validate, and streamline documentation workflows.
+- Ensure documentation quality, consistency, and compliance with organizational standards.
+
+---
+
+### 2. Key Features and Functionalities
+
+- **Automated Linting:**  
+  - Check documentation files for style, formatting, and structural issues.
+- **Link Validation:**  
+  - Detect and report broken or redirected links within documentation.
+- **Spell Checking:**  
+  - Identify spelling and basic grammar errors.
+- **Content Testing:**  
+  - Validate code snippets for correctness and up-to-date output.
+- **Batch Processing:**  
+  - Support running checks across multiple files or directories.
+- **Custom Rule Support:**  
+  - Allow users to define and enforce custom linting or validation rules.
+- **Integration Hooks:**  
+  - Provide CLI commands that can be integrated into CI/CD pipelines.
+- **Reporting:**  
+  - Generate human-readable and machine-readable reports (e.g., JSON, HTML).
+- **Configurable Exclusions:**  
+  - Allow users to exclude files, directories, or rules as needed.
+
+---
+
+### 3. Critical Business Rules
+
+- All documentation must pass validation checks before merging or publishing.
+- Custom rules must not override or bypass core compliance requirements.
+- CLI utilities must exit with appropriate status codes for CI/CD integration.
+- Reports must be reproducible and traceable to specific documentation versions.
+- Sensitive or internal documentation must not be exposed in public reports.
+
+---
+
+### 4. User Requirements and Constraints
+
+- **Ease of Use:**  
+  - Simple CLI commands with clear help and documentation.
+- **Cross-Platform Support:**  
+  - Must run on major operating systems (Linux, macOS, Windows).
+- **Performance:**  
+  - Should handle large documentation sets efficiently.
+- **Configurability:**  
+  - Users can customize rules, exclusions, and output formats.
+- **Minimal Dependencies:**  
+  - Avoid heavy or unnecessary dependencies to ensure fast setup.
+- **Accessibility:**  
+  - Output and error messages must be clear and actionable.
+
+---
+
+### 5. Important Edge Cases
+
+- Handling of non-standard file encodings or corrupted files.
+- Graceful failure when network resources (for link checking) are unavailable.
+- Correctly skipping or reporting on files excluded by configuration.
+- Detecting and reporting circular or recursive links.
+- Managing documentation with mixed content types (e.g., Markdown, reStructuredText, code blocks).
+- Handling very large files or directories without performance degradation.
+- Ensuring that partial or interrupted runs do not leave inconsistent states or reports.## Usage Rules and Guidelines
+
+This section outlines the correct usage, conventions, and best practices for integrating and maintaining **Testing and CLI Utilities for Documentation Workflows** within the codebase.
+
+---
+
+### 1. Correct Usage in the Codebase
+
+- **Import and Initialization**
+  - Always import CLI utilities from the designated module (e.g., `from docs_utils.cli import run_doc_tests`).
+  - Initialize CLI utilities in your project’s `scripts/` or `tools/` directory, not in core application logic.
+- **Execution**
+  - Run CLI commands via the terminal or as part of CI/CD scripts, not from within application runtime.
+  - Use provided command-line arguments and flags as documented in the utility’s help output (`--help`).
+
+---
+
+### 2. Required Patterns and Conventions
+
+- **Naming**
+  - Name new CLI commands and test scripts using kebab-case (e.g., `validate-links`, `check-examples`).
+- **Location**
+  - Place all documentation-related test scripts and CLI utilities under a dedicated directory (e.g., `docs_utils/` or `scripts/docs/`).
+- **Configuration**
+  - Store configuration files (e.g., `.docstest.yml`) at the project root.
+- **Logging**
+  - Use the built-in logging mechanism; avoid `print` statements for output.
+
+---
+
+### 3. Common Pitfalls and Anti-Patterns
+
+- **Direct Imports**
+  - **Avoid:** Importing CLI utilities directly into production code.
+- **Hardcoding Paths**
+  - **Avoid:** Hardcoding file paths; use relative paths or configuration variables.
+- **Ignoring Exit Codes**
+  - **Avoid:** Ignoring non-zero exit codes in CI/CD pipelines, as they indicate failed tests or checks.
+- **Duplicating Logic**
+  - **Avoid:** Duplicating test logic between CLI utilities and other test suites.
+
+---
+
+### 4. Best Practices for Extending or Modifying
+
+- **Modular Design**
+  - Structure new utilities as modular functions to facilitate testing and reuse.
+- **Documentation**
+  - Update the utility’s `--help` output and project documentation when adding or changing features.
+- **Testing**
+  - Add or update unit tests for any new or modified CLI commands.
+- **Backward Compatibility**
+  - Maintain backward compatibility for existing command-line arguments where possible.
+- **Code Review**
+  - Submit all changes via pull requests and request review from at least one other developer familiar with documentation workflows.
+
+---
+
+### 5. Constraints and Limitations
+
+- **Environment**
+  - Utilities are designed to run in Unix-like environments; Windows support may be limited.
+- **Dependencies**
+  - Some utilities may require external tools (e.g., `pandoc`, `markdownlint`). Ensure these are installed in CI/CD environments.
+- **Performance**
+  - Running all documentation tests on large projects may be time-consuming; consider scoping tests when possible.
+- **Scope**
+  - These utilities are intended for documentation workflows only; do not use them for general application testing.
+
+---
+
+By following these rules and guidelines, developers can ensure consistent, reliable, and maintainable documentation testing workflows across the codebase.## Relevant Files
+
+| File | Purpose | Key Components |
+| ---- | ------- | -------------- |
+| `test_integration.py` | Sure! Please provide the columns or the content of `test_integration.py` you want summarized. | Core functionality |
+| `run_hi_docs_summary.py` | Sure! Please provide the columns or the content of `run_hi_docs_summary.py` so I can summarize each accordingly. | Core functionality |
+| `test_memory_usage.py` | Sure! Please provide the columns or the content of `test_memory_usage.py` you want summarized. | Core functionality |
+| `test_workflow.py` | Sure! Please provide the columns or the content of `test_workflow.py` so I can summarize accordingly. | Core functionality |
+
+# Functional Requirements & Features
+
+## Testing and CLI Utilities for Documentation Workflows
+
+This section defines the functional requirements and product features for the testing and CLI utilities supporting the documentation workflow, as implemented in the following files:
+
+- `codegraph/hi_docs/test_integration.py`
+- `scripts/run_hi_docs_summary.py`
+- `codegraph/hi_docs/test_memory_usage.py`
+- `codegraph/hi_docs/test_workflow.py`
+
+These requirements are structured for AI coding agents to ensure preservation of core functionality during code modification.
+
+---
+
+## 1. Core Functionality
+
+### 1.1 Integration Testing (`test_integration.py`)
+- **Environment Setup:** Load Neo4j credentials and repository information from `.env` or environment variables.
+- **Workflow Instantiation:** Create a `DocumentationWorkflow` instance with test parameters.
+- **Graph Building:** Execute the `_build_graph()` method to test Neo4j connectivity and driver handling.
+- **Resource Management:** Ensure the Neo4j driver is closed after the test, regardless of outcome.
+- **Logging & Error Handling:** Log progress and errors using Python’s logging module.
+- **Test Feedback:** Print or return clear success/failure status.
+
+### 1.2 CLI Utility for Documentation Summary (`run_hi_docs_summary.py`)
+- **Command-Line Interface:** Provide a CLI to run the documentation workflow and output the markdown summary.
+- **Provider Selection:** Allow user to specify the LLM provider via `--provider`.
+- **Custom Description:** Accept a custom repository description via `--description`.
+- **Environment Management:** Load credentials from `.env` or environment; unset `REPO_NAME` and `REPO_OWNER` to prevent downstream ECS triggers.
+- **Output:** Print the generated markdown summary (`enhanced_markdown` or `final_summary`) to stdout.
+
+### 1.3 Memory Usage Testing (`test_memory_usage.py`)
+- **Memory Monitoring:** Test and demonstrate memory usage utilities:
+  - `get_memory_usage()`: Report current memory usage.
+  - `log_memory_usage()`: Log memory usage with a custom message.
+  - `memory_monitored`: Decorator to log memory before/after function execution.
+  - `trim_large_content()`: Trim large text fields in state objects to reduce memory footprint.
+- **Test Scenarios:** Simulate high memory usage, verify memory reporting, and test content trimming in nested structures.
+
+### 1.4 Full Workflow Testing (`test_workflow.py`)
+- **Comprehensive Workflow Execution:** Run the full documentation workflow and validate outputs.
+- **Environment Validation:** Check for required Neo4j environment variables.
+- **Result Verification:**
+  - Ensure clusters, subclusters, and topics are generated.
+  - Verify presence of the final summary.
+  - Confirm Neo4j driver objects are removed from the final state.
+  - Log topic hierarchy and check for errors.
+- **Logging:** Log to both console and file (`hi_docs_test.log`).
+- **Result Persistence:** Save workflow results to `workflow_result.json` for debugging.
+
+---
+
+## 2. User Problems Solved
+
+- **Integration Assurance:** Early detection of connectivity or integration issues with Neo4j.
+- **Manual and Automated Testing:** Enable both ad-hoc and CI/CD-based validation of the documentation workflow.
+- **Performance Monitoring:** Prevent memory leaks and excessive resource consumption.
+- **Debugging Support:** Provide detailed logs and result files for troubleshooting.
+- **Customizable Execution:** Allow users to specify providers and descriptions for flexible testing.
+- **Safe Experimentation:** Ensure local runs do not trigger downstream production tasks.
+
+---
+
+## 3. Acceptance Criteria
+
+### 3.1 Integration Testing
+- The test must:
+  1. Load all required environment variables.
+  2. Instantiate the workflow and call `_build_graph()` without running the full workflow.
+  3. Close the Neo4j driver after execution, even on error.
+  4. Log all errors and print a clear pass/fail message.
+  5. Return a boolean indicating test success.
+
+### 3.2 CLI Utility
+- The CLI must:
+  1. Accept `--provider` and `--description` arguments.
+  2. Load environment variables and unset `REPO_NAME`/`REPO_OWNER`.
+  3. Instantiate and run the documentation workflow.
+  4. Output the markdown summary to stdout.
+  5. Not trigger any downstream ECS or production tasks.
+
+### 3.3 Memory Usage Testing
+- The test must:
+  1. Allocate large data to simulate high memory usage.
+  2. Accurately report memory usage before and after allocation.
+  3. Log memory usage with custom messages.
+  4. Apply `memory_monitored` decorator and verify before/after logs.
+  5. Trim large content fields in nested structures and verify reduction in memory usage.
+
+### 3.4 Full Workflow Testing
+- The test must:
+  1. Validate presence of all required environment variables.
+  2. Run the full documentation workflow.
+  3. Verify that clusters, subclusters, topics, and final summary are present in the result.
+  4. Ensure Neo4j driver objects are not present in the final state.
+  5. Log all steps and errors to both console and file.
+  6. Save the result to `workflow_result.json`.
+
+---
+
+## 4. Feature Dependencies
+
+- **DocumentationWorkflow Class:** All utilities depend on the correct implementation of the `DocumentationWorkflow` class and its methods.
+- **Neo4j Driver:** Integration and workflow tests require a working Neo4j driver and valid credentials.
+- **Environment Variables:** Tests and CLI require access to environment variables for configuration.
+- **Memory Utilities:** Memory usage tests depend on the presence of `get_memory_usage`, `log_memory_usage`, `memory_monitored`, and `trim_large_content` utilities.
+- **Logging Infrastructure:** All components require Python logging for error and progress reporting.
+
+---
+
+## 5. Edge Cases
+
+- **Missing or Invalid Environment Variables:** Tests must handle missing or malformed environment variables gracefully, logging clear error messages and failing safely.
+- **Neo4j Connection Failures:** Integration and workflow tests must handle database connection errors without leaking resources.
+- **Large Data Structures:** Memory tests must handle extremely large or deeply nested data structures without crashing.
+- **Partial Workflow Failures:** If the workflow fails partway, resources (e.g., Neo4j driver) must still be cleaned up.
+- **CLI Argument Omissions:** The CLI must provide helpful error messages if required arguments are missing or invalid.
+- **Serialization Issues:** The workflow test must ensure that non-serializable objects (e.g., database drivers) are removed from the final state before saving results.
+
+---
+
+**Note:** All requirements must be preserved and validated by AI coding agents during code modification to ensure continued reliability, testability, and user value.
