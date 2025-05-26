@@ -1168,6 +1168,123 @@ Note: I'm providing a general response as I couldn't access the specific codebas
             logger.error(f"Error in analyze method: {str(e)}", exc_info=True)
             return f"An error occurred while analyzing your query: {str(e)}. Please try again with a more specific question about the codebase."
 
+    def analyze_with_history(self, query: str, history: List[Dict[str, str]]) -> str:
+        """
+        Analyze a query with conversation history context.
+        
+        Args:
+            query: The current user query
+            history: List of previous messages with 'role' and 'content' keys
+        
+        Returns:
+            The bot's response as a string
+        """
+        try:
+            if not query.strip():
+                return "Empty query received. Please provide a valid question about the codebase."
+
+            # Build conversation context from history
+            context_messages = []
+            
+            # Add conversation history to messages
+            for msg in history[-6:]:  # Keep last 6 messages to avoid token limits
+                role = msg.get('role', 'user')
+                content = msg.get('content', '')
+                if role == 'user':
+                    context_messages.append(HumanMessage(content=content))
+                elif role == 'assistant':
+                    context_messages.append(AIMessage(content=content))
+            
+            # Add current query
+            context_messages.append(HumanMessage(content=query))
+            
+            # Check if query is codebase related considering the conversation context
+            relevance_check_prompt = f"""
+You are an expert codebase analyst.
+Based on the conversation history and the current query, determine if this is related to a codebase.
+Consider the context from previous messages when making this determination.
+
+Conversation history (last {len(context_messages)-1} messages):
+{chr(10).join([f"{msg.__class__.__name__}: {msg.content[:200]}..." for msg in context_messages[:-1]])}
+
+Current query: {query}
+
+Answer with only one word: 'related' if it is about the codebase, or 'unrelated' if it is not. If unclear but the conversation was about code, answer 'related'.
+"""
+            relevance_response = self.big_llm.invoke(relevance_check_prompt)
+            if "unrelated" in relevance_response.content.lower():
+                # Even for unrelated queries, consider conversation context
+                quick_prompt = f"""You are a helpful assistant. Based on our conversation history:
+
+{chr(10).join([f"{msg.__class__.__name__}: {msg.content[:500]}..." for msg in context_messages[:-1]])}
+
+Current question: {query}
+
+Please provide a helpful response considering our previous discussion."""
+                quick_response = self.big_llm.invoke(quick_prompt)
+                return quick_response.content
+
+            # Create enhanced query that considers conversation context
+            enhanced_query = query
+            if len(context_messages) > 1:
+                # Extract relevant context from previous messages
+                context_prompt = f"""Based on this conversation history:
+{chr(10).join([f"{msg.__class__.__name__}: {msg.content[:300]}..." for msg in context_messages[:-1]])}
+
+And the current query: {query}
+
+What specific aspects of the codebase should we focus on? Consider any files, functions, or topics mentioned previously.
+Respond with a brief, focused summary."""
+                
+                context_response = self.small_llm.invoke(context_prompt)
+                enhanced_query = f"{query}\n\nContext from conversation: {context_response.content}"
+                logger.info(f"Enhanced query with conversation context")
+
+            # Initialize the state with conversation context
+            initial_state = {
+                "messages": context_messages,
+                "search_results": [],
+                "original_query": enhanced_query,  # Use enhanced query with context
+                "iteration_count": 0,
+                "error_count": 0,
+                "start_time": time.time()
+            }
+
+            # Set explicit recursion limit to prevent infinite loops
+            try:
+                # Execute with conversation-aware state
+                final_state = self.graph.invoke(
+                    initial_state,
+                    {"recursion_limit": 10}
+                )
+
+                if not final_state or not final_state["messages"]:
+                    return "Failed to process query. Please try again with a more specific question."
+
+                # Return the last message from the final state
+                return final_state["messages"][-1].content
+
+            except Exception as inner_e:
+                logger.error(f"Graph execution failed: {inner_e}. Falling back to direct LLM response.")
+
+                # Fallback with conversation context
+                fallback_prompt = f"""You are a helpful assistant responding to a technical question about a codebase.
+Based on our conversation history:
+
+{chr(10).join([f"{msg.__class__.__name__}: {msg.content[:500]}..." for msg in context_messages[:-1]])}
+
+Current question: {query}
+
+Please provide a helpful response considering our previous discussion.
+Note: I'm providing a general response as I couldn't access the specific codebase details."""
+                
+                fallback_response = self.small_llm.invoke(fallback_prompt)
+                return fallback_response.content
+
+        except Exception as e:
+            logger.error(f"Error in analyze_with_history method: {str(e)}", exc_info=True)
+            return f"An error occurred while analyzing your query: {str(e)}. Please try again."
+
 
 _bot: Optional[ReflectionBot] = None
 
