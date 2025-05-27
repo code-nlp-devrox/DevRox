@@ -6,13 +6,14 @@ import time
 import logging
 from typing import List, Dict
 import json
-
+import sys
 from dotenv import load_dotenv
 from neo4j import GraphDatabase
 from pinecone import Pinecone, ServerlessSpec
 import numpy as np
 import tiktoken
 from openai import OpenAI
+sys.path.append("/Users/arjungathwala/DevRox/DevRox")
 from codegraph.kg_gen_workflow.neo4j_utils import get_neo4j_driver
 
 # Load environment variables early on

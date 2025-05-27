@@ -642,14 +642,16 @@ def lambda_handler(event, context):
                     'error': result.get('error', 'Knowledge graph generation failed')
                 }
             
-            # Delete any existing documentation for this user from S3
+            # Delete any existing documentation for this user from S3. Now trigger the overall workflow Fargate task directly instead of the filewise documentation Fargate task
             delete_existing_documentation(cognito_user_id)
             
             # Continue with existing Fargate task trigger
             ecs_client.run_task(
-                cluster='devrox-codegraph-cluster',
+                cluster_name = 'overall_workflow_cluster',
+                #cluster='devrox-codegraph-cluster',
                 launchType='FARGATE',
-                taskDefinition='devrox-codegraph:7',
+                taskDefinition='overall_workflow:7',
+                #taskDefinition='devrox-codegraph:7',
                 count=1,
                 overrides={
                     'containerOverrides': [
