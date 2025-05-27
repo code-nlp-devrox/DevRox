@@ -1,0 +1,464 @@
+---
+description: A workflow to extract, validate, and integrate JavaScript knowledge into a structured graph for AI t
+project: Add Javascript Knowledge Graph Workflow
+type: product-requirements-document
+generated_date: 2025-05-27
+target_audience: AI coding tools
+requirements_focused: true
+alwaysAttach: true
+---
+
+# Product Requirements Document: JavaScript Knowledge Graph Workflow Enhancement
+
+## 1. EXECUTIVE SUMMARY
+This project aims to fix the JavaScript knowledge graph workflow to properly generate a JavaScript knowledge graph that adheres to the schema defined in config.py. The current implementation fails to generate the expected graph structure, requiring modifications to ensure proper entity extraction, relationship mapping, and schema compliance.
+
+## 2. REQUIREMENTS OVERVIEW
+- Fix the JavaScript knowledge graph generation workflow to properly extract entities and relationships from JavaScript/TypeScript files
+- Ensure strict adherence to the schema defined in config.py (JS_TS_SCHEMA_INFO)
+- Implement proper import path resolution for accurate relationship mapping
+- Add validation to verify graph structure against the defined schema
+- Support component detection for UI elements
+- Ensure efficient processing for large codebases
+- Integrate with documentation and search workflows
+
+## 3. USER STORIES
+**As a developer**, I want to generate a knowledge graph from my JavaScript/TypeScript codebase that accurately represents all entities and relationships, so I can understand the structure and dependencies of my code.
+- Acceptance: All modules, classes, methods, functions, and imports are correctly represented in the graph with proper relationships.
+
+**As a technical writer**, I want the knowledge graph to identify UI components and their relationships, so I can generate accurate documentation about the frontend architecture.
+- Acceptance: Components are properly flagged with is_component=true and their relationships to other code elements are clearly mapped.
+
+**As a system architect**, I want to see accurate import/export relationships between modules, so I can analyze dependencies and identify potential refactoring opportunities.
+- Acceptance: All import statements are resolved to their correct targets with proper metadata about imported symbols.
+
+**As a developer**, I want clear error messages when files cannot be parsed or imports cannot be resolved, so I can fix issues in my codebase.
+- Acceptance: Detailed logs are provided for parsing failures and unresolved imports with specific file locations.
+
+## 4. TECHNICAL REQUIREMENTS
+- The solution must use the schema defined in JS_TS_SCHEMA_INFO in config.py
+- The system must handle JavaScript and TypeScript files
+- The solution must integrate with existing Neo4j database utilities
+- Performance must scale linearly with codebase size
+- The system must handle common JS/TS patterns including ES modules, CommonJS, and TypeScript-specific syntax
+- The solution must provide validation against the schema
+- The system must integrate with existing documentation workflows
+
+## 5. IMPLEMENTATION TASKS
+
+## Task 1: Implement JavaScript/TypeScript Entity Extraction
+
+**Objective**: Create a robust parser that extracts all required entities from JavaScript and TypeScript files according to the schema defined in config.py.
+
+**Context**: The current workflow fails to properly extract entities from JavaScript/TypeScript files. This task focuses on implementing a reliable parser that can identify and extract modules, classes, methods, functions, and other entities defined in the schema, ensuring all required properties are captured.
+
+**Requirements**:
+- Extract modules, classes (with inheritance information), methods (with signatures), functions (including arrow functions), and imports/exports from JS/TS files
+- Detect UI components based on naming patterns, imports, and code structure
+- Capture all required properties for each entity type as defined in JS_TS_SCHEMA_INFO
+- Store full source code for relevant nodes
+- Handle both JavaScript and TypeScript syntax
+- Implement fallback parsing mechanisms for complex or non-standard code
+- Skip processing of large files (>1MB) and common exclusions (node_modules, dist, etc.)
+- Provide detailed logging for parsing failures
+
+**Dependencies**:
+- **Prerequisite Tasks**: None
+- **External Dependencies**: TypeScript compiler API (optional for advanced parsing)
+- **Shared Resources**: File system access, memory allocation for parsing
+- **Knowledge Requirements**: JavaScript/TypeScript syntax, AST parsing
+
+**Integration Points**:
+- **config.py**: Reads schema definitions from JS_TS_SCHEMA_INFO
+- **File System**: Reads JavaScript and TypeScript files
+- **Neo4j Graph Generation**: Provides extracted entities for node creation
+- **Logging System**: Reports parsing progress and errors
+
+**Acceptance Criteria**:
+- [ ] Successfully extracts all entity types defined in JS_TS_SCHEMA_INFO
+- [ ] Correctly identifies class inheritance relationships
+- [ ] Properly detects UI components with >90% accuracy
+- [ ] Captures method signatures with parameter information
+- [ ] Extracts both named and anonymous/arrow functions
+- [ ] Handles ES modules and CommonJS import/export patterns
+- [ ] Provides fallback parsing for files that cannot be fully parsed
+- [ ] Logs detailed information for parsing failures
+- [ ] Skips processing of excluded directories and oversized files
+- [ ] Maintains parsing performance under 100ms per file on average
+- [ ] Extracts entities from at least 95% of valid JS/TS files
+
+**Testing Considerations**:
+- **Unit Tests**: Test parsing of different entity types with various syntax patterns
+- **Integration Tests**: Verify extraction from real-world JS/TS files
+- **Performance Tests**: Measure parsing speed on large files and codebases
+- **Security Tests**: Ensure safe handling of potentially malicious code
+- **Edge Case Tests**: Test handling of unusual syntax, minified code, and JSX/TSX
+- **Error Tests**: Verify graceful handling of syntax errors and invalid files
+
+**Definition of Done**:
+- All acceptance criteria verified
+- Test coverage > 85% for parsing functions
+- Performance benchmarks met: <100ms average parsing time per file
+- Code review completed with focus on parsing accuracy
+- Documentation includes examples of supported syntax patterns
+- Deployed to test environment successfully
+- Monitoring shows <5% parsing failure rate on benchmark repositories
+
+**Estimated Complexity**: High
+**Priority**: P0
+
+## Task 2: Implement Import Path Resolution
+
+**Objective**: Create a system that accurately resolves import paths in JavaScript/TypeScript files to establish correct IMPORTS_FROM relationships in the knowledge graph.
+
+**Context**: Proper import resolution is critical for creating accurate relationships between modules in the knowledge graph. This task focuses on implementing a robust import resolution system that can handle various import patterns, path aliases, and special cases found in JavaScript/TypeScript projects.
+
+**Requirements**:
+- Resolve relative import paths (e.g., './utils', '../components/Button')
+- Handle absolute imports and path aliases defined in tsconfig.json
+- Support index file resolution (importing a directory resolves to index.js/ts)
+- Resolve imports with and without file extensions
+- Handle CommonJS require() and ES module import statements
+- Track imported symbols for each import statement
+- Implement fuzzy matching for imports that cannot be resolved exactly
+- Detect and report circular dependencies
+- Store original_path, resolved_path, and symbols properties on IMPORTS_FROM relationships
+
+**Dependencies**:
+- **Prerequisite Tasks**: Task 1 (Entity Extraction)
+- **External Dependencies**: None
+- **Shared Resources**: File system access, entity extraction results
+- **Knowledge Requirements**: JavaScript/TypeScript module systems, path resolution algorithms
+
+**Integration Points**:
+- **Entity Extraction**: Receives import statements and module information
+- **Neo4j Graph Generation**: Provides resolved imports for relationship creation
+- **config.py**: Ensures relationship properties match schema definition
+- **Logging System**: Reports unresolved imports and circular dependencies
+
+**Acceptance Criteria**:
+- [ ] Correctly resolves >90% of import paths in benchmark repositories
+- [ ] Handles relative imports with proper directory traversal
+- [ ] Resolves path aliases defined in tsconfig.json
+- [ ] Supports index file resolution when importing directories
+- [ ] Correctly identifies imported symbols for each import
+- [ ] Implements fuzzy matching that reduces unresolved imports by at least 50%
+- [ ] Detects and reports circular dependencies
+- [ ] Populates all required properties on IMPORTS_FROM relationships
+- [ ] Handles both CommonJS and ES module import patterns
+- [ ] Provides detailed logs for unresolved imports
+- [ ] Maintains resolution performance under 30ms per import on average
+
+**Testing Considerations**:
+- **Unit Tests**: Test resolution of different import patterns
+- **Integration Tests**: Verify resolution in real-world project structures
+- **Performance Tests**: Measure resolution speed on large codebases
+- **Edge Case Tests**: Test handling of complex aliases, circular imports, and ambiguous paths
+- **Error Tests**: Verify graceful handling of unresolvable imports
+- **Regression Tests**: Ensure changes don't break existing resolution patterns
+
+**Definition of Done**:
+- All acceptance criteria verified
+- Test coverage > 85% for import resolution functions
+- Performance benchmarks met: <30ms average resolution time per import
+- Code review completed with focus on resolution accuracy
+- Documentation includes examples of supported import patterns
+- Deployed to test environment successfully
+- Monitoring shows <10% unresolved import rate on benchmark repositories
+
+**Estimated Complexity**: High
+**Priority**: P0
+
+## Task 3: Implement Neo4j Knowledge Graph Generation
+
+**Objective**: Create a system that generates Neo4j nodes and relationships from extracted entities and resolved imports, strictly following the schema defined in config.py.
+
+**Context**: The knowledge graph must accurately represent the structure and relationships of the JavaScript/TypeScript codebase. This task focuses on creating Neo4j nodes and relationships that conform to the schema defined in JS_TS_SCHEMA_INFO, ensuring all required properties and relationship types are correctly implemented.
+
+**Requirements**:
+- Create nodes for all entity types defined in JS_TS_SCHEMA_INFO
+- Establish relationships between nodes according to schema definitions
+- Ensure all required node properties are populated
+- Create IMPORTS_FROM relationships with proper properties (symbols, original_path, resolved_path)
+- Create EXTENDS relationships for class inheritance
+- Create DECLARES relationships between modules and their contained entities
+- Use batch operations for efficient database interaction
+- Handle transaction failures with proper retries
+- Implement progress tracking and reporting
+
+**Dependencies**:
+- **Prerequisite Tasks**: Task 1 (Entity Extraction), Task 2 (Import Resolution)
+- **External Dependencies**: Neo4j database
+- **Shared Resources**: Neo4j connection pool
+- **Knowledge Requirements**: Neo4j, Cypher query language, transaction management
+
+**Integration Points**:
+- **Entity Extraction**: Receives extracted entities for node creation
+- **Import Resolution**: Receives resolved imports for relationship creation
+- **Neo4j Database**: Creates and updates nodes and relationships
+- **config.py**: Reads schema definitions from JS_TS_SCHEMA_INFO
+- **Logging System**: Reports progress and errors
+
+**Acceptance Criteria**:
+- [ ] Creates all node types defined in JS_TS_SCHEMA_INFO
+- [ ] Establishes all relationship types defined in JS_TS_SCHEMA_INFO
+- [ ] Populates all required node properties
+- [ ] Creates IMPORTS_FROM relationships with correct properties
+- [ ] Creates EXTENDS relationships for class inheritance
+- [ ] Creates DECLARES relationships between modules and contained entities
+- [ ] Uses batch operations for efficient database interaction
+- [ ] Handles transaction failures with proper retries
+- [ ] Provides progress tracking and reporting
+- [ ] Maintains graph generation performance within 5 minutes for 10,000 files
+- [ ] Ensures no orphaned nodes (every node has at least one relationship)
+
+**Testing Considerations**:
+- **Unit Tests**: Test node and relationship creation functions
+- **Integration Tests**: Verify graph generation with Neo4j instance
+- **Performance Tests**: Measure graph generation speed on large codebases
+- **Edge Case Tests**: Test handling of complex relationship patterns
+- **Error Tests**: Verify graceful handling of database errors
+- **Validation Tests**: Ensure generated graph conforms to schema
+
+**Definition of Done**:
+- All acceptance criteria verified
+- Test coverage > 85% for graph generation functions
+- Performance benchmarks met: <5 minutes for 10,000 files
+- Code review completed with focus on schema compliance
+- Documentation includes graph model visualization
+- Deployed to test environment successfully
+- Monitoring shows <1% transaction failure rate
+
+**Estimated Complexity**: Medium
+**Priority**: P0
+
+## Task 4: Implement Schema Validation
+
+**Objective**: Create a validation system that verifies the generated knowledge graph strictly conforms to the schema defined in config.py.
+
+**Context**: To ensure data quality and consistency, the knowledge graph must be validated against the schema. This task focuses on implementing validation checks that verify all nodes and relationships conform to the schema defined in JS_TS_SCHEMA_INFO, with detailed reporting of any violations.
+
+**Requirements**:
+- Verify all node labels match those defined in the schema
+- Check that all required node properties exist and have correct types
+- Verify all relationship types match those defined in the schema
+- Check that all required relationship properties exist and have correct types
+- Detect orphaned nodes (nodes without any relationships)
+- Identify circular dependencies
+- Generate detailed validation reports
+- Implement severity levels for different types of violations
+- Provide summary statistics on graph composition
+
+**Dependencies**:
+- **Prerequisite Tasks**: Task 3 (Neo4j Knowledge Graph Generation)
+- **External Dependencies**: Neo4j database
+- **Shared Resources**: Neo4j connection pool
+- **Knowledge Requirements**: Neo4j, Cypher query language, schema validation
+
+**Integration Points**:
+- **Neo4j Database**: Queries nodes and relationships for validation
+- **config.py**: Reads schema definitions from JS_TS_SCHEMA_INFO
+- **Logging System**: Reports validation results
+- **Reporting System**: Generates validation reports
+
+**Acceptance Criteria**:
+- [ ] Verifies all node labels match schema definitions
+- [ ] Checks all required node properties exist and have correct types
+- [ ] Verifies all relationship types match schema definitions
+- [ ] Checks all required relationship properties exist and have correct types
+- [ ] Detects orphaned nodes and reports them
+- [ ] Identifies circular dependencies and reports them
+- [ ] Generates detailed validation reports with violation details
+- [ ] Implements severity levels (error, warning, info) for different violations
+- [ ] Provides summary statistics on graph composition
+- [ ] Completes validation within 2 minutes for graphs with up to 100,000 nodes
+- [ ] Achieves 100% schema compliance on valid inputs
+
+**Testing Considerations**:
+- **Unit Tests**: Test individual validation functions
+- **Integration Tests**: Verify validation with Neo4j instance
+- **Performance Tests**: Measure validation speed on large graphs
+- **Edge Case Tests**: Test handling of complex validation scenarios
+- **Error Tests**: Verify detection of various schema violations
+- **Regression Tests**: Ensure validation remains accurate as schema evolves
+
+**Definition of Done**:
+- All acceptance criteria verified
+- Test coverage > 90% for validation functions
+- Performance benchmarks met: <2 minutes for 100,000 nodes
+- Code review completed with focus on validation accuracy
+- Documentation includes validation report examples
+- Deployed to test environment successfully
+- Monitoring shows validation completes successfully on all test repositories
+
+**Estimated Complexity**: Medium
+**Priority**: P1
+
+## Task 5: Implement Component Detection
+
+**Objective**: Create a standardized system for detecting UI components in JavaScript/TypeScript files and properly flagging them in the knowledge graph.
+
+**Context**: Identifying UI components is important for documentation and understanding the frontend architecture. This task focuses on implementing reliable detection of UI components based on various signals in the code, ensuring consistent flagging with the is_component property.
+
+**Requirements**:
+- Detect UI components based on naming patterns (e.g., suffixes like "Component", "Page", "View")
+- Identify components based on framework imports (React, Vue, Angular, etc.)
+- Detect components based on code patterns (render methods, JSX/TSX usage, etc.)
+- Set is_component=true on appropriate nodes
+- Provide confidence scores for component detection
+- Support custom detection rules via configuration
+- Log detection decisions for debugging
+
+**Dependencies**:
+- **Prerequisite Tasks**: Task 1 (Entity Extraction)
+- **External Dependencies**: None
+- **Shared Resources**: Entity extraction results
+- **Knowledge Requirements**: UI framework patterns, JavaScript/TypeScript syntax
+
+**Integration Points**:
+- **Entity Extraction**: Receives code entities for component analysis
+- **Neo4j Graph Generation**: Provides component flags for node properties
+- **config.py**: May read custom detection rules
+- **Logging System**: Reports detection decisions
+
+**Acceptance Criteria**:
+- [ ] Correctly identifies components based on naming patterns with >90% accuracy
+- [ ] Detects components based on framework imports with >90% accuracy
+- [ ] Identifies components based on code patterns with >85% accuracy
+- [ ] Sets is_component=true on all detected component nodes
+- [ ] Provides confidence scores for ambiguous detections
+- [ ] Supports custom detection rules via configuration
+- [ ] Logs detection decisions with rationale
+- [ ] Maintains detection performance under 10ms per entity on average
+- [ ] Achieves >90% overall detection accuracy on benchmark repositories
+
+**Testing Considerations**:
+- **Unit Tests**: Test detection of different component patterns
+- **Integration Tests**: Verify detection in real-world codebases
+- **Performance Tests**: Measure detection speed on large codebases
+- **Edge Case Tests**: Test handling of ambiguous components
+- **Error Tests**: Verify graceful handling of unexpected patterns
+- **Regression Tests**: Ensure changes don't break existing detection patterns
+
+**Definition of Done**:
+- All acceptance criteria verified
+- Test coverage > 85% for component detection functions
+- Performance benchmarks met: <10ms average detection time per entity
+- Code review completed with focus on detection accuracy
+- Documentation includes examples of supported component patterns
+- Deployed to test environment successfully
+- Monitoring shows >90% detection accuracy on benchmark repositories
+
+**Estimated Complexity**: Medium
+**Priority**: P1
+
+## Task 6: Implement Performance Optimizations
+
+**Objective**: Enhance the JavaScript knowledge graph workflow to efficiently process large codebases through parallelism, batching, and resource management.
+
+**Context**: Processing large JavaScript/TypeScript codebases requires efficient resource utilization to maintain reasonable performance. This task focuses on implementing performance optimizations that enable the workflow to scale linearly with codebase size.
+
+**Requirements**:
+- Implement parallel file processing using thread pools
+- Use batch operations for Neo4j database interactions
+- Implement efficient memory management to prevent OOM errors
+- Skip processing of large files (>1MB) and common exclusions
+- Implement progress tracking and estimated time remaining
+- Optimize import resolution with caching
+- Implement configurable concurrency limits
+- Monitor and report resource usage
+
+**Dependencies**:
+- **Prerequisite Tasks**: Tasks 1-3 (Entity Extraction, Import Resolution, Graph Generation)
+- **External Dependencies**: None
+- **Shared Resources**: CPU, memory, Neo4j connection pool
+- **Knowledge Requirements**: Concurrency patterns, resource management, performance optimization
+
+**Integration Points**:
+- **Entity Extraction**: Enhances with parallel processing
+- **Import Resolution**: Optimizes with caching
+- **Neo4j Graph Generation**: Improves with batch operations
+- **Logging System**: Reports performance metrics and progress
+- **Monitoring System**: Tracks resource usage
+
+**Acceptance Criteria**:
+- [ ] Processes files in parallel with configurable thread count
+- [ ] Uses batch operations for Neo4j database interactions
+- [ ] Maintains memory usage below 1GB for repositories up to 10,000 files
+- [ ] Skips processing of large files and common exclusions
+- [ ] Provides accurate progress tracking and estimated time remaining
+- [ ] Implements import resolution caching with >50% hit rate
+- [ ] Allows configuration of concurrency limits
+- [ ] Monitors and reports resource usage
+- [ ] Achieves linear scaling with codebase size
+- [ ] Processes 10,000 files in under 10 minutes on benchmark hardware
+- [ ] Reduces overall processing time by at least 50% compared to sequential processing
+
+**Testing Considerations**:
+- **Unit Tests**: Test individual optimization functions
+- **Integration Tests**: Verify optimizations in end-to-end workflow
+- **Performance Tests**: Measure processing speed on various codebase sizes
+- **Resource Tests**: Monitor memory and CPU usage during processing
+- **Concurrency Tests**: Verify thread safety and resource contention
+- **Regression Tests**: Ensure optimizations don't affect accuracy
+
+**Definition of Done**:
+- All acceptance criteria verified
+- Performance benchmarks met: 10,000 files in under 10 minutes
+- Resource usage within limits: <1GB memory for 10,000 files
+- Code review completed with focus on efficiency and thread safety
+- Documentation includes performance tuning guidelines
+- Deployed to test environment successfully
+- Monitoring shows linear scaling with codebase size
+
+**Estimated Complexity**: Medium
+**Priority**: P1
+
+## 6. OVERALL ACCEPTANCE CRITERIA
+- The JavaScript knowledge graph workflow successfully generates a Neo4j graph that strictly follows the schema defined in JS_TS_SCHEMA_INFO
+- All required node types, properties, and relationships are correctly created
+- Import paths are properly resolved with >90% accuracy
+- UI components are correctly identified with >90% accuracy
+- The workflow processes 10,000 files in under 10 minutes
+- Validation reports show 100% schema compliance
+- Integration with documentation and search workflows is maintained
+
+## 7. RISKS AND CONSIDERATIONS
+- Complex JavaScript/TypeScript syntax may cause parsing failures
+- Path aliases and non-standard import patterns may reduce import resolution accuracy
+- Large repositories may cause performance or memory issues
+- Framework-specific code patterns may affect component detection accuracy
+- Neo4j transaction failures could lead to incomplete graphs
+- Schema changes would require updates to multiple components
+- Circular dependencies in codebases may cause issues in graph representation
+
+## 8. OPEN QUESTIONS
+- Should the workflow support additional JavaScript frameworks beyond React, Vue, and Angular?
+- How should the system handle minified or obfuscated code?
+- What level of detail should be captured for method parameters and function signatures?
+- How should TypeScript types and interfaces be represented in the knowledge graph?
+- Should the workflow support JavaScript/TypeScript code embedded in other file types (e.g., .jsx, .vue)?
+- What metrics should be collected to evaluate the quality and completeness of the generated knowledge graph?
+
+---
+
+## Document Metadata
+
+- **Generated Date**: 2025-05-27
+- **Project Name**: Add Javascript Knowledge Graph Workflow
+- **Target Audience**: AI coding tools
+- **Document Type**: Product Requirements Document (PRD)
+- **Format**: MDC (Markdown with Code)
+
+### Usage Notes for AI Coding Tools
+
+This PRD defines **what** needs to be built but intentionally does not prescribe **how** to build it. You have flexibility in:
+- Choosing implementation patterns
+- Designing the architecture
+- Selecting specific technologies (within constraints)
+- Organizing code structure
+- Writing tests
+
+Focus on meeting the requirements and acceptance criteria while following existing codebase patterns.
+
+This PRD was generated through automated interviews and codebase analysis to ensure requirements align with existing systems.
