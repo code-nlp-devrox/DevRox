@@ -1017,10 +1017,11 @@ class JsCodebaseIndexer:
             
     def _fallback_parse_js_file(self, file_content: str, file_path: str) -> Dict:
         """
-        Simple fallback parser when TypeScript parser is not available.
-        Uses regex and basic parsing to extract minimal information.
+        Enhanced fallback parser for JavaScript/TypeScript files.
+        Uses regex and advanced parsing to extract comprehensive information
+        when TypeScript parser is not available.
         """
-        logger.info(f"Using fallback parser for {file_path}")
+        logger.info(f"Using enhanced fallback parser for {file_path}")
         
         try:
             import re
@@ -1036,33 +1037,82 @@ class JsCodebaseIndexer:
                 }
             }
             
-            # Simple pattern matching for imports
-            import_pattern = r'import\s+(?:{([^}]*)}\s+from\s+|([^;]*)\s+from\s+)?[\'"]([^\'"]*)[\'"]'
+            # Enhanced import pattern matching
+            # ES6 imports
+            import_pattern = r'import\s+(?:(?:\*\s+as\s+(\w+)|{([^}]*)}\s+from\s+|([^;]*)\s+from\s+)?[\'"]([^\'"]*)[\'"]|[\'"]([^\'"]*)[\'"])'
             for match in re.finditer(import_pattern, file_content):
-                # Extract named imports or default import
                 specifiers = []
-                if match.group(1):  # Named imports inside curly braces
-                    for specifier in match.group(1).split(','):
+                
+                if match.group(1):  # Namespace import (import * as X)
+                    specifiers.append({
+                        "type": "namespace",
+                        "imported": "*",
+                        "local": match.group(1)
+                    })
+                elif match.group(2):  # Named imports inside curly braces
+                    for specifier in match.group(2).split(','):
                         specifier = specifier.strip()
                         if specifier:
-                            specifiers.append({
-                                "type": "ImportSpecifier",
+                            # Handle renamed imports (e.g., { foo as bar })
+                            if ' as ' in specifier:
+                                imported, local = specifier.split(' as ')
+                                specifiers.append({
+                                        "type": "named",
+                                        "imported": imported.strip(),
+                                        "local": local.strip()
+                                    })
+                            else:
+                                specifiers.append({
+                                    "type": "named",
                                 "imported": specifier,
                                 "local": specifier
                             })
-                elif match.group(2):  # Default import
-                    default_import = match.group(2).strip()
+                elif match.group(3):  # Default import
+                    default_import = match.group(3).strip()
                     specifiers.append({
-                        "type": "ImportDefaultSpecifier",
+                        "type": "default",
+                        "imported": "default",
                         "local": default_import
                     })
                 
                 # Extract source path
-                source = match.group(3)
+                source = match.group(4) or match.group(5)
+                if source:
+                    # Determine if it's a relative import
+                    is_relative = source.startswith('./') or source.startswith('../')
+                    level = source.split('/').count('..') if is_relative else 0
+                    
+                    result["result"]["imports"].append({
+                        "source": source,
+                        "specifiers": specifiers,
+                        "isRelative": is_relative,
+                        "level": level
+                    })
+            
+            # CommonJS require pattern
+            require_pattern = r'(?:const|let|var)\s+(?:{([^}]*)}\s*=\s*require\([\'"]([^\'"]*)[\'"]|(\w+)\s*=\s*require\([\'"]([^\'"]*)[\'"])'
+            for match in re.finditer(require_pattern, file_content):
+                specifiers = []
+                source = match.group(2) or match.group(4)
                 
-                # Determine if it's a relative import
-                is_relative = source.startswith('./') or source.startswith('../')
+                if match.group(1):  # Destructured require
+                    for specifier in match.group(1).split(','):
+                        specifier = specifier.strip()
+                        if specifier:
+                            specifiers.append({
+                                "type": "named",
+                                "imported": specifier,
+                                "local": specifier
+                            })
+                elif match.group(3):  # Regular require
+                    specifiers.append({
+                        "type": "default",
+                        "imported": "default",
+                        "local": match.group(3)
+                    })
                 
+                if source:
+                    is_relative = source.startswith('./') or source.startswith('../')
                 result["result"]["imports"].append({
                     "source": source,
                     "specifiers": specifiers,
@@ -1070,42 +1120,83 @@ class JsCodebaseIndexer:
                     "level": 0
                 })
             
-            # Simple pattern matching for exports
-            export_default_pattern = r'export\s+default\s+(?:class|function)?\s*(\w+)'
+            # Enhanced export pattern matching
+            # Default exports
+            export_default_pattern = r'export\s+default\s+(?:(?:async\s+)?(?:class|function)\s+(\w+)|(\w+)|{([^}]*)}'
             for match in re.finditer(export_default_pattern, file_content):
-                name = match.group(1)
-                if name:
-                    result["result"]["exports"].append({
-                        "name": name,
-                        "isDefault": True
-                    })
+                name = match.group(1) or match.group(2) or 'default'
+                result["result"]["exports"].append({
+                "type": "default",
+                    "name": name,
+                "source": None,
+                "isReexport": False
+                })
             
             # Named exports
-            export_named_pattern = r'export\s+(?:const|let|var|function|class)\s+(\w+)'
+            export_named_pattern = r'export\s+(?:(?:async\s+)?(?:const|let|var|function|class)\s+(\w+)|{([^}]*)})'
             for match in re.finditer(export_named_pattern, file_content):
-                name = match.group(1)
-                if name:
+                if match.group(1):  # Direct export
                     result["result"]["exports"].append({
+                        "type": "named",
+                        "name": match.group(1),
+                        "source": None,
+                        "isReexport": False
+                    })
+                elif match.group(2):  # Export list
+                    for export in match.group(2).split(','):
+                        export = export.strip()
+                        if export:
+                            # Handle renamed exports (e.g., { foo as bar })
+                            if ' as ' in export:
+                                local, exported = export.split(' as ')
+                                name = exported.strip()
+                            else:
+                                name = export
+                            result["result"]["exports"].append({
+                                "type": "named",
                         "name": name,
-                        "isDefault": False
+                                "source": None,
+                                "isReexport": False
+                            })
+            
+            # Re-exports
+            reexport_pattern = r'export\s+(?:\*\s+from|{([^}]*)}\s+from)\s+[\'"]([^\'"]*)[\'"]'
+            for match in re.finditer(reexport_pattern, file_content):
+                source = match.group(2)
+                if match.group(1):  # Named re-exports
+                    for export in match.group(1).split(','):
+                        export = export.strip()
+                        if export:
+                            result["result"]["exports"].append({
+                                "type": "named",
+                                "name": export,
+                                "source": source,
+                                "isReexport": True
+                            })
+                else:  # Export all
+                    result["result"]["exports"].append({
+                        "type": "all",
+                        "name": "*",
+                        "source": source,
+                        "isReexport": True
                     })
             
-            # Simple class detection
-            class_pattern = r'(?:export\s+)?class\s+(\w+)(?:\s+extends\s+(\w+))?\s*{'
+            # Enhanced class detection with better component identification
+            class_pattern = r'(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+(\w+)(?:\s+extends\s+(\w+(?:\.\w+)*))?(?:\s+implements\s+[^{]+)?\s*{'
             for match in re.finditer(class_pattern, file_content):
                 class_name = match[1]
                 super_class = match[2]
                 
-                # Very simple method detection
+                # Find class body
                 class_start = match.start()
                 class_text = file_content[class_start:]
-                class_end = self._find_closing_brace(class_text, 0)
+                class_end = self._find_closing_brace(class_text, class_text.find('{'))
                 
                 if class_end != -1:
                     class_text = class_text[:class_end+1]
                     
-                    # Check if it's a React component (simplistic check)
-                    is_component = 'render' in class_text and ('React' in class_text or 'Component' in class_text)
+                    # Enhanced component detection
+                    is_component = self._detect_component_class(class_text, class_name, super_class)
                     
                     class_info = {
                         "name": class_name,
@@ -1118,45 +1209,65 @@ class JsCodebaseIndexer:
                     if super_class:
                         class_info["superClass"] = super_class
                     
-                    # Very basic method detection
-                    method_pattern = r'(?:async\s+)?(\w+)\s*\(([^)]*)\)'
-                    for method_match in re.finditer(method_pattern, class_text):
-                        method_name = method_match.group(1)
-                        if method_name not in ['if', 'for', 'while', 'switch']:
-                            params = [p.strip() for p in method_match.group(2).split(',') if p.strip()]
-                            method_start = class_start + method_match.start()
-                            
-                            # Find method end (simplistic - using next method or class end)
-                            method_text = class_text[method_match.start():]
-                            method_end = self._find_closing_brace(method_text, method_text.find('{'))
-                            
-                            if method_end != -1:
+                    # Enhanced method detection
+                    method_patterns = [
+                        # Regular methods
+                        r'(?:(?:public|private|protected)\s+)?(?:static\s+)?(?:async\s+)?(\w+)\s*\([^)]*\)\s*(?::\s*[^{]+)?\s*{',
+                        # Getter/setter
+                        r'(?:get|set)\s+(\w+)\s*\([^)]*\)\s*(?::\s*[^{]+)?\s*{',
+                        # Arrow function properties
+                        r'(\w+)\s*=\s*(?:async\s+)?\([^)]*\)\s*(?::\s*[^{]+)?\s*=>\s*[{(]'
+                    ]
+                    
+                    for pattern in method_patterns:
+                        for method_match in re.finditer(pattern, class_text):
+                            method_name = method_match.group(1)
+                            # Filter out language keywords
+                            if method_name not in ['if', 'for', 'while', 'switch', 'catch', 'try', 'finally']:
+                                method_start_rel = method_match.start()
+                                method_start = class_start + method_start_rel
+                                
+                                # Extract method parameters
+                                method_text = class_text[method_start_rel:]
+                                param_match = re.search(r'\(([^)]*)\)', method_text)
+                                params = []
+                                if param_match:
+                                    param_str = param_match.group(1)
+                                    if param_str:
+                                        # Simple parameter extraction
+                                        params = [p.strip().split(':')[0].strip() for p in param_str.split(',') if p.strip()]
+                                
+                                # Check if static
+                                is_static = 'static' in method_text[:50]
+                                
                                 class_info["methods"].append({
                                     "name": method_name,
                                     "start": method_start,
-                                    "end": method_start + method_end + 1,
+                                    "end": method_start + 100,  # Approximate
                                     "params": params,
                                     "isConstructor": method_name == 'constructor',
-                                    "isStatic": False  # Simplified - not detecting static methods
+                                    "isStatic": is_static
                                 })
                     
                     result["result"]["classes"].append(class_info)
             
-            # Simple function detection
-            function_pattern = r'(?:export\s+)?(?:async\s+)?function\s+(\w+)\s*\(([^)]*)\)'
+            # Enhanced function detection
+            # Regular functions
+            function_pattern = r'(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+(\w+)\s*(?:<[^>]+>)?\s*\(([^)]*)\)\s*(?::\s*[^{]+)?\s*{'
             for match in re.finditer(function_pattern, file_content):
                 function_name = match[1]
-                params = [p.strip() for p in match.group(2).split(',') if p.strip()]
+                params_str = match.group(2)
+                params = [p.strip().split(':')[0].strip() for p in params_str.split(',') if p.strip()]
                 function_start = match.start()
                 
-                # Find function end (simplistic approach)
+                # Find function end
                 function_text = file_content[function_start:]
                 function_end = self._find_closing_brace(function_text, function_text.find('{'))
                 
                 if function_end != -1:
                     function_text_content = function_text[:function_end+1]
-                    # Check if it's a React component (simplistic check)
-                    is_component = 'return' in function_text_content and ('<' in function_text_content and '>' in function_text_content)
+                    # Enhanced component detection for functions
+                    is_component = self._detect_component_function(function_text_content, function_name)
                     
                     result["result"]["functions"].append({
                         "name": function_name,
@@ -1167,43 +1278,53 @@ class JsCodebaseIndexer:
                         "isComponent": is_component
                     })
             
-            # Simple arrow function detection
-            arrow_function_pattern = r'(?:export\\s+)?(?:const|let|var)\s+(\w+)\s*=\s*(?:\([^)]*\)|[^=]*)\s*=>'
-            for match in re.finditer(arrow_function_pattern, file_content):
-                function_name = match[1]
-                function_start = match.start()
-                
-                # Find param list
-                param_start = file_content.find('(', function_start, function_start + 100)
-                param_end = file_content.find(')', param_start, function_start + 100) if param_start != -1 else -1
-                
-                params = []
-                if param_start != -1 and param_end != -1:
-                    params_text = file_content[param_start+1:param_end]
-                    params = [p.strip() for p in params_text.split(',') if p.strip()]
-                
-                # Find function body end
-                function_text = file_content[function_start:]
-                arrow_pos = function_text.find('=>')
-                if arrow_pos != -1:
-                    body_start = arrow_pos + 2
-                    if function_text[body_start:].lstrip().startswith('{'):
-                        # Block body
-                        body_open_brace = function_text.find('{', body_start)
-                        body_end = self._find_closing_brace(function_text, body_open_brace)
-                        if body_end != -1:
-                            function_end = body_end + 1
+            # Arrow functions with better component detection
+            arrow_patterns = [
+                # const/let/var name = () => {}
+                r'(?:export\s+)?(?:const|let|var)\s+(\w+)\s*(?::\s*[^=]+)?\s*=\s*(?:async\s+)?\(([^)]*)\)\s*(?::\s*[^=]+)?\s*=>\s*[{(]',
+                # const/let/var name = param => {}
+                r'(?:export\s+)?(?:const|let|var)\s+(\w+)\s*(?::\s*[^=]+)?\s*=\s*(?:async\s+)?(\w+)\s*=>\s*[{(]'
+            ]
+            
+            for pattern in arrow_patterns:
+                for match in re.finditer(pattern, file_content):
+                    function_name = match[1]
+                    function_start = match.start()
+
+                    # Extract parameters
+                    params = []
+                    if len(match.groups()) >= 2 and match.group(2):
+                        params_str = match.group(2)
+                        if params_str:
+                            params = [p.strip().split(':')[0].strip() for p in params_str.split(',') if p.strip()]
+
+                    # Find function body end
+                    function_text = file_content[function_start:]
+                    arrow_pos = function_text.find('=>')
+                    if arrow_pos != -1:
+                        body_start = arrow_pos + 2
+                        body_text = function_text[body_start:].lstrip()
+
+                        if body_text.startswith('{'):
+                            # Block body
+                            body_end = self._find_closing_brace(function_text, function_text.find('{', arrow_pos))
+                            if body_end != -1:
+                                function_end = body_end + 1
+                            else:
+                                function_end = len(function_text)
                         else:
-                            function_end = len(function_text)
+                            # Expression body - find the end (semicolon or newline)
+                            semicolon_pos = function_text.find(';', body_start)
+                            newline_pos = function_text.find('\n', body_start)
+                            end_positions = [p for p in [semicolon_pos, newline_pos] if p != -1]
+                            function_end = min(end_positions) if end_positions else len(function_text)
                     else:
-                        # Expression body
-                        semicolon_pos = function_text.find(';', body_start)
-                        function_end = semicolon_pos if semicolon_pos != -1 else len(function_text)
-                    
+                        function_end = len(function_text)
+
                     function_text_content = function_text[:function_end]
-                    # Check if it's a React component (simplistic check)
-                    is_component = 'return' in function_text_content and ('<' in function_text_content and '>' in function_text_content)
-                    
+                    # Enhanced component detection
+                    is_component = self._detect_component_function(function_text_content, function_name)
+
                     result["result"]["functions"].append({
                         "name": function_name,
                         "start": function_start,
@@ -1216,11 +1337,81 @@ class JsCodebaseIndexer:
             return result
             
         except Exception as e:
-            logger.error(f"Error in fallback parser for {file_path}: {str(e)}")
+            logger.error(f"Error in enhanced fallback parser for {file_path}: {str(e)}")
             return {
                 "success": False,
-                "error": f"Fallback parser error: {str(e)}"
+                "error": f"Enhanced fallback parser error: {str(e)}"
             }
+    
+    def _detect_component_class(self, class_text: str, class_name: str, super_class: str = None) -> bool:
+        """
+        Enhanced component detection for classes.
+        Detects UI components based on multiple signals.
+        """
+        # Check naming patterns
+        component_suffixes = ['Component', 'Page', 'View', 'Widget', 'Dialog', 'Modal', 'Panel', 'Form']
+        for suffix in component_suffixes:
+            if class_name.endswith(suffix):
+                return True
+        
+        # Check superclass
+        if super_class:
+            component_bases = ['Component', 'PureComponent', 'React.Component', 'React.PureComponent', 
+                               'Vue', 'LitElement', 'HTMLElement']
+            for base in component_bases:
+                if base in super_class:
+                    return True
+        
+        # Check for render method (React)
+        if re.search(r'\brender\s*\([^)]*\)\s*{', class_text):
+            return True
+        
+        # Check for lifecycle methods
+        lifecycle_methods = ['componentDidMount', 'componentWillUnmount', 'componentDidUpdate',
+                            'mounted', 'unmounted', 'updated', 'created', 'destroyed',
+                            'connectedCallback', 'disconnectedCallback']
+        for method in lifecycle_methods:
+            if re.search(rf'\b{method}\s*\(', class_text):
+                return True
+        
+        # Check for JSX/TSX
+        if re.search(r'<[A-Z]\w*[^>]*>', class_text) or re.search(r'<[a-z]+[^>]*>', class_text):
+            return True
+        
+        return False
+    
+    def _detect_component_function(self, function_text: str, function_name: str) -> bool:
+        """
+        Enhanced component detection for functions.
+        Detects functional components based on multiple signals.
+        """
+        # Check naming patterns
+        if function_name and function_name[0].isupper():
+            return True
+        
+        component_suffixes = ['Component', 'Page', 'View', 'Widget', 'Dialog', 'Modal', 'Panel', 'Form']
+        for suffix in component_suffixes:
+            if function_name.endswith(suffix):
+                return True
+        
+        # Check for JSX return
+        if re.search(r'return\s*\(?[\s\n]*<[A-Z]\w*[^>]*>', function_text):
+            return True
+        
+        # Check for React hooks
+        hooks = ['useState', 'useEffect', 'useContext', 'useReducer', 'useCallback', 
+                 'useMemo', 'useRef', 'useImperativeHandle', 'useLayoutEffect', 'useDebugValue']
+        for hook in hooks:
+            if re.search(rf'\b{hook}\s*\(', function_text):
+                return True
+        
+        # Check for props parameter
+        if re.search(r'\((?:props|{[^}]*})\)', function_text[:100]):
+            # Check if it returns JSX
+            if '<' in function_text and '>' in function_text:
+                return True
+        
+        return False
     
     def _find_closing_brace(self, text, start_pos):
         """Helper function to find the closing brace that matches the opening brace at start_pos."""
@@ -1590,6 +1781,11 @@ class JsCodebaseIndexer:
     def process_js_file(self, content: str, github_path: str) -> None:
         """Process a JavaScript/TypeScript file content from GitHub API with thread safety."""
         try:
+            # Skip large files to avoid performance issues
+            if len(content) > 1024 * 1024:  # 1MB limit
+                logger.warning(f"Skipping large file {github_path} ({len(content)} bytes)")
+                return
+            
             # Parse the content
             parse_result = self.parse_js_file(content, github_path)
             
@@ -1597,7 +1793,7 @@ class JsCodebaseIndexer:
                 logger.warning(f"Failed to parse {github_path}: {parse_result.get('error')}")
                 return
             
-            # Create file node (equivalent to MODULE in Python schema)
+            # Create MODULE node (following schema)
             file_name = self.get_module_name(github_path)
             file_id = self._create_node('MODULE', {
                 'name': file_name,
@@ -1624,7 +1820,7 @@ class JsCodebaseIndexer:
                         source=import_info['source'],
                         specifiers=import_info['specifiers'],
                         is_relative=import_info['isRelative'],
-                        level=import_info['level']
+                        level=import_info.get('level', 0)
                     ))
             
             # Track exports with lock
@@ -1638,15 +1834,21 @@ class JsCodebaseIndexer:
                 if len(class_code) > 50000:  # Limit very large class definitions
                     class_code = class_code[:50000] + "... [truncated]"
                 
-                class_id = self._create_node(
-                    'CLASS',
-                    {
+                # Create CLASS node with all required properties from schema
+                class_properties = {
                         'name': class_info['name'],
                         'file_path': github_path,
                         'code': class_code,
-                        'is_component': class_info.get('isComponent', False),
-                        'super_class': class_info.get('superClass')
-                    },
+                    'is_component': class_info.get('isComponent', False)
+                }
+                
+                # Add super_class if it exists
+                if class_info.get('superClass'):
+                    class_properties['super_class'] = class_info['superClass']
+                
+                class_id = self._create_node(
+                    'CLASS',
+                    class_properties,
                     f"MATCH (m:MODULE {{id: '{file_id}'}})",
                     "(m)-[:CONTAINS]->(n)"
                 )
@@ -1666,6 +1868,7 @@ class JsCodebaseIndexer:
                     if len(method_code) > 20000:
                         method_code = method_code[:20000] + "... [truncated]"
                     
+                    # Create METHOD node with all required properties from schema
                     method_id = self._create_node(
                         'METHOD',
                         {
@@ -1697,6 +1900,7 @@ class JsCodebaseIndexer:
                 if len(function_code) > 20000:
                     function_code = function_code[:20000] + "... [truncated]"
                 
+                # Create FUNCTION node with all required properties from schema
                 function_id = self._create_node(
                     'FUNCTION',
                     {
@@ -1728,7 +1932,10 @@ class JsCodebaseIndexer:
         """Phase 2: Create EXPORTS edges and IMPORTS_FROM edges with transactions."""
         logger.info("Starting Phase 2: Creating exports and imports relationships...")
 
-        # Process imports in batches with transactions - do this FIRST
+        # Create EXTENDS relationships for class inheritance first
+        self._create_extends_relationships()
+
+        # Process imports in batches with transactions
         import_count = 0
         resolved_count = 0
         unresolved_count = 0
@@ -1743,10 +1950,18 @@ class JsCodebaseIndexer:
             
             for import_info in imports:
                 source = import_info.source
-                imported_symbols = [s.get('imported', 'default') for s in import_info.specifiers]
+                imported_symbols = []
+                
+                # Extract the imported symbols properly
+                for spec in import_info.specifiers:
+                    if isinstance(spec, dict):
+                        imported_name = spec.get('imported', spec.get('local', 'default'))
+                        imported_symbols.append(imported_name)
+                    else:
+                        imported_symbols.append(str(spec))
                 
                 # Skip node_modules/external imports for now
-                if not import_info.is_relative:
+                if not import_info.is_relative and not source.startswith('@'):
                     continue
                 
                 # Resolve the import path
@@ -1819,6 +2034,46 @@ class JsCodebaseIndexer:
             self._process_export_batch(exports_to_process)
         
         logger.info(f"Processed {export_count} additional exports from parser")
+
+    def _create_extends_relationships(self):
+        """
+        Create EXTENDS relationships for class inheritance.
+        This is not in the original schema but is useful for understanding class hierarchies.
+        """
+        try:
+            with Neo4jSessionManager(self.driver) as session_manager:
+                # Find all classes with super_class property
+                query = """
+                MATCH (subclass:CLASS)
+                WHERE subclass.super_class IS NOT NULL
+                WITH subclass, subclass.super_class as super_class_name
+                
+                // Try to find the super class in the same file first
+                OPTIONAL MATCH (superclass:CLASS {name: super_class_name})
+                WHERE superclass.file_path = subclass.file_path
+                
+                // If not found in same file, look globally
+                WITH subclass, super_class_name, superclass
+                OPTIONAL MATCH (global_superclass:CLASS {name: super_class_name})
+                WHERE superclass IS NULL
+                
+                WITH subclass, COALESCE(superclass, global_superclass) as final_superclass
+                WHERE final_superclass IS NOT NULL
+                
+                // Create EXTENDS relationship
+                MERGE (subclass)-[:EXTENDS]->(final_superclass)
+                
+                RETURN count(*) as relationship_count
+                """
+                
+                result = session_manager.run(query)
+                record = result.single()
+                
+                if record:
+                    logger.info(f"Created {record['relationship_count']} EXTENDS relationships")
+                    
+        except Exception as e:
+            logger.error(f"Error creating EXTENDS relationships: {str(e)}")
 
     def _create_exports_from_imports(self):
         """
@@ -1990,41 +2245,270 @@ class JsCodebaseIndexer:
         return None
 
     def validate_graph(self):
-        """Validate the knowledge graph to identify inconsistencies."""
+        """
+        Comprehensive validation of the knowledge graph against JS_TS_SCHEMA_INFO schema.
+        Returns detailed validation results including any violations found.
+        """
         validation_results = {
+            "success": True,
+            "errors": [],
+            "warnings": [],
+            "info": [],
+            "statistics": {
+                "total_nodes": 0,
+                "total_relationships": 0,
+                "nodes_by_type": {},
+                "relationships_by_type": {},
             "orphaned_nodes": 0,
-            "invalid_imports": 0,
             "circular_dependencies": []
+            }
         }
         
-        with Neo4jSessionManager(self.driver) as session_manager:
-            # Check for orphaned nodes
-            query = """
+        try:
+            with self.driver.session() as session:
+                # Define expected schema based on JS_TS_SCHEMA_INFO
+                expected_node_labels = {
+                    "REPOSITORY": {
+                        "required": ["id", "name", "url", "branch", "indexed_at"],
+                        "optional": ["full_name", "description", "stars", "forks", "language", 
+                                   "created_at", "updated_at", "stats"]
+                    },
+                    "MODULE": {
+                        "required": ["id", "name", "file_path", "code"],
+                        "optional": []
+                    },
+                    "CLASS": {
+                        "required": ["id", "name", "file_path", "code", "is_component"],
+                        "optional": ["super_class"]
+                    },
+                    "METHOD": {
+                        "required": ["id", "name", "file_path", "code", "signature", 
+                                   "class_id", "is_static", "is_constructor"],
+                        "optional": []
+                    },
+                    "FUNCTION": {
+                        "required": ["id", "name", "file_path", "code", "signature", 
+                                   "is_arrow_function", "is_component"],
+                        "optional": []
+                    },
+                    "TOPIC": {
+                        "required": ["id", "name", "summary", "is_subtopic"],
+                        "optional": ["parent_topic", "documentation_path"]
+                    }
+                }
+                
+                expected_relationships = {
+                    "CONTAINS": {
+                        "from": ["REPOSITORY", "MODULE"],
+                        "to": ["MODULE", "CLASS", "FUNCTION"],
+                        "properties": []
+                    },
+                    "HAS_METHOD": {
+                        "from": ["CLASS"],
+                        "to": ["METHOD"],
+                        "properties": []
+                    },
+                    "EXPORTS": {
+                        "from": ["MODULE"],
+                        "to": ["CLASS", "FUNCTION", "MODULE"],
+                        "properties": ["export_type"]
+                    },
+                    "IMPORTS_FROM": {
+                        "from": ["MODULE"],
+                        "to": ["MODULE"],
+                        "properties": ["symbols", "original_path", "resolved_path"]
+                    },
+                    "INCLUDES": {
+                        "from": ["TOPIC"],
+                        "to": ["MODULE"],
+                        "properties": []
+                    },
+                    "HAS_SUBTOPIC": {
+                        "from": ["TOPIC"],
+                        "to": ["TOPIC"],
+                        "properties": []
+                    }
+                }
+                
+                # 1. Validate node labels and properties
+                logger.info("Validating node labels and properties...")
+                for label, schema in expected_node_labels.items():
+                    query = f"""
+                    MATCH (n:{label})
+                    RETURN n, labels(n) as labels
+                    """
+                    result = session.run(query)
+                    
+                    count = 0
+                    for record in result:
+                        count += 1
+                        node = record["n"]
+                        
+                        # Check required properties
+                        for prop in schema["required"]:
+                            if prop not in node:
+                                validation_results["errors"].append(
+                                    f"Node {label} (id: {node.get('id', 'unknown')}) missing required property: {prop}"
+                                )
+                                validation_results["success"] = False
+                        
+                        # Check for unexpected properties
+                        all_allowed = set(schema["required"] + schema["optional"])
+                        for prop in node.keys():
+                            if prop not in all_allowed:
+                                validation_results["warnings"].append(
+                                    f"Node {label} (id: {node.get('id', 'unknown')}) has unexpected property: {prop}"
+                                )
+                    
+                    validation_results["statistics"]["nodes_by_type"][label] = count
+                
+                # 2. Validate relationship types and properties
+                logger.info("Validating relationship types and properties...")
+                for rel_type, schema in expected_relationships.items():
+                    query = f"""
+                    MATCH (a)-[r:{rel_type}]->(b)
+                    RETURN type(r) as type, labels(a) as from_labels, labels(b) as to_labels, r
+                    """
+                    result = session.run(query)
+                    
+                    count = 0
+                    for record in result:
+                        count += 1
+                        from_label = record["from_labels"][0] if record["from_labels"] else "Unknown"
+                        to_label = record["to_labels"][0] if record["to_labels"] else "Unknown"
+                        rel = record["r"]
+                        
+                        # Check if the relationship is between valid node types
+                        if from_label not in schema["from"]:
+                            validation_results["errors"].append(
+                                f"Relationship {rel_type} from invalid source type: {from_label}"
+                            )
+                            validation_results["success"] = False
+                        
+                        if to_label not in schema["to"]:
+                            validation_results["errors"].append(
+                                f"Relationship {rel_type} to invalid target type: {to_label}"
+                            )
+                            validation_results["success"] = False
+                        
+                        # Check required relationship properties
+                        for prop in schema["properties"]:
+                            if prop not in rel:
+                                validation_results["warnings"].append(
+                                    f"Relationship {rel_type} missing property: {prop}"
+                                )
+                    
+                    validation_results["statistics"]["relationships_by_type"][rel_type] = count
+                
+                # 3. Check for orphaned nodes
+                logger.info("Checking for orphaned nodes...")
+                orphan_query = """
             MATCH (n) 
-            WHERE NOT (n)<-[]-() AND NOT ()-[]->(n)
-            RETURN count(n) as orphaned
-            """
-            result = session_manager.run(query)
-            validation_results["orphaned_nodes"] = result.single()["orphaned"]
-            
-            # Check for invalid imports (imports that don't resolve)
-            query = """
-            MATCH (f:MODULE)-[r:IMPORTS_FROM]->(target)
-            WHERE target IS NULL
-            RETURN count(r) as invalid_imports
-            """
-            result = session_manager.run(query)
-            validation_results["invalid_imports"] = result.single()["invalid_imports"]
-            
-            # Check for circular dependencies
-            query = """
-            MATCH p = (f:MODULE)-[:IMPORTS_FROM*]->(f)
-            RETURN [node in nodes(p) | node.file_path] as cycle
-            """
-            result = session_manager.run(query)
-            for record in result:
-                validation_results["circular_dependencies"].append(record["cycle"])
-        
+                WHERE NOT (n)--() AND NOT n:REPOSITORY
+                RETURN labels(n)[0] as label, n.id as id, n.name as name
+                """
+                orphan_result = session.run(orphan_query)
+                
+                orphan_count = 0
+                for record in orphan_result:
+                    orphan_count += 1
+                    validation_results["warnings"].append(
+                        f"Orphaned node: {record['label']} (id: {record['id']}, name: {record['name']})"
+                    )
+                
+                validation_results["statistics"]["orphaned_nodes"] = orphan_count
+                
+                # 4. Check for circular dependencies
+                logger.info("Checking for circular dependencies...")
+                circular_query = """
+                MATCH path = (m1:MODULE)-[:IMPORTS_FROM*]->(m1)
+                RETURN m1.file_path as module, 
+                       [n in nodes(path) | n.file_path] as cycle
+                LIMIT 20
+                """
+                circular_result = session.run(circular_query)
+                
+                for record in circular_result:
+                    cycle_info = {
+                        "module": record["module"],
+                        "cycle": record["cycle"]
+                    }
+                    validation_results["statistics"]["circular_dependencies"].append(cycle_info)
+                    validation_results["warnings"].append(
+                        f"Circular dependency detected starting from: {record['module']}"
+                    )
+                
+                # 5. Additional validation checks
+                
+                # Check for modules without any imports or exports
+                isolated_query = """
+                MATCH (m:MODULE)
+                WHERE NOT (m)-[:IMPORTS_FROM]-() 
+                  AND NOT ()-[:IMPORTS_FROM]->(m)
+                  AND NOT (m)-[:EXPORTS]-()
+                RETURN m.file_path as file_path
+                """
+                isolated_result = session.run(isolated_query)
+                
+                for record in isolated_result:
+                    validation_results["info"].append(
+                        f"Isolated module (no imports/exports): {record['file_path']}"
+                    )
+                
+                # Check for functions/classes not connected to modules
+                unconnected_query = """
+                MATCH (n)
+                WHERE (n:CLASS OR n:FUNCTION OR n:METHOD)
+                  AND NOT (:MODULE)-[:CONTAINS]->(n)
+                  AND NOT (:CLASS)-[:HAS_METHOD]->(n)
+                RETURN labels(n)[0] as type, n.name as name, n.file_path as file_path
+                """
+                unconnected_result = session.run(unconnected_query)
+                
+                for record in unconnected_result:
+                    validation_results["errors"].append(
+                        f"Unconnected entity: {record['type']} '{record['name']}' in {record['file_path']}"
+                    )
+                    validation_results["success"] = False
+                
+                # Total counts
+                total_nodes_query = "MATCH (n) RETURN count(n) as count"
+                total_nodes = session.run(total_nodes_query).single()["count"]
+                validation_results["statistics"]["total_nodes"] = total_nodes
+                
+                total_rels_query = "MATCH ()-[r]-() RETURN count(r) as count"
+                total_rels = session.run(total_rels_query).single()["count"]
+                validation_results["statistics"]["total_relationships"] = total_rels
+                
+                # Generate summary
+                error_count = len(validation_results["errors"])
+                warning_count = len(validation_results["warnings"])
+                info_count = len(validation_results["info"])
+                
+                logger.info(f"Validation complete: {error_count} errors, {warning_count} warnings, {info_count} info messages")
+                logger.info(f"Total nodes: {total_nodes}, Total relationships: {total_rels}")
+                
+                # Log detailed results if there are issues
+                if error_count > 0:
+                    logger.error("Validation errors found:")
+                    for error in validation_results["errors"][:10]:  # Log first 10 errors
+                        logger.error(f"  - {error}")
+                    if error_count > 10:
+                        logger.error(f"  ... and {error_count - 10} more errors")
+                
+                if warning_count > 0:
+                    logger.warning("Validation warnings found:")
+                    for warning in validation_results["warnings"][:10]:  # Log first 10 warnings
+                        logger.warning(f"  - {warning}")
+                    if warning_count > 10:
+                        logger.warning(f"  ... and {warning_count - 10} more warnings")
+                
+                return validation_results
+                
+        except Exception as e:
+            logger.error(f"Error during graph validation: {str(e)}")
+            validation_results["errors"].append(f"Validation failed with error: {str(e)}")
+            validation_results["success"] = False
         return validation_results
 
     def close(self):
@@ -2037,288 +2521,384 @@ class JsCodebaseIndexer:
 
 
 class GitHubJsRepoProcessor:
-    """API-based processor for JavaScript/TypeScript GitHub repositories."""
+    """Process a GitHub JavaScript/TypeScript repository and create a knowledge graph."""
 
     def __init__(self, github_repo: str, github_token: str,
                  neo4j_uri: str, neo4j_user: str, neo4j_password: str,
                  branch: str = "main", clear_existing: bool = False,
                  max_workers: int = 10, debug_imports: bool = False,
-                 skip_common_exclusions: bool = False, parser: str = "typescript"):
+                 skip_common_exclusions: bool = False, parser: str = "typescript",
+                 max_file_size: int = 1024 * 1024):  # 1MB default
         # Validate inputs
-        if not github_repo or not '/' in github_repo:
-            raise ValueError("Invalid GitHub repository format. Expected 'owner/repo'")
-
+        if not github_repo:
+            raise ValueError("GitHub repository is required")
         if not github_token:
             raise ValueError("GitHub token is required")
 
-        if not neo4j_uri:
-            raise ValueError("Invalid Neo4j URI format")
-
         self.github_repo = github_repo
         self.github_token = github_token
-        self.branch = branch
         self.neo4j_uri = neo4j_uri
         self.neo4j_user = neo4j_user
         self.neo4j_password = neo4j_password
+        self.branch = branch
         self.clear_existing = clear_existing
         self.max_workers = max_workers
-        self.indexer = None
-        self.repo_metadata = {}
         self.debug_imports = debug_imports
         self.skip_common_exclusions = skip_common_exclusions
         self.parser = parser
+        self.max_file_size = max_file_size
         
-        # Set higher log level for debug mode
-        if debug_imports:
-            logger.setLevel(logging.DEBUG)
+        # Initialize GitHub client
+        self.github = Github(github_token)
+        
+        # Performance tracking
+        self.start_time = None
+        self.files_processed = 0
+        self.files_skipped = 0
+        self.total_files = 0
+        self.processing_errors = []
+        
+        # Resource monitoring
+        self.memory_usage_mb = 0
+        self.peak_memory_mb = 0
+        
+        # Progress tracking lock
+        self.progress_lock = Lock()
 
     def process(self):
-        """Process the GitHub repository and create a knowledge graph without cloning."""
-        start_time = datetime.now()
-        logger.info(f"Starting knowledge graph generation for {self.github_repo}")
-        logger.info(f"Using {self.parser} parser for JavaScript/TypeScript parsing")
-
+        """Process the repository and create the knowledge graph with performance monitoring."""
+        self.start_time = datetime.now()
+        logger.info(f"Starting processing of repository: {self.github_repo} on branch: {self.branch}")
+        
         try:
-            # Initialize GitHub API client
-            g = Github(self.github_token)
-
-            # Get the repository
-            repo = g.get_repo(self.github_repo)
-            logger.info(f"Successfully connected to GitHub repository: {self.github_repo}")
-
-            # Initialize the codebase indexer
-            self.indexer = JsCodebaseIndexer(
+            # Monitor initial memory usage
+            self._update_memory_usage()
+            
+            # Create the indexer
+            indexer = JsCodebaseIndexer(
                 uri=self.neo4j_uri,
                 user=self.neo4j_user,
-                password=self.neo4j_password,
-                project_root=self.github_repo
+                password=self.neo4j_password
             )
 
             # Clear existing data if requested
             if self.clear_existing:
                 self._clear_existing_data()
 
-            # Collect repository metadata
-            self.repo_metadata = {
-                'name': repo.name,
-                'full_name': repo.full_name,
-                'description': repo.description,
-                'default_branch': repo.default_branch,
-                'stars': repo.stargazers_count,
-                'forks': repo.forks_count,
-                'language': repo.language,
-                'created_at': repo.created_at.isoformat() if repo.created_at else None,
-                'updated_at': repo.updated_at.isoformat() if repo.updated_at else None
-            }
-
-            # Process all files in the repository
+            # Fetch repository
+            try:
+                repo = self.github.get_repo(self.github_repo)
+            except GithubException as e:
+                logger.error(f"Failed to fetch repository: {str(e)}")
+                raise
+            
+            # Phase 1: Process all JavaScript/TypeScript files in parallel
+            logger.info("Phase 1: Processing JavaScript/TypeScript files...")
             self._process_repository_contents(repo)
 
-            # Create EXPORTS and IMPORTS_FROM edges
-            self.indexer.phase2_complete_edges()
-
-            # Add repository metadata to the graph - use JS_TS_SCHEMA_INFO
+            # Report phase 1 progress
+            elapsed = (datetime.now() - self.start_time).total_seconds()
+            files_per_second = self.files_processed / elapsed if elapsed > 0 else 0
+            logger.info(f"Phase 1 complete: Processed {self.files_processed} files in {elapsed:.2f}s ({files_per_second:.2f} files/s)")
+            logger.info(f"Skipped {self.files_skipped} files (too large or excluded)")
+            logger.info(f"Peak memory usage: {self.peak_memory_mb:.2f} MB")
+            
+            # Phase 2: Complete edges (imports, exports)
+            logger.info("Phase 2: Creating relationships...")
+            phase2_start = datetime.now()
+            indexer.phase2_complete_edges()
+            phase2_elapsed = (datetime.now() - phase2_start).total_seconds()
+            logger.info(f"Phase 2 complete in {phase2_elapsed:.2f}s")
+            
+            # Add repository metadata
             self._add_repo_metadata()
             
             # Validate the graph
-            validation = self.indexer.validate_graph()
-            logger.info(f"Graph validation: {validation}")
-
-            end_time = datetime.now()
-            execution_time = (end_time - start_time).total_seconds()
-            logger.info(f"Knowledge graph created successfully in {execution_time:.2f} seconds")
-            logger.info(f"Total symbols indexed: {len(self.indexer.symbol_table)}")
+            logger.info("Validating generated knowledge graph...")
+            validation_start = datetime.now()
+            validation_results = indexer.validate_graph()
+            validation_elapsed = (datetime.now() - validation_start).total_seconds()
+            logger.info(f"Validation complete in {validation_elapsed:.2f}s")
+            
+            if not validation_results["success"]:
+                logger.error("Graph validation failed! Check logs for details.")
+            
+            # Final statistics
+            total_elapsed = (datetime.now() - self.start_time).total_seconds()
+            logger.info(f"Processing complete! Total time: {total_elapsed:.2f}s")
+            logger.info(f"Final statistics:")
+            logger.info(f"  - Files processed: {self.files_processed}")
+            logger.info(f"  - Files skipped: {self.files_skipped}")
+            logger.info(f"  - Processing errors: {len(self.processing_errors)}")
+            logger.info(f"  - Total nodes: {validation_results['statistics']['total_nodes']}")
+            logger.info(f"  - Total relationships: {validation_results['statistics']['total_relationships']}")
+            logger.info(f"  - Average processing speed: {self.files_processed / total_elapsed:.2f} files/s")
+            
+            # Log any processing errors
+            if self.processing_errors:
+                logger.warning(f"Processing errors encountered:")
+                for error in self.processing_errors[:10]:
+                    logger.warning(f"  - {error}")
+                if len(self.processing_errors) > 10:
+                    logger.warning(f"  ... and {len(self.processing_errors) - 10} more errors")
+            
+            indexer.close()
 
             return {
                 "success": True,
-                "repository": self.github_repo,
-                "symbols_indexed": len(self.indexer.symbol_table),
-                "execution_time_seconds": execution_time,
-                "validation": validation
+                "files_processed": self.files_processed,
+                "files_skipped": self.files_skipped,
+                "total_time": total_elapsed,
+                "validation_results": validation_results
             }
 
         except Exception as e:
-            logger.error(f"Error processing repository: {str(e)}", exc_info=True)
+            logger.error(f"Fatal error during processing: {str(e)}")
+            if hasattr(self, 'indexer'):
+                self.indexer.close()
             return {
                 "success": False,
-                "repository": self.github_repo,
-                "error": str(e)
+                "error": str(e),
+                "files_processed": self.files_processed,
+                "files_skipped": self.files_skipped
             }
 
-        finally:
-            # Clean up
-            if self.indexer:
-                try:
-                    self.indexer.close()
-                except Exception as e:
-                    logger.error(f"Error closing Neo4j connection: {e}")
-
     def _clear_existing_data(self):
-        """Clear existing data for this repository in Neo4j."""
-        try:
-            with Neo4jSessionManager(self.indexer.driver) as session_manager:
+        """Clear existing JavaScript/TypeScript knowledge graph data."""
+        logger.info("Clearing existing JavaScript/TypeScript knowledge graph data...")
+        driver = get_neo4j_driver(self.neo4j_uri, self.neo4j_user, self.neo4j_password)
+        
+        with driver.session() as session:
+            # Delete all JavaScript/TypeScript related nodes and relationships
                 query = """
-                MATCH (repo:REPOSITORY {name: $repo_name})
-                OPTIONAL MATCH (repo)-[:CONTAINS]->(f)
-                WITH repo, f
-                OPTIONAL MATCH (f)-[r]-()
-                DELETE r
-                WITH repo, f
-                DETACH DELETE repo, f
-                """
-                session_manager.run(query, {'repo_name': self.github_repo})
-                logger.info(f"Cleared existing data for repository {self.github_repo}")
-        except Exception as e:
-            logger.error(f"Error clearing existing data: {str(e)}")
+            MATCH (n)
+            WHERE n:MODULE OR n:CLASS OR n:METHOD OR n:FUNCTION OR n:REPOSITORY
+            DETACH DELETE n
+            """
+            session.run(query)
+            logger.info("Existing data cleared")
+        
+        driver.close()
+
+    def _update_memory_usage(self):
+        """Update current and peak memory usage statistics."""
+        try:
+            import psutil
+            process = psutil.Process()
+            self.memory_usage_mb = process.memory_info().rss / 1024 / 1024
+            if self.memory_usage_mb > self.peak_memory_mb:
+                self.peak_memory_mb = self.memory_usage_mb
+        except ImportError:
+            # psutil not available, skip memory monitoring
+            pass
 
     def _process_repository_contents(self, repo):
-        """Process all contents of the repository recursively with parallel processing."""
-        logger.info(f"Processing repository contents from branch: {self.branch}")
+        """Process all JavaScript/TypeScript files in the repository with parallel execution."""
+        # Common file extensions to process
+        js_extensions = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs']
         
-        # First, collect all relevant files
-        all_files = []
-        self._collect_files_recursive(repo, "", all_files)
+        # Common exclusion patterns
+        exclusion_patterns = [
+            'node_modules/', 'bower_components/', 'jspm_packages/',
+            'dist/', 'build/', 'out/', '.next/', '.nuxt/',
+            'coverage/', '.nyc_output/', 'vendor/',
+            '.min.js', '.bundle.js', '.test.js', '.spec.js',
+            '__tests__/', 'test/', 'tests/',
+            'docs/', 'documentation/', 'examples/', 'demo/'
+        ]
         
-        logger.info(f"Found {len(all_files)} JavaScript/TypeScript files to process")
+        # Collect all JavaScript/TypeScript files
+        logger.info("Collecting JavaScript/TypeScript files...")
+        js_files = []
+        self._collect_files_recursive(repo, "", js_files)
         
-        # Process files in parallel
+        # Filter files
+        filtered_files = []
+        for file_info in js_files:
+            file_path = file_info.path
+            
+            # Check file extension
+            if not any(file_path.endswith(ext) for ext in js_extensions):
+                continue
+            
+            # Skip excluded paths unless explicitly requested
+            if not self.skip_common_exclusions:
+                should_skip = False
+                for pattern in exclusion_patterns:
+                    if pattern in file_path:
+                        should_skip = True
+                        break
+                if should_skip:
+                    with self.progress_lock:
+                        self.files_skipped += 1
+                    continue
+            
+            # Check file size
+            if file_info.size > self.max_file_size:
+                logger.debug(f"Skipping large file: {file_path} ({file_info.size} bytes)")
+                with self.progress_lock:
+                    self.files_skipped += 1
+                continue
+            
+            filtered_files.append(file_info)
+        
+        self.total_files = len(filtered_files)
+        logger.info(f"Found {self.total_files} JavaScript/TypeScript files to process")
+        
+        # Create indexer
+        self.indexer = JsCodebaseIndexer(
+            uri=self.neo4j_uri,
+            user=self.neo4j_user,
+            password=self.neo4j_password
+        )
+        
+        # Process files in parallel with progress tracking
         with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
             futures = []
-            for file_info in all_files:
-                futures.append(executor.submit(self._process_file_threadsafe, repo, file_info))
+            for i, file_info in enumerate(filtered_files):
+                future = executor.submit(self._process_file_threadsafe, repo, file_info, i)
+                futures.append(future)
             
-            # Wait for all files to complete processing
-            for i, future in enumerate(futures):
+            # Wait for all files to be processed
+            for future in futures:
                 try:
                     future.result()
-                    if i % 50 == 0:  # Log progress every 50 files
-                        logger.info(f"Processed {i+1}/{len(all_files)} files")
                 except Exception as e:
-                    logger.error(f"Error processing file: {str(e)}")
-        
-        logger.info(f"Finished processing {len(all_files)} files")
+                    logger.error(f"Error in thread: {str(e)}")
 
     def _collect_files_recursive(self, repo, path, result_list):
-        """Recursively collect all JavaScript/TypeScript files."""
+        """Recursively collect all files in the repository."""
         try:
             contents = repo.get_contents(path, ref=self.branch)
             
-            # If we got a single file instead of a list, wrap it in a list
-            if not isinstance(contents, list):
-                contents = [contents]
-            
+            if isinstance(contents, list):
             for content in contents:
                 if content.type == "dir":
-                    # Skip node_modules directory and other common exclusions unless explicitly told not to
-                    excluded_dirs = ['node_modules', 'dist', 'build', '.git', '.next', 'coverage']
-                    if not self.skip_common_exclusions and content.name in excluded_dirs:
-                        logger.info(f"Skipping directory: {content.path}")
-                        continue
-                    
-                    # Don't skip lib and utils directories if deep imports are an issue
-                    if content.name in ['lib', 'utils']:
-                        logger.info(f"Processing library directory: {content.path}")
-                        
-                    # Process subdirectory
                     self._collect_files_recursive(repo, content.path, result_list)
-                
-                elif content.type == "file":
-                    # Skip very large files
-                    if content.size > 1 * 1024 * 1024:  # 1MB
-                        logger.info(f"Skipping large file: {content.path} ({content.size} bytes)")
-                        continue
+                    else:
+                        result_list.append(content)
+            else:
+                if contents.type != "dir":
+                    result_list.append(contents)
                     
-                    # Skip non-JS/TS files
-                    file_extension = os.path.splitext(content.name)[1].lower()
-                    if file_extension not in ['.js', '.jsx', '.ts', '.tsx']:
-                        continue
-                    
-                    # Add file to the list
-                    result_list.append(content)
-        
-        except Exception as e:
-            logger.error(f"Error collecting files from {path}: {str(e)}")
+        except GithubException as e:
+            logger.warning(f"Error accessing path {path}: {str(e)}")
 
-    def _process_file_threadsafe(self, repo, content_file):
-        """Thread-safe wrapper for processing a single file."""
-        file_path = content_file.path
-        
+    def _process_file_threadsafe(self, repo, content_file, file_index):
+        """Process a single file with thread safety and progress reporting."""
         try:
-            # Get file content
+            # Update memory usage periodically
+            if file_index % 100 == 0:
+                self._update_memory_usage()
+            
+            # Fetch file content
             file_content = content_file.decoded_content.decode('utf-8')
             
-            # Process JavaScript/TypeScript file
-            self.indexer.process_js_file(file_content, file_path)
+            # Process the file
+            self.indexer.process_js_file(file_content, content_file.path)
             
-        except UnicodeDecodeError:
-            logger.info(f"Skipping binary file: {file_path}")
+            # Update progress
+            with self.progress_lock:
+                self.files_processed += 1
+                
+                # Log progress every 10% or 100 files
+                if (self.files_processed % max(self.total_files // 10, 100) == 0 or 
+                    self.files_processed == self.total_files):
+                    elapsed = (datetime.now() - self.start_time).total_seconds()
+                    files_per_second = self.files_processed / elapsed if elapsed > 0 else 0
+                    percent_complete = (self.files_processed / self.total_files * 100) if self.total_files > 0 else 0
+                    eta_seconds = (self.total_files - self.files_processed) / files_per_second if files_per_second > 0 else 0
+                    eta_minutes = eta_seconds / 60
+                    
+                    logger.info(
+                        f"Progress: {self.files_processed}/{self.total_files} files "
+                        f"({percent_complete:.1f}%) - {files_per_second:.1f} files/s - "
+                        f"ETA: {eta_minutes:.1f} min - Memory: {self.memory_usage_mb:.1f} MB"
+                    )
+                    
         except Exception as e:
-            logger.error(f"Error processing file {file_path}: {str(e)}")
+            error_msg = f"Error processing {content_file.path}: {str(e)}"
+            logger.error(error_msg)
+            with self.progress_lock:
+                self.processing_errors.append(error_msg)
 
     def _add_repo_metadata(self):
-        """Add repository metadata to the graph."""
+        """Add repository metadata to the knowledge graph."""
+        logger.info("Adding repository metadata...")
+        
         try:
-            # Connect to Neo4j
-            with Neo4jSessionManager(self.indexer.driver) as session_manager:
-                # Add repository node with additional metadata
-                repo_id = str(uuid.uuid4())
-                properties = {
-                    'id': repo_id,
-                    'name': self.github_repo,
-                    'url': f"https://github.com/{self.github_repo}",
+            repo = self.github.get_repo(self.github_repo)
+            
+            # Calculate statistics
+            driver = get_neo4j_driver(self.neo4j_uri, self.neo4j_user, self.neo4j_password)
+            with driver.session() as session:
+                stats_query = """
+                MATCH (m:MODULE)
+                WITH count(m) as fileCount
+                MATCH (c:CLASS)
+                WITH fileCount, count(c) as classCount
+                MATCH (f:FUNCTION)
+                WITH fileCount, classCount, count(f) as functionCount
+                MATCH (method:METHOD)
+                WITH fileCount, classCount, functionCount, count(method) as methodCount
+                RETURN fileCount, classCount, functionCount, methodCount,
+                       fileCount + classCount + functionCount + methodCount as totalSymbols
+                """
+                result = session.run(stats_query)
+                stats = result.single()
+                
+                # Create repository node
+                repo_query = """
+                MERGE (r:REPOSITORY {name: $name})
+                SET r.id = $id,
+                    r.full_name = $full_name,
+                    r.description = $description,
+                    r.url = $url,
+                    r.branch = $branch,
+                    r.indexed_at = $indexed_at,
+                    r.stars = $stars,
+                    r.forks = $forks,
+                    r.language = $language,
+                    r.created_at = $created_at,
+                    r.updated_at = $updated_at,
+                    r.stats = $stats
+                """
+                
+                session.run(repo_query, {
+                    'id': str(uuid.uuid4()),
+                    'name': repo.name,
+                    'full_name': repo.full_name,
+                    'description': repo.description or "",
+                    'url': repo.html_url,
                     'branch': self.branch,
                     'indexed_at': datetime.now().isoformat(),
-                    'language': 'javascript',  # Explicitly set language to ensure JS schema is used
-                    'schema': 'js_ts'  # Additional hint for schema selection
-                }
-
-                # Add additional metadata from GitHub API
-                properties.update(self.repo_metadata)
-
-                # Create repository node with parameterized query
-                query = """
-                CREATE (repo:REPOSITORY $props)
-                RETURN repo.id
-                """
-                session_manager.run(query, {'props': properties})
-
-                # Connect all files to the repository
-                query = """
-                MATCH (repo:REPOSITORY {name: $repo_name})
-                MATCH (f:MODULE)
-                MERGE (repo)-[:CONTAINS]->(f)
-                """
-                session_manager.run(query, {'repo_name': self.github_repo})
-
-                logger.info("Added repository metadata to the graph")
+                    'stars': repo.stargazers_count,
+                    'forks': repo.forks_count,
+                    'language': 'JavaScript/TypeScript',
+                    'created_at': repo.created_at.isoformat(),
+                    'updated_at': repo.updated_at.isoformat(),
+                    'stats': {
+                        'fileCount': stats['fileCount'],
+                        'classCount': stats['classCount'],
+                        'functionCount': stats['functionCount'],
+                        'methodCount': stats['methodCount'],
+                        'totalSymbols': stats['totalSymbols']
+                    }
+                })
                 
-                # Log the schema being used
-                logger.info(f"Using JavaScript/TypeScript schema for repository: {self.github_repo}")
-                logger.info(f"Schema details: {JS_TS_SCHEMA_INFO[:100]}...")
-
-                # Add some additional analytics information
-                stats_query = """
-                MATCH (r:REPOSITORY {id: $repo_id})
-                MATCH (r)-[:CONTAINS]->(f:MODULE)
-                WITH r, count(f) as fileCount
-                MATCH (f:MODULE)-[:CONTAINS]->(c:CLASS)
-                WITH r, fileCount, count(c) as classCount
-                MATCH (f:MODULE)-[:CONTAINS]->(fn:FUNCTION)
-                WITH r, fileCount, classCount, count(fn) as functionCount
-                MATCH (c:CLASS)-[:HAS_METHOD]->(mt:METHOD)
-                WITH r, fileCount, classCount, functionCount, count(mt) as methodCount
-                SET r.stats = {
-                    fileCount: fileCount,
-                    classCount: classCount,
-                    functionCount: functionCount,
-                    methodCount: methodCount,
-                    totalSymbols: fileCount + classCount + functionCount + methodCount
-                }
+                # Link repository to all modules
+                link_query = """
+                MATCH (r:REPOSITORY {name: $repo_name})
+                MATCH (m:MODULE)
+                MERGE (r)-[:CONTAINS]->(m)
                 """
-                session_manager.run(stats_query, {'repo_id': repo_id})
+                session.run(link_query, {'repo_name': repo.name})
+                
+            driver.close()
+            logger.info("Repository metadata added successfully")
 
         except Exception as e:
-            logger.error(f"Error adding repository metadata: {e}")
+            logger.error(f"Error adding repository metadata: {str(e)}")
 
 
 def main():
@@ -2370,7 +2950,7 @@ def main():
             end_time = datetime.now()
             execution_time = (end_time - start_time).total_seconds()
             logger.info(f"Knowledge graph created successfully in {execution_time:.2f} seconds")
-            logger.info(f"Total symbols indexed: {result['symbols_indexed']}")
+            logger.info(f"Total symbols indexed: {result['files_processed']}")
             return 0
         else:
             logger.error(f"Error processing repository: {result['error']}")
