@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "hotspot-rules": {
+      "command": "python",
+      "args": ["-m", "hotspot_agent.mcp_server"],
+      "env": {
+        "SUPABASE_URL": "${SUPABASE_URL}",
+        "SUPABASE_SERVICE_KEY": "${SUPABASE_SERVICE_KEY}",
+        "OPENAI_API_KEY": "${OPENAI_API_KEY}",
+        "HOTSPOT_PROJECT_ID": "${HOTSPOT_PROJECT_ID}"
+      }
+    }
+  }
+}
