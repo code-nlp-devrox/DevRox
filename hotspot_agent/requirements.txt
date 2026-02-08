@@ -1,0 +1,22 @@
+# Hotspot Agent Dependencies
+
+# Supabase client
+supabase>=2.0.0
+
+# OpenAI for embeddings
+openai>=1.0.0
+
+# Anthropic for agent LLM
+anthropic>=0.18.0
+
+# MCP server for AI tool integration
+mcp>=1.0.0
+
+# HTTP client for GitHub API
+httpx>=0.25.0
+
+# Environment variables
+python-dotenv>=1.0.0
+
+# Rich console output
+rich>=13.0.0

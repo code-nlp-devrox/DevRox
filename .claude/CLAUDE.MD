@@ -1,0 +1,1 @@
+We want to build the project described in HOTSPOT_AGENT_CORE_DESIGN. Access to backend database in supabase has been provided.
