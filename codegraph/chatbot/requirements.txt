@@ -1,0 +1,11 @@
+langchain-anthropic==0.3.5
+langchain-core>=0.3.33,<0.4.0
+python-dotenv==1.0.0
+pydantic>=2.7.4,<3.0.0
+pydantic_core
+neo4j
+pinecone
+openai
+langgraph
+langchain_openai
+langchain_genai
