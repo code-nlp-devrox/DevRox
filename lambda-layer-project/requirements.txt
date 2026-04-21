@@ -1,5 +1,5 @@
 PyGithub>=1.55
-python-dotenv==1.0.0
+python-dotenv==1.2.2
 neo4j==5.14.1
 boto3>=1.33.0
 requests>=2.31.0
